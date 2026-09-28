@@ -1778,6 +1778,22 @@ fn an_occurrence_moved_into_the_window_from_an_excluded_slot_stays_excluded() {
     assert_eq!(starts(&expansion), Vec::<String>::new());
 }
 
+/// An override naming a slot the rule never generates stays undrawn when it moves into the window,
+/// as it does when that slot is inside it.
+#[test]
+fn an_override_moved_into_the_window_from_no_occurrence_is_not_drawn() {
+    // The 12th is a Wednesday, never a second Tuesday.
+    let calendar = calendar_of(&MOVED_INVENTORY.replacen(
+        "RECURRENCE-ID;TZID=Asia/Tokyo:20240611T080000",
+        "RECURRENCE-ID;TZID=Asia/Tokyo:20240612T080000",
+        1,
+    ));
+    let (from, to) = window("2024-06-25", "2024-06-27");
+    let expansion = crate::ical::expand(&calendar, "cal", from, to);
+
+    assert_eq!(starts(&expansion), Vec::<String>::new());
+}
+
 /// A bare date is found in the window the way the series anchors it: midnight in its own zone.
 #[test]
 fn an_all_day_occurrence_moved_into_the_window_is_drawn_there() {
