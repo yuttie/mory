@@ -151,10 +151,290 @@
       "events": [
         {
           "calendar": "fixture",
+          "end": "2024-01-09 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-01-09 08:00:00+09:00",
+          "start": "2024-01-09 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-02-13 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-02-13 08:00:00+09:00",
+          "start": "2024-02-13 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-03-12 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-03-12 08:00:00+09:00",
+          "start": "2024-03-12 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-04-09 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-04-09 08:00:00+09:00",
+          "start": "2024-04-09 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
           "end": "2024-05-30 09:00:00+09:00",
           "name": "Inventory, moved",
           "recurrence_id": "2024-05-14 08:00:00+09:00",
           "start": "2024-05-30 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-06-11 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-06-11 08:00:00+09:00",
+          "start": "2024-06-11 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-07-09 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-07-09 08:00:00+09:00",
+          "start": "2024-07-09 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-08-13 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-08-13 08:00:00+09:00",
+          "start": "2024-08-13 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-09-10 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-09-10 08:00:00+09:00",
+          "start": "2024-09-10 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-10-08 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-10-08 08:00:00+09:00",
+          "start": "2024-10-08 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-11-12 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-11-12 08:00:00+09:00",
+          "start": "2024-11-12 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2024-12-10 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2024-12-10 08:00:00+09:00",
+          "start": "2024-12-10 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-01-14 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-01-14 08:00:00+09:00",
+          "start": "2025-01-14 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-02-11 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-02-11 08:00:00+09:00",
+          "start": "2025-02-11 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-03-11 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-03-11 08:00:00+09:00",
+          "start": "2025-03-11 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-04-08 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-04-08 08:00:00+09:00",
+          "start": "2025-04-08 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-05-13 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-05-13 08:00:00+09:00",
+          "start": "2025-05-13 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-06-10 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-06-10 08:00:00+09:00",
+          "start": "2025-06-10 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-07-08 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-07-08 08:00:00+09:00",
+          "start": "2025-07-08 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-08-12 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-08-12 08:00:00+09:00",
+          "start": "2025-08-12 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-09-09 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-09-09 08:00:00+09:00",
+          "start": "2025-09-09 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-10-14 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-10-14 08:00:00+09:00",
+          "start": "2025-10-14 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-11-11 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-11-11 08:00:00+09:00",
+          "start": "2025-11-11 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2025-12-09 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2025-12-09 08:00:00+09:00",
+          "start": "2025-12-09 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-01-13 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-01-13 08:00:00+09:00",
+          "start": "2026-01-13 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-02-10 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-02-10 08:00:00+09:00",
+          "start": "2026-02-10 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-03-10 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-03-10 08:00:00+09:00",
+          "start": "2026-03-10 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-04-14 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-04-14 08:00:00+09:00",
+          "start": "2026-04-14 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-05-12 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-05-12 08:00:00+09:00",
+          "start": "2026-05-12 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-06-09 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-06-09 08:00:00+09:00",
+          "start": "2026-06-09 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-07-14 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-07-14 08:00:00+09:00",
+          "start": "2026-07-14 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-08-11 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-08-11 08:00:00+09:00",
+          "start": "2026-08-11 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-09-08 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-09-08 08:00:00+09:00",
+          "start": "2026-09-08 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-10-13 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-10-13 08:00:00+09:00",
+          "start": "2026-10-13 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-11-10 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-11-10 08:00:00+09:00",
+          "start": "2026-11-10 08:00:00+09:00",
+          "uid": "moved-into-window@example"
+        },
+        {
+          "calendar": "fixture",
+          "end": "2026-12-08 10:00:00+09:00",
+          "name": "Inventory",
+          "recurrence_id": "2026-12-08 08:00:00+09:00",
+          "start": "2026-12-08 08:00:00+09:00",
           "uid": "moved-into-window@example"
         }
       ],
@@ -180,10 +460,6 @@
           },
           "start": "2024-01-09 08:00:00+09:00"
         }
-      },
-      "window": {
-        "from": "2024-05-27",
-        "to": "2024-05-29"
       }
     },
     "multi-day-all-day.ics": {
