@@ -352,6 +352,21 @@ describe('eventsFromEntries', () => {
         expect(errors).toEqual([['exclusions', '2024-05-02 17:30', 'Standup', 'a.md', null]]);
     });
 
+    // The rule is expanded over the whole of the last day, so the check has to cover it too.
+    it('reports one on the last day of the window', () => {
+        const { errors } = derive([
+            entry('a.md', {
+                Standup: {
+                    start: '2024-05-01 09:00',
+                    repeat: { freq: 'daily' },
+                    overrides: [{ at: '2024-05-03 17:30', name: 'Retro' }],
+                },
+            }),
+        ], { from: '2024-05-01', to: '2024-05-03' });
+
+        expect(errors).toEqual([['at', '2024-05-03 17:30', 'Standup', 'a.md', null]]);
+    });
+
     it('stays quiet about an adjustment outside the window', () => {
         const { errors } = derive([
             entry('a.md', {
@@ -711,6 +726,58 @@ describe('an override that moves its occurrence', () => {
         ], { from: '2024-05-01', to: '2024-05-02' });
 
         expect(events.map((e) => e.start)).toEqual(['2024-05-01 09:00', '2024-05-02 15:00']);
+    });
+
+    // The second Tuesday of June 2024 is the 11th; this one moved to the 25th.
+    const inventory = (adjustments: Partial<MetadataEvent>) => entry('a.md', {
+        Inventory: {
+            start: '2023-03-14 08:00',
+            end: '2023-03-14 10:00',
+            repeat: { freq: 'monthly', byday: ['2tue'] },
+            overrides: [
+                { at: '2024-06-11 08:00', start: '2024-06-25 08:00', end: '2024-06-25 09:00' },
+            ],
+            ...adjustments,
+        },
+    });
+    const home = { from: '2024-06-25', to: '2024-06-27' };
+
+    // The rule is expanded by where each occurrence was generated, so one moved in from the 11th
+    // was never met: Home, asking for three days, lost it while the calendar drew it.
+    it('is drawn when it moves into the window from outside it', () => {
+        const { events, errors } = derive([inventory({})], home);
+
+        expect(events.map((e) => [e.start, e.end]))
+            .toEqual([['2024-06-25 08:00', '2024-06-25 09:00']]);
+        expect(errors).toEqual([]);
+    });
+
+    it('stays excluded when the occurrence it moves is', () => {
+        const { events, errors } = derive([inventory({ exclusions: ['2024-06-11 08:00'] })], home);
+
+        expect(events).toEqual([]);
+        expect(errors).toEqual([]);
+    });
+
+    it('is reported when it moves an occurrence the rule does not generate', () => {
+        const { events, errors } = derive([inventory({
+            overrides: [{ at: '2024-06-12 08:00', start: '2024-06-25 08:00' }],
+        })], home);
+
+        expect(events).toEqual([]);
+        expect(errors).toEqual([['at', '2024-06-12 08:00', 'Inventory', 'a.md', null]]);
+    });
+
+    // A window with no occurrence of its own reads an unknown zone without complaint, so the
+    // problem first shows while looking for the slot this one moved from. It is the rule's.
+    it('reports an unknown zone met while looking for its slot under repeat', () => {
+        const { events, errors } = derive([inventory({
+            repeat: { freq: 'monthly', byday: ['2tue'], tz: 'Mars/Olympus' },
+        })], home);
+
+        expect(events).toEqual([]);
+        expect(errors).toEqual(
+            [['repeat', 'Unknown timezone "Mars/Olympus"', 'Inventory', 'a.md', null]]);
     });
 });
 
