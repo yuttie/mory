@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { collectUndone, putPlanEntry, readPlan, type MonthPlan } from '@/plans';
+import fixtures from '../../fixtures/plans/cases.json';
 const A = '3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13';
 const B = '8c1d52e4-6b0f-4a37-9d28-1e5f7a90c3b6';
 const C = 'b7e04d95-1c3a-4f62-8e17-d92a6c0b5f48';
 
 describe('day plans', () => {
+    for (const fixture of fixtures) {
+        it(`shared validation: ${fixture.name}`, () => {
+            if (fixture.valid) {
+                expect(() => readPlan(fixture.yaml, '2026-10')).not.toThrow();
+            }
+            else {
+                expect(() => readPlan(fixture.yaml, '2026-10')).toThrow();
+            }
+        });
+    }
     it('keeps order, deduplicates daily tasks, records interruptions and permits unknown UUIDs', () => {
         const plan: MonthPlan = {};
         putPlanEntry(plan, '2026-10-05', A, 'planned');
