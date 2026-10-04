@@ -1,0 +1,87 @@
+[
+    {
+        "name": "blank",
+        "yaml": "",
+        "valid": true
+    },
+    {
+        "name": "unknown UUID",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n",
+        "valid": true
+    },
+    {
+        "name": "uppercase UUID",
+        "yaml": "2026-10-05:\n    - task: 3F6A9C20-5D17-4E88-A2B4-70C91E5D8F13\n      origin: interruption\n      result: worked\n",
+        "valid": true
+    },
+    {
+        "name": "non RFC variant",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-02b4-70c91e5d8f13\n      origin: planned\n",
+        "valid": false
+    },
+    {
+        "name": "version1",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-1e88-a2b4-70c91e5d8f13\n      origin: planned\n",
+        "valid": false
+    },
+    {
+        "name": "origin sequence",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: [planned]\n",
+        "valid": false
+    },
+    {
+        "name": "result sequence",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n      result: [worked]\n",
+        "valid": false
+    },
+    {
+        "name": "origin mapping",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: {planned: true}\n",
+        "valid": false
+    },
+    {
+        "name": "null result",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n      result: null\n",
+        "valid": false
+    },
+    {
+        "name": "unknown key",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n      extra: data\n",
+        "valid": false
+    },
+    {
+        "name": "root false",
+        "yaml": "false",
+        "valid": false
+    },
+    {
+        "name": "root 0",
+        "yaml": "0",
+        "valid": false
+    },
+    {
+        "name": "root []",
+        "yaml": "[]",
+        "valid": false
+    },
+    {
+        "name": "root ''",
+        "yaml": "''",
+        "valid": false
+    },
+    {
+        "name": "invalid date",
+        "yaml": "2026-02-30: []",
+        "valid": false
+    },
+    {
+        "name": "wrong month",
+        "yaml": "2026-11-01: []",
+        "valid": false
+    },
+    {
+        "name": "duplicateUUID",
+        "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n    - task: 3F6A9C20-5D17-4E88-A2B4-70C91E5D8F13\n      origin: planned",
+        "valid": false
+    }
+]

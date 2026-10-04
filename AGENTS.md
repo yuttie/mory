@@ -146,7 +146,7 @@ comments, block scalars and flow-style entries rather than formatting.
 point `MORY_CORPUS` at a repository of notes and run it whenever that module changes.
 
 A path under `.tasks/` must keep the UUIDv4 naming `entries_to_tree` derives the task tree from,
-and `.mory/tasks.yaml` is read-only through MCP — legacy YAML using anchors and aliases that a
+and `.mory/tasks-v1.yaml` is read-only through MCP — legacy YAML using anchors and aliases that a
 rewrite would silently expand into independent copies.
 
 `list_events` does **not** expand recurrence rules: it returns the rule as declared and says so in
