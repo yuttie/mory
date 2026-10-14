@@ -145,9 +145,12 @@ changes that line, and leaves every other byte alone; `serde_yaml` then parses b
 result and the edited text, and the edit is refused unless they are the same value. Re-serializing
 was tried and rejected: a `serde_yaml` round-trip reproduces hardly any note byte for byte, and a
 post-processor tuned to a house style mends only some of the rest, because what they lose is
-comments, block scalars and flow-style entries rather than formatting.
-`tests::frontmatter_edits_a_real_corpus` measures the in-place editor, and is ignored by default;
-point `MORY_CORPUS` at a repository of notes and run it whenever that module changes.
+comments, block scalars and flow-style entries rather than formatting. A list of occurrences is
+edited an item at a time for the same reason, so the items around one keep their lines, flow style
+and comments included: an event's `instances` or `times` is where a series kept by hand is, and
+setting the list whole would rewrite all of it. `tests::frontmatter_edits_a_real_corpus` measures
+the in-place editor, and is ignored by default; point `MORY_CORPUS` at a repository of notes and run
+it whenever that module changes.
 
 A path under `.tasks/` must keep the UUIDv4 naming the web app derives the task tree from
 (`taskUuidOf` in `frontend/src/task-forest.ts`), which leaves a task named otherwise out of it,
@@ -185,9 +188,11 @@ makes `backend/src/urgency.rs` a second copy of `frontend/src/urgency.ts`, and `
 `mcp/tools.rs` a second copy of `urgency` and `progress` in `frontend/src/stores/tasks.ts`:
 `fixtures/urgency/cases.json` holds the first pair to each other and `hierarchy.json` the second,
 so change one, change the other and run both halves. A task's dates, and an event's `start`,
-`until` and `exclusions`, are refused unless `urgency::instant` reads them: a bare date or a
-datetime carrying its offset, the convention below. An event's `end` may also be a time of day
-or a duration, as `normalizeEndTime` reads one.
+`until`, `exclusions` and the `start` of an occurrence it lists, are refused unless
+`urgency::instant` reads them: a bare date or a datetime carrying its offset, the convention below.
+An event's `end` may also be a time of day or a duration, as `normalizeEndTime` reads one. An
+occurrence to remove is matched by instant (`note_events::instant_of`, the twin of `instantOf`), so
+an older start written without an offset is read in moried's zone.
 
 The plan tools read and write `.mory/plans/` through `backend/src/plans.rs`, which refuses a
 month as `readPlan` does and writes one as `writePlan` does, and each write is checked against
