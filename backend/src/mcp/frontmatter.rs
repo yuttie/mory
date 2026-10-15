@@ -7,7 +7,7 @@
 //! they lose is not all formatting: comments are dropped, block scalars are reflowed, and
 //! flow-style entries such as `{ start: 2025-04-10 09:00, end: +1.5h }` are expanded. A list of
 //! candidate dates commented out under an `events:` block is deleted. "The notes must outlive the
-//! app" is not compatible with rewriting a whole note every time a task's progress changes.
+//! app" is not compatible with rewriting a whole note every time a task's status changes.
 //!
 //! So the edit is textual: find the key's line, change that line, leave every other byte alone.
 //! Text manipulation being what it is, the result is then checked against an oracle --
