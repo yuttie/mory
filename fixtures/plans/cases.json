@@ -93,5 +93,10 @@
         "name": "tilde day",
         "yaml": "2026-10-05: ~\n",
         "valid": false
+    },
+    {
+        "name": "omap root",
+        "yaml": "!!omap\n- 2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n",
+        "valid": false
     }
 ]
