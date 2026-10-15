@@ -120,7 +120,7 @@ pub async fn search_notes(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ReadArgs {
-    /// The exact repository path, as a search result reported it: `notes/thing-<uuid>.md`.
+    /// The exact repository path, as a search result reported it: `ideas/draft.md`.
     pub path: String,
 }
 
@@ -187,7 +187,7 @@ fn within_limit(text: &str) -> &str {
 
 /// The default and maximum page for every listing tool.
 ///
-/// A repository may hold thousands of entries. Handing a model all of them costs a large part of a
+/// A repository may hold thousands of files. Handing a model all of them costs a large part of a
 /// context window and tells it almost nothing, so a page is the only shape offered.
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 500;
