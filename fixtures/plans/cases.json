@@ -83,5 +83,15 @@
         "name": "duplicateUUID",
         "yaml": "2026-10-05:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n    - task: 3F6A9C20-5D17-4E88-A2B4-70C91E5D8F13\n      origin: planned",
         "valid": false
+    },
+    {
+        "name": "null day",
+        "yaml": "2026-10-05:\n2026-10-06:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n",
+        "valid": false
+    },
+    {
+        "name": "tilde day",
+        "yaml": "2026-10-05: ~\n",
+        "valid": false
     }
 ]
