@@ -32,7 +32,7 @@
             >{{ item.title }}</span>
             <span
                 v-else
-                v-bind:title="item.title ?? undefined"
+                v-bind:title="captionFor?.(item) === undefined ? item.title ?? undefined : `${item.title ?? ''} — ${captionFor(item)}`"
                 v-bind:class="emphasisOf(item)"
                 v-bind:style="{ textDecorationLine: item.metadata?.task?.status?.kind === 'canceled' ? 'line-through' : 'none' }"
             >
@@ -42,6 +42,11 @@
                     v-bind:terms="highlight"
                 />
                 <template v-else>{{ item.title }}</template>
+                <!-- Apart from the title by a space, so the two are not read as one word. -->
+                <span
+                    v-if="captionFor?.(item) !== undefined"
+                    class="task-tree-caption text-medium-emphasis"
+                >{{ ` ${captionFor(item)}` }}</span>
             </span>
         </template>
         <template v-slot:append="{ item }">
@@ -127,6 +132,8 @@ const props = defineProps<{
     // Whether the closed tasks among each list of siblings are drawn as one row until it is
     // asked for them (see task-tree-fold.ts).
     foldClosed?: boolean;
+    // What to say after a row's title, such as where a task listed apart from its parents lives.
+    captionFor?: (item: TaskNode) => string | undefined;
 }>();
 
 // Emits
@@ -269,3 +276,11 @@ function onDrop(id: UUID, target: string) {
 
 defineExpose({ reveal });
 </script>
+
+<style scoped>
+/* After the title, smaller, and the first to go when the row runs out of room. */
+.task-tree-caption {
+    margin-left: 0.25em;
+    font-size: 0.85em;
+}
+</style>
