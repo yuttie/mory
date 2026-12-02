@@ -2,9 +2,10 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { mockBackend, uuid } from './backend';
 
-function note(title: string, { status = 'todo' }: { status?: string } = {}): string {
+function note(title: string, { status = 'todo', tags }: { status?: string; tags?: string[] } = {}): string {
     return [
         '---',
+        ...(tags === undefined ? [] : [`tags: [${tags.join(', ')}]`]),
         'task:',
         '  status:',
         `    kind: ${status}`,
@@ -126,6 +127,32 @@ test('finds tasks by title and opens the tasks above them', async ({ context, pa
 
     await search(page).fill('nothing like it');
     await expect(tree(page).getByRole('treeitem')).toHaveCount(0);
+    await expect(tree(page)).toContainText('No tasks match.');
+});
+
+// A tag is found on the task carrying it, by a part of it in any case, and marks nothing: the tasks
+// above it are drawn dimmed, as they are there only for it.
+test('finds tasks by a tag, and dims the tasks kept for them', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        [`.tasks/${LAUNCH}/${SHIP}.md`]: note('Ship', { tags: ['project'] }),
+        [`.tasks/${uuid(7)}.md`]: note('Plan the release party', { tags: ['Party', 'project:fun'] }),
+    });
+    await page.goto('/tasks-next');
+    await expect(rows(page)).toHaveText(['Launch', 'Water the plants', 'Plan the release party']);
+
+    await search(page).fill('#PROJ');
+    await expect(rows(page)).toHaveText(['Launch', 'Ship', 'Plan the release party']);
+    await expect(tree(page).locator('mark')).toHaveCount(0);
+    await expect(row(page, 'Launch').locator('.v-list-item-title span').first()).toHaveClass(/text-medium-emphasis/);
+    await expect(row(page, 'Ship').locator('.v-list-item-title span').first()).not.toHaveClass(/text-medium-emphasis/);
+
+    // A word and a tag both, the word marked; and the full-width ＃ an input method types.
+    await search(page).fill('release ＃party');
+    await expect(rows(page)).toHaveText(['Plan the release party']);
+    await expect(tree(page).locator('mark')).toHaveText(['release']);
+
+    await search(page).fill('#nothing');
     await expect(tree(page)).toContainText('No tasks match.');
 });
 
