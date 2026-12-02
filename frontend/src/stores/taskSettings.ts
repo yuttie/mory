@@ -5,6 +5,7 @@ import YAML from 'yaml';
 import { readTaskSettings, type TaskSettings } from '@/urgency';
 import { readPlanningSettings, type PlanningSettings } from '@/estimate';
 import { readStatusColors, resolveStatusColors, writeStatusColors, type StatusColorEdits, type StatusColors } from '@/status-color';
+import { readSavedSearches, writeSavedSearches, type SavedSearch, type SavedSearchEdit } from '@/saved-searches';
 import { useFilesStore } from '@/stores/files';
 import { keepEqual } from '@/keep';
 
@@ -17,6 +18,8 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
     // As the file writes them; `resolvedStatusColors` is what to draw.
     const statusColors = ref<StatusColors>({});
     const resolvedStatusColors = computed(() => resolveStatusColors(statusColors.value));
+    // The searches of the task tree listed above it.
+    const savedSearches = ref<SavedSearch[]>([]);
     const problems = ref<string[]>([]);
     // The commit the last read began at, or `null` when it reached no file to read, failing for
     // moried or the network rather than for what the file holds: what needs the settings as of a
@@ -41,18 +44,21 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
                         const parsed = readTaskSettings(value);
                         const colors = readStatusColors(value);
                         const planned = readPlanningSettings(value);
+                        const saved = readSavedSearches(value);
                         // Each task's urgency is worked out from `settings`, so the same settings
                         // read again must not stand in for them.
                         keepEqual(settings, parsed.settings);
                         keepEqual(statusColors, colors.colors);
                         keepEqual(planning, planned.settings);
-                        keepEqual(problems, [...parsed.problems, ...(parsed.settings.lead_time_by_tag === undefined ? [] : untextTagKeys(source)), ...colors.problems, ...planned.problems]);
+                        keepEqual(savedSearches, saved.searches);
+                        keepEqual(problems, [...parsed.problems, ...(parsed.settings.lead_time_by_tag === undefined ? [] : untextTagKeys(source)), ...colors.problems, ...planned.problems, ...saved.problems]);
                         readAt.value = commit;
                     }
                     catch (error) {
                         keepEqual(settings, {});
                         keepEqual(statusColors, {});
                         keepEqual(planning, {});
+                        keepEqual(savedSearches, []);
                         keepEqual(problems, isMissing(error) ? [] : [String(error)]);
                         readAt.value = axios.isAxiosError(error) && !isMissing(error) ? null : commit;
                     }
@@ -78,11 +84,21 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
         void load();
     }, { immediate: true });
     /// Make `edits` to the colours the statuses are drawn in, changing only their lines of the file.
-    ///
-    /// Made to the file as it is now, not as it was last read, so a colour set meanwhile -- by hand,
-    /// through MCP, on another machine -- survives; and the write is refused if the file changes
-    /// again before it lands, rather than putting back what that change replaced.
     async function saveStatusColors(edits: StatusColorEdits): Promise<void> {
+        const edited = await editFile((source) => writeStatusColors(source, edits));
+        statusColors.value = readStatusColors(YAML.parse(edited)).colors;
+    }
+    /// Save, change or remove a search of the task tree, changing only its lines of the file.
+    async function editSavedSearches(edit: SavedSearchEdit): Promise<void> {
+        const edited = await editFile((source) => writeSavedSearches(source, edit));
+        savedSearches.value = readSavedSearches(YAML.parse(edited)).searches;
+    }
+    /// The file as `edit` leaves it, written unless that is as it was.
+    ///
+    /// Made to the file as it is now, not as it was last read, so a setting changed meanwhile -- by
+    /// hand, through MCP, on another machine -- survives; and the write is refused if the file
+    /// changes again before it lands, rather than putting back what that change replaced.
+    async function editFile(edit: (source: string) => string): Promise<string> {
         let source = '';
         let etag = 'absent';
         try {
@@ -98,7 +114,7 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
                 throw error;
             }
         }
-        const edited = writeStatusColors(source, edits);
+        const edited = edit(source);
         if (edited !== source) {
             try {
                 await files.writeChecked(TASK_SETTINGS_PATH, edited, etag);
@@ -111,9 +127,9 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
                 throw error;
             }
         }
-        statusColors.value = readStatusColors(YAML.parse(edited)).colors;
+        return edited;
     }
-    return { settings, planning, statusColors, resolvedStatusColors, problems, readAt, load, loadAt, saveStatusColors };
+    return { settings, planning, statusColors, resolvedStatusColors, savedSearches, problems, readAt, load, loadAt, saveStatusColors, editSavedSearches };
 });
 
 /// A problem for each key of `lead_time_by_tag` that YAML reads as something other than text, such

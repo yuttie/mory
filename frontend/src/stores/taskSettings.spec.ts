@@ -167,6 +167,42 @@ describe('status colours', () => {
 
 });
 
+describe('saved searches', () => {
+    it('reads them beside the other settings, and reports the ones it leaves out with the rest', async () => {
+        files.read.mockResolvedValue('default_lead_time: 7d\nsaved_searches:\n    - name: Projects\n      query: "#project"\n    - name: Empty\n');
+        const store = useTaskSettingsStore();
+        await store.load();
+        expect(store.savedSearches).toEqual([{ name: 'Projects', query: '#project' }]);
+        expect(store.problems).toEqual(['Saved search "Empty" has no query; give it words or #tags as text.']);
+    });
+
+    it('lists none from a file it cannot read', async () => {
+        files.read.mockResolvedValue('saved_searches:\n    - name: Projects\n      query: "#project"\n');
+        const store = useTaskSettingsStore();
+        await store.load();
+        files.read.mockResolvedValue('saved_searches: [\n');
+        reactive(files).commitId = 'broken';
+        await vi.waitFor(() => expect(store.readAt).toBe('broken'));
+        expect(store.savedSearches).toEqual([]);
+    });
+
+    it('saves a search into the file as it is now, so a setting changed meanwhile survives', async () => {
+        const store = useTaskSettingsStore();
+        await store.load();
+        files.readVersion.mockResolvedValue({ content: 'default_lead_time: 14d # by hand\n', etag: '"v2"' });
+        await store.editSavedSearches({ kind: 'add', search: { name: 'Projects', query: '#project' } });
+        expect(files.writeChecked).toHaveBeenCalledWith('.mory/tasks.yaml', 'default_lead_time: 14d # by hand\nsaved_searches:\n    - name: Projects\n      query: "#project"\n', '"v2"');
+        expect(store.savedSearches).toEqual([{ name: 'Projects', query: '#project' }]);
+    });
+
+    it('writes nothing for a search saved under a name taken meanwhile', async () => {
+        files.readVersion.mockResolvedValue({ content: 'saved_searches:\n    - name: Projects\n      query: "#area"\n', etag: '"v2"' });
+        const store = useTaskSettingsStore();
+        await expect(store.editSavedSearches({ kind: 'add', search: { name: 'Projects', query: '#project' } })).rejects.toThrow('already');
+        expect(files.writeChecked).not.toHaveBeenCalled();
+    });
+});
+
 describe('untextTagKeys', () => {
     it('reports a key of lead_time_by_tag that is not text, and passes one quoted', () => {
         expect(untextTagKeys('lead_time_by_tag:\n    2024: 3d\n    "2025": 3d\n    true: 1w\n    work: 2d\n')).toEqual([
