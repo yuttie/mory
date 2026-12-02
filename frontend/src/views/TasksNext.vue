@@ -93,7 +93,7 @@
                     v-bind:open="treeOpenNodes"
                     v-bind:highlight="treeTerms"
                     v-bind:found="filteredTree.found"
-                    v-bind:fold-closed="treeTerms.length === 0"
+                    v-bind:fold-closed="!treeSearching"
                     show-add-child
                     show-edit
                     movable
@@ -543,6 +543,7 @@ const taskStatuses = computed<Record<StatusKind, TaskNode[]>>(() => {
 const {
     search: treeSearch,
     terms: treeTerms,
+    searching: treeSearching,
     filtered: filteredTree,
     open: treeOpenNodes,
     openAlso: openInTree,

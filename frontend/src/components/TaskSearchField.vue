@@ -6,6 +6,7 @@
         v-model="query"
         v-bind:prepend-inner-icon="mdiMagnify"
         v-bind:label="label"
+        placeholder="Words or #tags"
         single-line
         density="compact"
         variant="outlined"
