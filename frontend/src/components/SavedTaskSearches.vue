@@ -150,7 +150,23 @@ function open(name: string) {
     }
 }
 
-defineExpose({ open });
+// Keeps a search open, or its branches, under the name it was given in place of the one it had.
+function rename(from: string, to: string) {
+    if (isOpen(from)) {
+        opened.value = [...opened.value.filter((each) => each !== from && each !== to), to];
+    }
+    const { [from]: nodes, ...rest } = openNodes.value;
+    openNodes.value = nodes === undefined ? rest : { ...rest, [to]: nodes };
+}
+
+// Forgets a search deleted, so one saved later under its name starts closed.
+function forget(name: string) {
+    opened.value = opened.value.filter((each) => each !== name);
+    const { [name]: _, ...rest } = openNodes.value;
+    openNodes.value = rest;
+}
+
+defineExpose({ open, rename, forget });
 </script>
 
 <style scoped>
