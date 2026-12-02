@@ -96,8 +96,11 @@
                     v-model:search="treeSearch"
                     v-model:hidden-statuses="hiddenTreeStatuses"
                     class="tree-search flex-grow-0"
+                    savable
+                    v-on:save="onSaveSearch"
                 />
                 <SavedTaskSearches
+                    ref="savedSearchesRef"
                     v-bind:searches="taskSettings.savedSearches"
                     v-bind:hidden-statuses="hiddenTreeStatuses"
                     v-bind:selected="selectedSearchName"
@@ -107,7 +110,18 @@
                     class="saved-searches-pane"
                     v-on:add-child-task="onAddChildTask"
                     v-on:edit-task="onEditTask"
-                />
+                >
+                    <template #actions="{ search }">
+                        <v-icon-btn
+                            v-bind:icon="mdiPencilOutline"
+                            variant="text"
+                            size="small"
+                            v-bind:title="`Edit ${search.name}`"
+                            v-bind:aria-label="`Edit ${search.name}`"
+                            v-on:click.stop.prevent="onEditSearch(search)"
+                        />
+                    </template>
+                </SavedTaskSearches>
                 <div
                     v-if="filteredForest.length === 0 && store.tree.length > 0"
                     class="text-medium-emphasis pa-4"
@@ -324,6 +338,13 @@
             v-model="quickAddDialogIsVisible"
             v-bind:initial-parent="quickAddStart"
         />
+        <SavedSearchDialog
+            v-model="searchDialogIsVisible"
+            v-bind:editing="searchEdited"
+            v-bind:initial-query="searchToSave"
+            v-on:saved="onSearchSaved"
+            v-on:removed="onSearchRemoved"
+        />
 
         <!-- Parent Selection Dialog -->
         <ParentSelectionDialog
@@ -357,6 +378,7 @@ import { useLocalStorage } from '@/composables/localStorage';
 import AppBarContent from '@/components/AppBarContent.vue';
 import TaskTreeSearch from '@/components/TaskTreeSearch.vue';
 import SavedTaskSearches from '@/components/SavedTaskSearches.vue';
+import SavedSearchDialog from '@/components/SavedSearchDialog.vue';
 import { type SavedSearch, savedSearchForest } from '@/saved-searches';
 import { useTaskTreeFilter } from '@/composables/taskTreeFilter';
 import type NewTaskDialog from '@/components/NewTaskDialog.vue';
@@ -368,6 +390,7 @@ import {
     mdiCalendarMultiselectOutline,
     mdiDotsVertical,
     mdiFormatListChecks,
+    mdiPencilOutline,
     mdiGridLarge,
     mdiPencil,
     mdiPlus,
@@ -722,6 +745,45 @@ function listRouteFor(node: TaskNode): RouteLocationRaw {
 // Where choosing a saved search goes: what it finds, listed in the view the list is in.
 function searchRouteFor(search: SavedSearch): RouteLocationRaw {
     return tasksRoute(searchSelection(search.name), descendantsViewMode.value);
+}
+
+const savedSearchesRef = ref<InstanceType<typeof SavedTaskSearches> | null>(null);
+
+// The saved search open in the dialog to change, or none while it saves the tree's search afresh.
+const searchDialogIsVisible = ref(false);
+const searchEdited = ref<SavedSearch | undefined>(undefined);
+const searchToSave = ref('');
+
+function onSaveSearch(query: string) {
+    searchEdited.value = undefined;
+    searchToSave.value = query;
+    searchDialogIsVisible.value = true;
+}
+
+function onEditSearch(search: SavedSearch) {
+    searchEdited.value = search;
+    searchDialogIsVisible.value = true;
+}
+
+// A search saved afresh opens in the sidebar, so what it finds is seen where it was saved; one
+// renamed while chosen stays chosen under its new name.
+function onSearchSaved(search: SavedSearch, before: string | undefined) {
+    if (before === undefined) {
+        savedSearchesRef.value?.open(search.name);
+        return;
+    }
+    savedSearchesRef.value?.rename(before, search.name);
+    if (before !== search.name && selectedSearchName.value === before) {
+        void router.replace(tasksRoute(searchSelection(search.name), descendantsViewMode.value));
+    }
+}
+
+// A search deleted while chosen leaves all the tasks listed, as nothing chooses fewer.
+function onSearchRemoved(name: string) {
+    savedSearchesRef.value?.forget(name);
+    if (selectedSearchName.value === name) {
+        void router.replace(tasksRoute(undefined, descendantsViewMode.value));
+    }
 }
 
 function navigateToState(selectedNodeId?: string, viewMode?: string) {

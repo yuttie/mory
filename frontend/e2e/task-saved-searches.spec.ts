@@ -133,3 +133,70 @@ test('lists what a chosen search finds in the view, and keeps it chosen over the
     await page.locator('.app-bar-ancestors').getByRole('link', { name: 'All tasks' }).click();
     await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/eisenhower$/);
 });
+
+test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    const save = page.getByRole('button', { name: 'Save this search' });
+    // A disabled v-icon-btn says so by its class alone.
+    await expect(save).toHaveClass(/v-icon-btn--disabled/);
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('#trip');
+    await expect(save).not.toHaveClass(/v-icon-btn--disabled/);
+    await save.click();
+
+    const dialog = page.getByRole('dialog');
+    const name = dialog.getByRole('textbox', { name: 'Name' });
+    await expect(name).toBeFocused();
+    await expect(dialog.getByRole('textbox', { name: 'Search for' })).toHaveValue('#trip');
+    // A name another search has is refused before anything is written.
+    await name.fill('Projects');
+    await expect(dialog.getByText('Another search is saved under this name.')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await name.fill('学会 trips');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toBeHidden();
+    expect(repository.writes.at(-1)).toEqual({
+        path: '.mory/tasks.yaml',
+        content: SETTINGS + '    - name: 学会 trips\n      query: "#trip"\n',
+    });
+    // Opened where it was saved, on what it finds.
+    await expect(rows(page, '学会 trips')).toHaveText(['Conference talk Student research']);
+
+    // Renamed while chosen, it stays chosen under its new name.
+    await searchRow(page, '学会 trips').click();
+    await expect.poll(() => decodeURIComponent(page.url())).toMatch(/\/tasks-next\/search:学会 trips\/descendants\/status$/);
+    await page.getByRole('button', { name: 'Edit 学会 trips' }).click();
+    await expect(name).toHaveValue('学会 trips');
+    await name.fill('出張');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toBeHidden();
+    expect(repository.writes.at(-1)?.content).toBe(SETTINGS + '    - name: 出張\n      query: "#trip"\n');
+    await expect.poll(() => decodeURIComponent(page.url())).toMatch(/\/tasks-next\/search:出張\/descendants\/status$/);
+    await expect(page.locator('.app-bar-current')).toHaveText('出張');
+    await expect(rows(page, '出張')).toHaveText(['Conference talk Student research']);
+
+    // Deleted only once asked again, and while chosen, leaving all the tasks listed.
+    const writes = repository.writes.length;
+    await page.getByRole('button', { name: 'Edit 出張' }).click();
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await expect(dialog.getByText('Delete the saved search “出張”?')).toBeVisible();
+    expect(repository.writes).toHaveLength(writes);
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await expect(dialog).toBeHidden();
+    expect(repository.writes.at(-1)?.content).toBe(SETTINGS);
+    await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status$/);
+    await expect(saved(page).locator('.saved-search-row .v-list-item-title')).toHaveText(['Projects', '研究 / 今']);
+});
+
+test('says why a search was not saved, and keeps what was typed', async ({ context, page }) => {
+    // Written by hand in a shape the settings cannot be edited in.
+    await mockBackend(context, { ...NOTES, '.mory/tasks.yaml': 'tasks:\n    backlog: []\n' });
+    await page.goto('/tasks-next');
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('#project');
+    await page.getByRole('button', { name: 'Save this search' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Projects');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog.locator('.v-alert')).toContainText('legacy task data');
+    await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Projects');
+});
