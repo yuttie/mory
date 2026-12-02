@@ -5,8 +5,9 @@ import materialColors from 'vuetify/util/colors';
 import YAML from 'yaml';
 
 import { parseEventColor } from '@/event-color';
-import { columnOf, hasKey, indentBlock, lineEnding, sameValue, splice } from '@/frontmatter';
+import { columnOf, hasKey, sameValue, splice } from '@/frontmatter';
 import { STATUS_KINDS, type StatusKind } from '@/task';
+import { isMapping, openTasksYaml, trimmedEnd, valueOf, wholeLines, writeBlock } from '@/tasks-yaml';
 
 // What a status is drawn in where `.mory/tasks.yaml` sets nothing.
 export const DEFAULT_STATUS_COLOR: Record<StatusKind, string> = {
@@ -116,24 +117,8 @@ export type StatusColorEdits = Partial<Record<StatusKind, string | null>>;
 /// Throws, writing nothing, on a file this cannot read or edit, or when the result would mean
 /// anything other than the original with these edits.
 export function writeStatusColors(source: string, edits: StatusColorEdits): string {
-    // A byte-order mark is no part of the YAML, and goes back where it was.
-    const bom = source.startsWith('﻿') ? '﻿' : '';
-    const text = source.slice(bom.length);
-    const doc = YAML.parseDocument(text);
-    if (doc.errors.length > 0) {
-        throw new Error(`It is not valid YAML: ${doc.errors[0].message}`);
-    }
-    const root = doc.contents;
-    if (root !== null && !(YAML.isMap(root) && !root.flow)) {
-        throw new Error('It must be a block mapping.');
-    }
-    const before = valueOf(doc);
-    if (before === undefined) {
-        throw new Error('It could not be read.');
-    }
-    if ('tasks' in before) {
-        throw new Error('It still holds legacy task data; move that to tasks-v1.yaml first.');
-    }
+    const file = openTasksYaml(source);
+    const before = file.value;
     const old = before.status_colors;
     const colors: Record<string, unknown> = isMapping(old) ? { ...old } : {};
     const kinds = STATUS_KINDS.filter((kind) => edits[kind] !== undefined);
@@ -154,24 +139,14 @@ export function writeStatusColors(source: string, edits: StatusColorEdits): stri
         return source;
     }
 
-    const eol = lineEnding(text);
-    const pairs = YAML.isMap(root) ? root.items : [];
-    const pair = pairs.find((item) => hasKey(item, 'status_colors'));
-    const block = pair?.value;
-    let edited: string;
-    if (pair === undefined) {
-        edited = insertBlock(text, YAML.isMap(root) ? root : null, colors, eol);
-    }
-    else if (YAML.isMap(block) && !block.flow && Object.keys(colors).length > 0 && block.items.every((item) => YAML.isScalar(item.key) && item.key.range)) {
-        edited = editEntries(text, block, kinds.map((kind) => [kind, edits[kind] as string | null]), eol);
-    }
-    else {
-        edited = replacePair(text, pair, colors, indentStep(text, pairs), eol);
-    }
+    const block = file.root?.items.find((item) => hasKey(item, 'status_colors'))?.value;
+    const edited = YAML.isMap(block) && !block.flow && Object.keys(colors).length > 0 && block.items.every((item) => YAML.isScalar(item.key) && item.key.range)
+        ? editEntries(file.text, block, kinds.map((kind) => [kind, edits[kind] as string | null]), file.eol)
+        : writeBlock(file, 'status_colors', Object.keys(colors).length > 0 ? colors : undefined);
     if (!sameValue(valueOf(YAML.parseDocument(edited)), expected)) {
         throw new Error('It is written in a way this cannot edit in place; change status_colors: in it by hand.');
     }
-    return bom + edited;
+    return file.bom + edited;
 }
 
 // Each edit made to the entry it is about: changed on its own line, its line removed, or a line
@@ -208,33 +183,6 @@ function editEntries(text: string, block: YAML.YAMLMap, edits: [StatusKind, stri
         .reduce((result, edit) => splice(result, edit.from, edit.to, edit.text), text);
 }
 
-// The pair written afresh in block style, or, with no colours left, removed: the lines it took,
-// its own comments with them, so neither an empty key nor a stray comment is left behind.
-function replacePair(text: string, pair: YAML.Pair<YAML.Scalar, unknown>, colors: Record<string, unknown>, step: number, eol: string): string {
-    const from = pair.key.range![0];
-    const value = YAML.isNode(pair.value) && pair.value.range ? pair.value.range : null;
-    if (Object.keys(colors).length === 0) {
-        const lines = wholeLines(text, from, trimmedEnd(text, from, value ? value[2] : pair.key.range![1]));
-        return splice(text, lines.from, lines.to, '');
-    }
-    const column = columnOf(text, from);
-    const written = 'status_colors:' + eol + indentBlock(YAML.stringify(colors, { lineWidth: 0 }), column + step, eol);
-    return splice(text, from, trimmedEnd(text, from, value ? value[1] : pair.key.range![1]), written);
-}
-
-// A new block, after the other settings and before anything that follows them -- a comment at the
-// end, or the `...` that ends the document -- at the settings' own indentation.
-function insertBlock(text: string, root: YAML.YAMLMap | null, colors: Record<string, unknown>, eol: string): string {
-    const pairs = root === null ? [] : root.items;
-    const first = pairs[0]?.key;
-    const column = YAML.isScalar(first) && first.range ? columnOf(text, first.range[0]) : 0;
-    const written = ' '.repeat(column) + 'status_colors:' + eol
-        + indentBlock(YAML.stringify(colors, { lineWidth: 0 }), column + indentStep(text, pairs), eol) + eol;
-    const at = root?.range ? root.range[1] : text.length;
-    const atLineStart = at === 0 || text[at - 1] === '\n';
-    return splice(text, at, at, (atLineStart ? '' : eol) + written);
-}
-
 // `kind: colour`, the colour quoted where YAML needs it to be, as `"#ff0000"` does.
 function entry(kind: StatusKind, color: string): string {
     return `${kind}: ${YAML.stringify(color, { lineWidth: 0 }).trimEnd()}`;
@@ -244,51 +192,6 @@ function entry(kind: StatusKind, color: string): string {
 function endOf(text: string, item: YAML.Pair<YAML.Scalar, unknown>): number {
     const value = YAML.isNode(item.value) && item.value.range ? item.value.range[1] : item.key.range![1];
     return trimmedEnd(text, item.key.range![0], value);
-}
-
-// `to`, moved back over the whitespace before it: a block's range runs on through the line break
-// after it, a flow one's does not.
-function trimmedEnd(text: string, from: number, to: number): number {
-    let end = to;
-    while (end > from && /\s/.test(text[end - 1])) {
-        end -= 1;
-    }
-    return end;
-}
-
-// The whole lines from `from` to `to`, line break included.
-function wholeLines(text: string, from: number, to: number): { from: number; to: number } {
-    const lineEnd = text.indexOf('\n', to);
-    return { from: text.lastIndexOf('\n', from - 1) + 1, to: lineEnd === -1 ? text.length : lineEnd + 1 };
-}
-
-// The document as values, a document with nothing in it, or only comments, being an empty mapping
-// as the readers take it; `undefined` if it cannot be read as values at all, as an alias with
-// nothing to refer to cannot.
-function valueOf(doc: YAML.Document.Parsed): Record<string, unknown> | undefined {
-    if (doc.errors.length > 0) {
-        return undefined;
-    }
-    try {
-        return (doc.toJS() ?? {}) as Record<string, unknown>;
-    }
-    catch {
-        return undefined;
-    }
-}
-
-function isMapping(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-// The author's indentation step, from the first block mapping they nested, or the app's own.
-function indentStep(text: string, pairs: YAML.Pair<unknown, unknown>[]): number {
-    for (const pair of pairs) {
-        if (YAML.isScalar(pair.key) && pair.key.range && YAML.isMap(pair.value) && !pair.value.flow && pair.value.range) {
-            return columnOf(text, pair.value.range[0]) - columnOf(text, pair.key.range[0]);
-        }
-    }
-    return 4;
 }
 
 function isStatusKind(kind: unknown): kind is StatusKind {
