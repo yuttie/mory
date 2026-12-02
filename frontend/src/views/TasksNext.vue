@@ -63,6 +63,24 @@
                         <span class="app-bar-separator text-medium-emphasis">›</span>
                         <span class="app-bar-current">{{ selectedNode.title || 'Untitled' }}</span>
                     </template>
+                    <!-- A saved search lists what it finds in place of a task's descendants, under all
+                         the tasks it searches. -->
+                    <template v-else-if="selectedSearchName !== undefined">
+                        <span class="app-bar-ancestors text-medium-emphasis">
+                            <router-link
+                                v-bind:to="tasksRoute(undefined, descendantsViewMode)"
+                                class="app-bar-link"
+                            >All tasks</router-link>
+                        </span>
+                        <span class="app-bar-separator text-medium-emphasis">›</span>
+                        <span class="app-bar-current">
+                            <v-icon
+                                v-bind:icon="mdiBookmarkOutline"
+                                size="small"
+                            />
+                            {{ selectedSearchName }}
+                        </span>
+                    </template>
                     <!-- The root alone, so the path still says what the list holds with nothing
                          selected, and the root does not come and go with the selection. -->
                     <span
@@ -78,6 +96,17 @@
                     v-model:search="treeSearch"
                     v-model:hidden-statuses="hiddenTreeStatuses"
                     class="tree-search flex-grow-0"
+                />
+                <SavedTaskSearches
+                    v-bind:searches="taskSettings.savedSearches"
+                    v-bind:hidden-statuses="hiddenTreeStatuses"
+                    v-bind:selected="selectedSearchName"
+                    v-bind:active="activeNodeId"
+                    v-bind:search-route-for="searchRouteFor"
+                    v-bind:task-route-for="treeRouteFor"
+                    class="saved-searches-pane"
+                    v-on:add-child-task="onAddChildTask"
+                    v-on:edit-task="onEditTask"
                 />
                 <div
                     v-if="filteredForest.length === 0 && store.tree.length > 0"
@@ -327,11 +356,14 @@ import { useDisplay } from 'vuetify';
 import { useLocalStorage } from '@/composables/localStorage';
 import AppBarContent from '@/components/AppBarContent.vue';
 import TaskTreeSearch from '@/components/TaskTreeSearch.vue';
+import SavedTaskSearches from '@/components/SavedTaskSearches.vue';
+import { type SavedSearch, savedSearchForest } from '@/saved-searches';
 import { useTaskTreeFilter } from '@/composables/taskTreeFilter';
 import type NewTaskDialog from '@/components/NewTaskDialog.vue';
 import type TaskTree from '@/components/TaskTree.vue';
 
 import {
+    mdiBookmarkOutline,
     mdiCalendarClockOutline,
     mdiCalendarMultiselectOutline,
     mdiDotsVertical,
@@ -343,7 +375,7 @@ import {
 } from '@mdi/js';
 
 import { type TaskNode } from '@/task-forest';
-import { taskRoute, tasksRoute } from '@/task-route';
+import { searchNameOf, searchSelection, taskRoute, tasksRoute } from '@/task-route';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
 
@@ -407,6 +439,23 @@ const selectedNode = computed<TaskNode | undefined>(() => {
         return nodeId ? store.node(nodeId) : undefined;
     }
     return undefined;
+});
+
+// The saved search the address chooses in place of a task, by its name, and the search itself once
+// the settings hold it: a search not saved, or not read yet, finds nothing.
+const selectedSearchName = computed<string | undefined>(() => {
+    return route.name === 'TasksNextWithParams' ? searchNameOf(route.params.selectedNodeId) : undefined;
+});
+const selectedSearch = computed<SavedSearch | undefined>(() => {
+    return taskSettings.savedSearches.find((search) => search.name === selectedSearchName.value);
+});
+
+// What the address chooses, a task or a saved search, for the addresses that keep the list as it is.
+const selection = computed<string | undefined>(() => {
+    if (selectedNode.value !== undefined) {
+        return selectedNode.value.uuid;
+    }
+    return selectedSearchName.value === undefined ? undefined : searchSelection(selectedSearchName.value);
 });
 
 // The toolbar's own width, which the window's does not tell: beside the drawer and the tree, a
@@ -569,10 +618,24 @@ function filterTasksByStatus(tasks: TaskNode[], hideCompleted: boolean): TaskNod
     });
 }
 
-// What the list beside the tree holds: the selected task's descendants, or every task.
+// What the list beside the tree holds: the selected task's descendants, the tasks a saved search
+// finds with theirs, or every task. A search leaves out the statuses the tree hides, as it does in
+// the sidebar, so the list holds what is listed there.
 const selectedNodeDescendants = computed<TaskNode[]>(() => {
     if (activeNodeId.value !== undefined) {
         return store.flattenDescendants(activeNodeId.value);
+    }
+    if (selectedSearchName.value !== undefined) {
+        const listed = new Map<UUID, TaskNode>();
+        const found = selectedSearch.value === undefined ? [] : savedSearchForest(store.tree, selectedSearch.value.query, hiddenTreeStatuses.value);
+        for (const { uuid } of found) {
+            for (const task of [store.node(uuid), ...store.flattenDescendants(uuid)]) {
+                if (task !== undefined) {
+                    listed.set(task.uuid, task);
+                }
+            }
+        }
+        return [...listed.values()];
     }
     return store.allTasks;
 });
@@ -594,7 +657,7 @@ const tasksLeftCount = computed<number>(() => {
 // On a phone the selected node's path follows the count and needs the room: "7 left".
 const tasksLeftText = computed<string>(() => {
     const count = tasksLeftCount.value;
-    if (selectedNode.value !== undefined && display.xs.value) {
+    if ((selectedNode.value !== undefined || selectedSearchName.value !== undefined) && display.xs.value) {
         return `${count} left`;
     }
     return `${count} ${count === 1 ? 'task' : 'tasks'} left`;
@@ -653,7 +716,12 @@ function treeRouteFor(node: TaskNode): RouteLocationRaw {
 
 // Where choosing a task in the list goes: its editor, over the list as it is.
 function listRouteFor(node: TaskNode): RouteLocationRaw {
-    return tasksRoute(activeNodeId.value, descendantsViewMode.value, node.uuid);
+    return tasksRoute(selection.value, descendantsViewMode.value, node.uuid);
+}
+
+// Where choosing a saved search goes: what it finds, listed in the view the list is in.
+function searchRouteFor(search: SavedSearch): RouteLocationRaw {
+    return tasksRoute(searchSelection(search.name), descendantsViewMode.value);
 }
 
 function navigateToState(selectedNodeId?: string, viewMode?: string) {
@@ -798,7 +866,7 @@ function onWindowFocus() {
 
 // Event handlers for UI interactions
 function onViewModeChange(newViewMode: string) {
-    navigateToState(selectedNode.value?.uuid, newViewMode);
+    navigateToState(selection.value, newViewMode);
 }
 
 // Methods
@@ -823,7 +891,7 @@ function onAddSubtask() {
 
 // From a row's own button: the task's editor over the list as it is, as from the list.
 function onEditTask(id: UUID) {
-    router.push(tasksRoute(activeNodeId.value, descendantsViewMode.value, id));
+    router.push(tasksRoute(selection.value, descendantsViewMode.value, id));
 }
 
 // The menu stays open for its switch, so it is closed here rather than left over the dialog.
@@ -1075,6 +1143,15 @@ async function load(primed = false) {
 
 .tree-search {
     padding: 8px 8px 4px;
+}
+
+/* The saved searches take what they need, up to under half the sidebar, and scroll beyond it, so
+   the tree keeps room below them however many are open. */
+.saved-searches-pane {
+    flex: 0 1 auto;
+    max-height: 45%;
+    overflow-y: auto;
+    border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
 /* Mobile responsive adjustments */
