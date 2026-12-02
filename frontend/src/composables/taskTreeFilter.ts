@@ -4,7 +4,7 @@
 import { type MaybeRefOrGetter, type Ref, computed, ref, toValue, watch } from 'vue';
 
 import type { TaskTreeItem } from '@/task-forest';
-import { branchIds, filterTaskTree, searchTerms } from '@/task-tree-filter';
+import { branchIds, filterTaskTree, isQueryEmpty, parseTaskQuery } from '@/task-tree-filter';
 
 export function useTaskTreeFilter(
     items: MaybeRefOrGetter<TaskTreeItem[]>,
@@ -15,7 +15,13 @@ export function useTaskTreeFilter(
     // What the tree is searched for: the search field's words once typing pauses.
     const search = ref('');
 
-    const terms = computed<string[]>(() => searchTerms(search.value));
+    const query = computed(() => parseTaskQuery(search.value));
+
+    // The words to mark in the titles of the tasks found. A tag searched for marks nothing.
+    const terms = computed<string[]>(() => query.value.words);
+
+    // Whether a search is under way, for words or for tags.
+    const searching = computed<boolean>(() => !isQueryEmpty(query.value));
 
     const filtered = computed(() => filterTaskTree(toValue(items), { query: search.value, hiddenStatuses: hiddenStatuses.value }));
 
@@ -26,15 +32,15 @@ export function useTaskTreeFilter(
     // A search opens every branch it keeps, each being there for a task found under it. So does the
     // next search, and a change to the notes that changes which branches it keeps. Otherwise a branch
     // closed meanwhile stays closed, when a save only reorders the branches too.
-    const searchBranches = computed<string[]>(() => terms.value.length > 0 ? branchIds(filtered.value.items) : []);
+    const searchBranches = computed<string[]>(() => searching.value ? branchIds(filtered.value.items) : []);
     watch(() => [search.value, ...[...searchBranches.value].sort()].join('\n'), () => {
         searchOpenNodes.value = searchBranches.value;
     });
 
     const open = computed<string[]>({
-        get: () => terms.value.length > 0 ? searchOpenNodes.value : openNodes.value,
+        get: () => searching.value ? searchOpenNodes.value : openNodes.value,
         set: (ids) => {
-            if (terms.value.length > 0) {
+            if (searching.value) {
                 searchOpenNodes.value = ids;
             }
             else {
@@ -47,10 +53,10 @@ export function useTaskTreeFilter(
     // search is under way, which opens and closes apart.
     function openAlso(ids: readonly string[]) {
         openNodes.value = [...new Set([...openNodes.value, ...ids])];
-        if (terms.value.length > 0) {
+        if (searching.value) {
             searchOpenNodes.value = [...new Set([...searchOpenNodes.value, ...ids])];
         }
     }
 
-    return { search, terms, filtered, open, openAlso };
+    return { search, terms, searching, filtered, open, openAlso };
 }

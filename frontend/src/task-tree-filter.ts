@@ -2,11 +2,13 @@
 // and every task above one, so a task found is still seen where it lives rather than torn from its
 // parents.
 
+import { tagsOf } from '@/tags';
 import type { StatusKind } from '@/task';
 import type { TaskTreeItem } from '@/task-forest';
 
 export interface TaskTreeFilter {
-    // Words a task's title must each hold, in any case and any order.
+    // What the search field holds, as `parseTaskQuery` reads it: words a task's title must each
+    // hold, and tags it must each carry, in any case and any order.
     query: string;
     // The statuses whose tasks are left out. A task naming no status is in the backlog, as its icon
     // and the Status view have it. One naming a status there is none of is never left out: no box
@@ -61,6 +63,38 @@ export function searchTerms(query: string): string[] {
     return query.normalize('NFC').split(/\s+/u).filter((term) => term !== '');
 }
 
+// What a search asks of a task: words its title must each hold, and tags it must each carry.
+export interface TaskQuery {
+    // What a row marks in the titles it draws.
+    words: string[];
+    // Without their `#`.
+    tags: string[];
+}
+
+// A term starting with `#` asks for a tag, as it does in the Files view and in Quick add, and so
+// does one starting with the full-width `＃` an input method types while it composes Japanese, where
+// `#研究` would otherwise take a switch of mode to type. A `#` alone asks for nothing yet: it is
+// what is there while a tag is being typed, and would otherwise empty the list before its name.
+export function parseTaskQuery(query: string): TaskQuery {
+    const words: string[] = [];
+    const tags: string[] = [];
+    for (const term of searchTerms(query)) {
+        if (term.startsWith('#') || term.startsWith('＃')) {
+            if (term.length > 1) {
+                tags.push(term.slice(1));
+            }
+        }
+        else {
+            words.push(term);
+        }
+    }
+    return { words, tags };
+}
+
+export function isQueryEmpty(query: TaskQuery): boolean {
+    return query.words.length === 0 && query.tags.length === 0;
+}
+
 // Case is ignored by the expression rather than by lowercasing both sides: a lowercased title can
 // change length, and `highlight` marks positions in the title it draws.
 function termPattern(term: string, flags: string): RegExp {
@@ -92,6 +126,24 @@ export function titlesMatcher(terms: readonly string[]): (titles: readonly (stri
 
 export function titlesMatch(titles: readonly (string | null)[], terms: readonly string[]): boolean {
     return titlesMatcher(terms)(titles);
+}
+
+// Each term in one tag or another, case aside, as a title holds a word: a part of a tag finds it,
+// as the Files view finds one, so `#学生` finds the tasks tagged `学生:山仲` and `学生:松本` alike.
+export function tagsMatcher(terms: readonly string[]): (tags: readonly string[]) => boolean {
+    const patterns = terms.map((term) => termPattern(term, ''));
+    return (tags) => {
+        const texts = tags.map((tag) => tag.normalize('NFC'));
+        return patterns.every((pattern) => texts.some((text) => pattern.test(text)));
+    };
+}
+
+// Whether a task's own title and tags are what `query` asks for. Only its own: in a tree, the tasks
+// above one are drawn above it, and a tag of theirs finds them rather than everything under them.
+export function taskMatcher(query: TaskQuery): (task: Pick<TaskTreeItem, 'title' | 'metadata'>) => boolean {
+    const titled = matcher(query.words);
+    const tagged = tagsMatcher(query.tags);
+    return (task) => titled(task.title) && tagged(tagsOf(task.metadata));
 }
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -137,24 +189,24 @@ const NONE_FOUND: ReadonlySet<string> = new Set();
 export interface FilteredTaskTree {
     items: TaskTreeItem[];
     // The tasks let through on their own account, rather than kept for those under them: the ones
-    // whose titles a search marks. Empty when nothing is filtered.
+    // a search finds. Empty when nothing is filtered.
     found: ReadonlySet<string>;
 }
 
 // A kept task whose subtasks are all left out is made a leaf, as v-treeview would otherwise give it
 // a chevron that opens on nothing.
 export function filterTaskTree(items: TaskTreeItem[], filter: TaskTreeFilter): FilteredTaskTree {
-    const terms = searchTerms(filter.query);
+    const query = parseTaskQuery(filter.query);
     const hidden = new Set<unknown>(filter.hiddenStatuses);
     // The same array when nothing is filtered, so the tree has nothing new to draw.
-    if (terms.length === 0 && hidden.size === 0) {
+    if (isQueryEmpty(query) && hidden.size === 0) {
         return { items, found: NONE_FOUND };
     }
     const found = new Set<string>();
-    const matches = matcher(terms);
+    const matches = taskMatcher(query);
     function keep(item: TaskTreeItem): TaskTreeItem | null {
         const children = item.children?.map(keep).filter((child) => child !== null) ?? [];
-        if (!hidden.has(item.metadata?.task?.status?.kind ?? 'backlog') && matches(item.title)) {
+        if (!hidden.has(item.metadata?.task?.status?.kind ?? 'backlog') && matches(item)) {
             found.add(item.uuid);
         }
         if (children.length > 0) {

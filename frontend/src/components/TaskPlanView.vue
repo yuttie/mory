@@ -145,7 +145,7 @@
                     />
                 </template>
                 <div
-                    v-if="terms.length > 0 && shownCandidates.length === 0"
+                    v-if="searching && shownCandidates.length === 0"
                     class="text-medium-emphasis pa-2"
                 >
                     No candidates match.
@@ -664,7 +664,7 @@ function askInterruption(): void {
     interruptionTask.value = null;
 }
 
-const { searched, terms, shown: shownCandidates, lenders } = usePlanCandidates(() => props.candidates, () => props.listRoot);
+const { searched, terms, searching, shown: shownCandidates, lenders } = usePlanCandidates(() => props.candidates, () => props.listRoot);
 
 const tasksById = computed(() => new Map(tasks.allTasks.map((task) => [task.uuid.toLowerCase(), task])));
 const taskOf = (uuid: string): TaskNode | undefined => tasksById.value.get(uuid.toLowerCase());

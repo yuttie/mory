@@ -70,7 +70,7 @@
                         v-bind:active="selectedParent"
                         v-bind:highlight="terms"
                         v-bind:found="filtered.found"
-                        v-bind:fold-closed="terms.length === 0"
+                        v-bind:fold-closed="!searching"
                         v-on:update:open="open = $event"
                         v-on:update:active="selectParent"
                         style="padding: 8px;"
@@ -228,7 +228,7 @@ const candidates = computed<TaskTreeItem[]>(() => {
 
 
 
-const { search, terms, filtered, open, openAlso } = useTaskTreeFilter(candidates, hiddenStatuses, openNodes);
+const { search, terms, searching, filtered, open, openAlso } = useTaskTreeFilter(candidates, hiddenStatuses, openNodes);
 
 // Choosing the parent the task already has would do nothing, and the dialog opens on exactly that.
 const canChoose = computed<boolean>(() => selectedParent.value !== props.parent);

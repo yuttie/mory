@@ -7,8 +7,11 @@ import {
     branchIds,
     filterTaskTree,
     highlight,
+    parseTaskQuery,
     presetState,
     searchTerms,
+    tagsMatcher,
+    taskMatcher,
     titleMatches,
     titlesMatch,
     togglePreset,
@@ -31,6 +34,11 @@ function task(title: string | null, children?: TaskTreeItem[], status: unknown =
     };
 }
 
+// The task with `tags` in its frontmatter, beside its `task:` block.
+function tagged(item: TaskTreeItem, tags: unknown): TaskTreeItem {
+    return { ...item, metadata: { ...item.metadata, tags } as TaskTreeItem['metadata'] };
+}
+
 // The tree as titles, children nested under their parent's.
 function titles(items: TaskTreeItem[]): unknown[] {
     return items.map((item) => item.children === undefined ? item.title : [item.title, titles(item.children)]);
@@ -40,6 +48,65 @@ describe('searchTerms', () => {
     it('splits on any white space, the ideographic space included', () => {
         expect(searchTerms('  draft\treport　会議 ')).toEqual(['draft', 'report', '会議']);
         expect(searchTerms('   ')).toEqual([]);
+    });
+});
+
+describe('parseTaskQuery', () => {
+    it('tells the tags asked for from the words, by a # before them', () => {
+        expect(parseTaskQuery('draft #研究  report #Project')).toEqual({ words: ['draft', 'report'], tags: ['研究', 'Project'] });
+    });
+
+    it('takes the full-width ＃ an input method types for a #', () => {
+        expect(parseTaskQuery('＃研究　論文')).toEqual({ words: ['論文'], tags: ['研究'] });
+    });
+
+    it('asks for nothing with a # alone, as while a tag is being typed', () => {
+        expect(parseTaskQuery('# ＃')).toEqual({ words: [], tags: [] });
+    });
+
+    it('reads a # inside a word as part of it', () => {
+        expect(parseTaskQuery('C# F#')).toEqual({ words: ['C#', 'F#'], tags: [] });
+    });
+
+    it('composes the tags as it does the words', () => {
+        expect(parseTaskQuery('#\u30AB\u3099イド').tags).toEqual(['ガイド']);
+    });
+});
+
+describe('tagsMatcher', () => {
+    it('finds each term in one tag or another, in any case', () => {
+        const matches = tagsMatcher(['project', 'ICCE']);
+        expect(matches(['Project', 'ICCE 2026'])).toBe(true);
+        expect(matches(['project'])).toBe(false);
+    });
+
+    it('finds a tag by a part of it, as the Files view does', () => {
+        expect(tagsMatcher(['学生'])(['学生:山仲'])).toBe(true);
+        expect(tagsMatcher(['学生:'])(['学生指導'])).toBe(false);
+    });
+
+    it('finds a tag written in decomposed characters by the composed ones typed', () => {
+        expect(tagsMatcher(['ガイド'])(['\u30AB\u3099イドライン'])).toBe(true);
+    });
+
+    it('matches anything with no terms, and nothing without tags when asked for one', () => {
+        expect(tagsMatcher([])([])).toBe(true);
+        expect(tagsMatcher(['project'])([])).toBe(false);
+    });
+});
+
+describe('taskMatcher', () => {
+    it('needs the words in the title and the tags among its own', () => {
+        const report = tagged(task('Write the report'), ['project', 'research']);
+        expect(taskMatcher(parseTaskQuery('report #project'))(report)).toBe(true);
+        expect(taskMatcher(parseTaskQuery('report #teaching'))(report)).toBe(false);
+        expect(taskMatcher(parseTaskQuery('draft #project'))(report)).toBe(false);
+    });
+
+    it('takes only the text items of a tags list, as every view does', () => {
+        expect(taskMatcher(parseTaskQuery('#2026'))(tagged(task('Trip'), [2026]))).toBe(false);
+        expect(taskMatcher(parseTaskQuery('#trip'))(tagged(task('Trip'), 'trip'))).toBe(false);
+        expect(taskMatcher(parseTaskQuery('#trip'))(tagged(task('Trip'), ['trip', null]))).toBe(true);
     });
 });
 
@@ -231,6 +298,29 @@ describe('filterTaskTree', () => {
     it('hands back a leaf it keeps as it was', () => {
         const leaf = task('Write the draft');
         expect(filterTaskTree([leaf], { query: 'draft', hiddenStatuses: [] }).items[0]).toBe(leaf);
+    });
+
+    it('finds a task by its own tags, kept where it lives, and not the tasks under it', () => {
+        const research = [
+            task('My research', [
+                tagged(task('Progress estimation', [task('Run the experiment')]), ['project']),
+                task('Explain the research'),
+            ]),
+            tagged(task('Conference talk', [task('Book the hotel')]), ['Project', 'trip']),
+            task('Water the plants'),
+        ];
+        const filtered = filterTaskTree(research, { query: '#project', hiddenStatuses: [] });
+        expect(titles(filtered.items)).toEqual([
+            ['My research', ['Progress estimation']],
+            'Conference talk',
+        ]);
+        expect([...filtered.found]).toEqual(['Progress estimation', 'Conference talk']);
+        expect(titles(filterTaskTree(research, { query: 'talk #trip', hiddenStatuses: [] }).items)).toEqual(['Conference talk']);
+        expect(filterTaskTree(research, { query: 'hotel #trip', hiddenStatuses: [] }).items).toEqual([]);
+    });
+
+    it('hands back the tree it was given for a # alone', () => {
+        expect(filterTaskTree(tree, { query: '#', hiddenStatuses: [] }).items).toBe(tree);
     });
 });
 
