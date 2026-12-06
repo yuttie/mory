@@ -120,6 +120,16 @@ test('lists all the tasks or what one saved search finds, each found with where 
     await page.getByRole('textbox', { name: 'Search tasks' }).fill('hotel');
     await expect(rows(page)).toHaveText(['Conference talk Student research', 'Book the hotel']);
     await page.getByRole('textbox', { name: 'Search tasks' }).fill('');
+    await expect(rows(page)).toHaveText([
+        'Submit the paper My research › Progress estimation',
+        'Conference talk Student research',
+        'Book the hotel',
+    ]);
+    // A tag left out there leaves out a task found under one carrying it, which the view draws
+    // nowhere above it, as it would leave it out of all the tasks.
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('-#area');
+    await expect(rows(page)).toHaveText(['Conference talk Student research', 'Book the hotel']);
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('');
 
     await choose(page, 'All tasks');
     await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status$/);

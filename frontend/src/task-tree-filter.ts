@@ -15,6 +15,10 @@ export interface TaskTreeFilter {
     // and the Status view have it. One naming a status there is none of is never left out: no box
     // in the filter is its own, and a filter should not be what hides a task whose note is wrong.
     hiddenStatuses: readonly string[];
+    // The tags of the tasks above a task at the top that the tree does not draw above it, as a saved
+    // search lists a task it finds: a tag left out on one of them leaves the task out, as it would
+    // leave it out of the whole tree. None when the top is the tree's own.
+    tagsAbove?: (item: TaskTreeItem) => readonly string[];
 }
 
 // Statuses the filter shows or hides together, each in exactly one group, so that between them the
@@ -235,7 +239,7 @@ export interface FilteredTaskTree {
 export function filterTaskTree(items: TaskTreeItem[], filter: TaskTreeFilter): FilteredTaskTree {
     const query = parseTaskQuery(filter.query);
     const hidden = new Set<unknown>(filter.hiddenStatuses);
-    const left = withoutTagged(items, query.excludedTags);
+    const left = withoutTagged(items, query.excludedTags, filter.tagsAbove);
     // The same array when nothing is filtered, so the tree has nothing new to draw. A tree with
     // branches left out and nothing asked for is the tree as it stands, with no task found in it more
     // than another, so none is drawn as kept only for what is under it.
@@ -267,17 +271,22 @@ export function filterTaskTree(items: TaskTreeItem[], filter: TaskTreeFilter): F
 
 // The tree without each task carrying a tag among `terms`, and everything under it: a tag is mostly
 // on a project or an area rather than on each of its steps, so what it leaves out is all of them.
-// The same arrays wherever nothing is left out, so the rows there have nothing new to draw.
-export function withoutTagged(items: TaskTreeItem[], terms: readonly string[]): TaskTreeItem[] {
+// A task at the top is left out for a tag `tagsAbove` gives it as well. The same arrays wherever
+// nothing is left out, so the rows there have nothing new to draw.
+export function withoutTagged(
+    items: TaskTreeItem[],
+    terms: readonly string[],
+    tagsAbove?: (item: TaskTreeItem) => readonly string[],
+): TaskTreeItem[] {
     if (terms.length === 0) {
         return items;
     }
     const carries = anyTagMatcher(terms);
-    function prune(list: TaskTreeItem[]): TaskTreeItem[] {
+    function prune(list: TaskTreeItem[], above?: (item: TaskTreeItem) => readonly string[]): TaskTreeItem[] {
         const kept: TaskTreeItem[] = [];
         let changed = false;
         for (const item of list) {
-            if (carries(tagsOf(item.metadata))) {
+            if (carries(tagsOf(item.metadata)) || (above !== undefined && carries(above(item)))) {
                 changed = true;
                 continue;
             }
@@ -291,7 +300,7 @@ export function withoutTagged(items: TaskTreeItem[], terms: readonly string[]): 
         }
         return changed ? kept : list;
     }
-    return prune(items);
+    return prune(items, tagsAbove);
 }
 
 // A task with none under it is a leaf, as v-treeview would otherwise give it a chevron that opens on

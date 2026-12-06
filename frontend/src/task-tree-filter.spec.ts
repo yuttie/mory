@@ -409,6 +409,20 @@ describe('filterTaskTree', () => {
             expect(titles(filterTaskTree(research, { query: 'hotel -#trip', hiddenStatuses: [] }).items)).toEqual([]);
         });
 
+        it('leaves out a task at the top for a tag on a task above it that the tree does not draw', () => {
+            // As a saved search lists the tasks it finds: the tags above each, given for those at
+            // the top alone.
+            const listed = [research[0].children![0], research[1].children![0], research[2]];
+            const above = new Map([['Progress estimation', ['area']], ['Book the hotel', ['area']]]);
+            const filtered = filterTaskTree(listed, {
+                query: '-#area',
+                hiddenStatuses: [],
+                tagsAbove: (item) => above.get(item.uuid) ?? [],
+            });
+            expect(titles(filtered.items)).toEqual([['Conference talk', ['Book the hotel']], 'Water the plants']);
+            expect(filterTaskTree(listed, { query: '-#area', hiddenStatuses: [] }).items).toBe(listed);
+        });
+
         it('leaves out the statuses hidden as well, a task kept only for what is under it found by neither', () => {
             const waiting = [
                 task('My research', [
