@@ -206,6 +206,22 @@ test('opens a search down to the task chosen from where it lists the task', asyn
     await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
 });
 
+// What was under it went with it, and the search it was chosen in lists what is left.
+test('deletes the task chosen in a search, and lists the search', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    await choose(page, 'Projects');
+    await tree(page).getByRole('treeitem', { name: /Submit the paper/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(3)}/descendants/status$`));
+    await page.locator('.item-toolbar').getByTitle('Edit', { exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${RESEARCH}/${PROGRESS}/${uuid(3)}.md`]);
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page).toHaveURL(/\/tasks-next\/search:Projects\/descendants\/status$/);
+    await expect(picker(page)).toContainText('Projects');
+    await expect(rows(page)).toHaveText(['Conference talk Student research', 'Show 1 closed']);
+});
+
 test('keeps the view a tab lists when another tab chooses its own', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');

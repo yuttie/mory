@@ -1214,6 +1214,8 @@ async function onEditedTaskDelete(path: string) {
     if (!uuid) {
         return;
     }
+    // The view the sidebar lists the task in, which it leaves once deleted.
+    const view = treeViewKey.value;
     try {
         await store.remove(path);
     }
@@ -1221,11 +1223,12 @@ async function onEditedTaskDelete(path: string) {
         error.value = `Could not delete "${editedNode.value?.title || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`;
         return;
     }
-    // The list of what was under it went with it. Read from the address, as the listing no longer
-    // holds the task to select.
+    // The list of what was under it went with it, and the view it was chosen in lists what is
+    // left, as its head in the path does. Read from the address, as the listing no longer holds
+    // the task to select.
     if (route.params.selectedNodeId === uuid) {
         closingEditor = true;
-        router.replace(tasksRoute(undefined, descendantsViewMode.value));
+        router.replace(tasksRoute(view, descendantsViewMode.value));
     }
     else {
         closeEditor();
