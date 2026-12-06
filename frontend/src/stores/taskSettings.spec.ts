@@ -173,7 +173,7 @@ describe('saved searches', () => {
         const store = useTaskSettingsStore();
         await store.load();
         expect(store.savedSearches).toEqual([{ name: 'Projects', query: '#project' }]);
-        expect(store.problems).toEqual(['Saved search "Empty" has no query; give it words or #tags as text.']);
+        expect(store.problems).toEqual(['Saved search "Empty" has no query; give it words or #tags.']);
     });
 
     it('lists none from a file it cannot read', async () => {
