@@ -5,9 +5,9 @@
 //         - name: Projects under way
 //           query: "#project"
 //
-// A query is what the tree's search field takes, words and `#tags`. The web app alone reads them:
-// what a search finds is a way of looking at the tasks, and changes nothing moried or the MCP tools
-// work out, as `work_hours` changes nothing they do.
+// A query is what the tree's search field takes, words, `#tags` and `-#tags`. The web app alone
+// reads them: what a search finds is a way of looking at the tasks, and changes nothing moried or
+// the MCP tools work out, as `work_hours` changes nothing they do.
 
 import YAML from 'yaml';
 
