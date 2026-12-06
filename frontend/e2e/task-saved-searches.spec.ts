@@ -433,6 +433,10 @@ test('lists the tasks a tag left out leaves, in the sidebar and beside it alike'
     await page.goto(`/tasks-next/views/Outside%20projects/${uuid(6)}/descendants/status`);
     await picker(page).click();
     await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    // A search leaving tags out alone finds no task, and counts those at its top.
+    await expect(choices(page).locator('.tree-view-count')).toHaveCount(2);
+    await expect(choices(page).locator('.tree-view-count').first()).toHaveAttribute('title', '3 tasks at the top');
+    await expect(choices(page).locator('.tree-view-count').last()).toHaveAttribute('title', '2 tasks found');
     await page.keyboard.press('Escape');
     await expect(picker(page)).toContainText('All tasks');
     await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(6)}/descendants/status$`));

@@ -128,7 +128,7 @@
                                 >
                                     <span
                                         class="text-medium-emphasis tree-view-count"
-                                        v-bind:title="`${item.count} ${item.count === 1 ? 'task' : 'tasks'} found`"
+                                        v-bind:title="countTitle(item.count, item.finds)"
                                     >{{ item.count }}</span>
                                 </template>
                             </v-list-item>
@@ -422,6 +422,7 @@ import AppBarContent from '@/components/AppBarContent.vue';
 import TaskTreeSearch from '@/components/TaskTreeSearch.vue';
 import SavedSearchDialog from '@/components/SavedSearchDialog.vue';
 import { type SavedSearch, savedSearchForest, savedSearchLeavesOut } from '@/saved-searches';
+import { findsTasks, parseTaskQuery } from '@/task-tree-filter';
 import { useTaskTreeFilter } from '@/composables/taskTreeFilter';
 import type NewTaskDialog from '@/components/NewTaskDialog.vue';
 import type TaskTree from '@/components/TaskTree.vue';
@@ -616,14 +617,19 @@ const treeViewHolding = computed<TaskTreeItem[]>(() => {
 // and one the address names that is not saved, as before the searches are read, so it is still
 // named, with no count, as nothing says what it would find.
 const treeViewItems = computed(() => {
-    const items: { title: string; value: string; icon: string; count?: number }[] = [
+    const items: { title: string; value: string; icon: string; count?: number; finds?: boolean }[] = [
         { title: 'All tasks', value: '_', icon: mdiFileTreeOutline },
-        ...taskSettings.savedSearches.map((search) => ({
-            title: search.name,
-            value: viewKeyOf(search.name),
-            icon: mdiBookmarkOutline,
-            count: foundAtTop(searchForests.value.get(search.name) ?? []),
-        })),
+        ...taskSettings.savedSearches.map((search) => {
+            const forest = searchForests.value.get(search.name) ?? [];
+            const finds = findsTasks(parseTaskQuery(search.query));
+            return {
+                title: search.name,
+                value: viewKeyOf(search.name),
+                icon: mdiBookmarkOutline,
+                count: finds ? foundAtTop(forest) : forest.length,
+                finds,
+            };
+        }),
     ];
     if (treeViewName.value !== undefined && treeViewSearch.value === undefined) {
         items.push({ title: treeViewName.value, value: treeViewKey.value, icon: mdiBookmarkOutline });
@@ -647,6 +653,12 @@ const treeViewEmptyText = computed<string | undefined>(() => {
     }
     return taskSettings.readAt === null ? undefined : `No search is saved as “${treeViewName.value}”.`;
 });
+
+// What the count beside a view in the picker counts: the tasks its search finds, or for a search
+// only leaving tags out, which finds none, the tasks at the top of the tree it leaves.
+function countTitle(count: number, finds: boolean | undefined): string {
+    return `${count} ${count === 1 ? 'task' : 'tasks'} ${finds === false ? 'at the top' : 'found'}`;
+}
 
 const treeViewRoots = computed(() => new Set(treeViewForest.value.map((item) => item.uuid)));
 
