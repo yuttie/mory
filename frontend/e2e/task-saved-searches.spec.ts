@@ -138,12 +138,18 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
     await expect(page).toHaveURL(/\/tasks-next\/search:Projects\/descendants\/eisenhower$/);
 
     // A task it lists is chosen in it, and it stays chosen for the sidebar, on the next visit too.
-    await tree(page).getByRole('treeitem', { name: /Conference talk/ }).click();
-    await expect(page).toHaveURL(new RegExp(`/tasks-next/${TALK}/descendants/eisenhower$`));
+    // The path starts from it, at the task it found, as the sidebar draws them.
+    await tree(page).getByRole('treeitem', { name: /Conference talk/ }).locator('.v-list-item__prepend button').click();
+    await tree(page).getByRole('treeitem', { name: /Book the hotel/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(6)}/descendants/eisenhower$`));
     await expect(picker(page)).toContainText('Projects');
+    await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*›\s*Conference talk\s*$/);
     await page.reload();
     await expect(picker(page)).toContainText('Projects');
     await expect(rows(page).first()).toHaveText('Submit the paper My research › Progress estimation');
+    await page.locator('.app-bar-ancestors').getByRole('link', { name: 'Projects' }).click();
+    await expect(page).toHaveURL(/\/tasks-next\/search:Projects\/descendants\/eisenhower$/);
+    await expect(page.locator('.app-bar-current')).toHaveText('Projects');
 
     // A task it does not list, as one opened from elsewhere, is shown among all the tasks, which
     // the sidebar stays on for a task the search lists next. Each time once the searches are read,
@@ -167,9 +173,11 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
     await expect(page.locator('.app-bar-current')).toHaveText('研究 / 今');
     await expect(picker(page)).toContainText('研究 / 今');
 
-    await page.locator('.app-bar-ancestors').getByRole('link', { name: 'All tasks' }).click();
+    // Beside all the tasks rather than under them, so the path does not start from them.
+    await expect(page.locator('.app-bar-ancestors')).toHaveCount(0);
+    await choose(page, 'All tasks');
     await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/eisenhower$/);
-    await expect(picker(page)).toContainText('All tasks');
+    await expect(page.locator('.app-bar-current')).toHaveText('All tasks');
 });
 
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
