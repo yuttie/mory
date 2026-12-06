@@ -74,7 +74,7 @@ import TaskEditorNext from '@/components/TaskEditorNext.vue';
 import type { VDialog } from 'vuetify/components';
 
 import type { Task, UUID } from '@/task';
-import { taskRoute } from '@/task-route';
+import { taskRoute, treeViewOf } from '@/task-route';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 
 // Props
@@ -174,7 +174,10 @@ async function onSave(task: Task): Promise<void> {
 
 function openCreatedTask(): void {
     if (createdTaskUuid.value !== null) {
-        router.push(taskRoute(createdTaskUuid.value));
+        // In the saved search the task view's sidebar lists, which keeps it where it lists the task.
+        const current = router.currentRoute.value;
+        const view = current.name === 'TasksNextWithParams' ? treeViewOf(current.query) : undefined;
+        router.push(taskRoute(createdTaskUuid.value, undefined, view));
     }
     successMessage.value = false;
 }
