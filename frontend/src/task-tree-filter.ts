@@ -225,7 +225,8 @@ const NONE_FOUND: ReadonlySet<string> = new Set();
 export interface FilteredTaskTree {
     items: TaskTreeItem[];
     // The tasks let through on their own account, rather than kept for those under them: the ones
-    // both the search and the statuses shown let through. Empty when nothing is filtered.
+    // both the search and the statuses shown let through. Empty when no status is hidden and nothing
+    // is asked for, tags left out aside, as no task is then let through more than another.
     found: ReadonlySet<string>;
 }
 
