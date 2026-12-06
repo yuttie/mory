@@ -4,9 +4,12 @@ import type { TaskTreeItem } from '@/task-forest';
 import { STATUS_KINDS } from '@/task';
 import {
     STATUS_PRESETS,
+    anyTagMatcher,
     branchIds,
     filterTaskTree,
+    findsTasks,
     highlight,
+    isQueryEmpty,
     parseTaskQuery,
     presetState,
     searchTerms,
@@ -108,6 +111,36 @@ describe('tagsMatcher', () => {
     it('matches anything with no terms, and nothing without tags when asked for one', () => {
         expect(tagsMatcher([])([])).toBe(true);
         expect(tagsMatcher(['project'])([])).toBe(false);
+    });
+});
+
+describe('anyTagMatcher', () => {
+    it('finds any term in any tag, by a part of it in any case', () => {
+        const carries = anyTagMatcher(['project', 'trip']);
+        expect(carries(['area', 'Trips'])).toBe(true);
+        expect(carries(['Project:fun'])).toBe(true);
+        expect(carries(['area'])).toBe(false);
+    });
+
+    it('finds a tag written in decomposed characters by the composed ones typed', () => {
+        expect(anyTagMatcher(['ガイド'])(['\u30AB\u3099イドライン'])).toBe(true);
+    });
+
+    // Where tagsMatcher takes every list: a tag left out of a search with none leaves nothing out.
+    it('finds nothing with no terms', () => {
+        expect(anyTagMatcher([])(['project'])).toBe(false);
+        expect(anyTagMatcher([])([])).toBe(false);
+    });
+});
+
+describe('isQueryEmpty and findsTasks', () => {
+    it('take a tag left out for something asked of the tasks, though not for any task to find', () => {
+        const excluding = parseTaskQuery('-#project');
+        expect(isQueryEmpty(excluding)).toBe(false);
+        expect(findsTasks(excluding)).toBe(false);
+        expect(findsTasks(parseTaskQuery('-#project #area'))).toBe(true);
+        expect(findsTasks(parseTaskQuery('-#project draft'))).toBe(true);
+        expect(isQueryEmpty(parseTaskQuery('- -# ー＃'))).toBe(true);
     });
 });
 
