@@ -5,7 +5,7 @@
             label="Search tasks"
             v-bind:delay="250"
         />
-        <!-- Saves what is searched for under a name, to be listed above the tree. -->
+        <!-- Saves what is searched for under a name, to be chosen as a view of the tasks. -->
         <v-icon-btn
             v-if="savable"
             v-bind:icon="mdiBookmarkPlusOutline"

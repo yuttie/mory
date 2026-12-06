@@ -1,5 +1,5 @@
-// The searches of the task tree saved under `saved_searches:` in `.mory/tasks.yaml`, each listed above
-// the tree with the tasks it finds:
+// The searches of the task tree saved under `saved_searches:` in `.mory/tasks.yaml`, each a view of
+// the tasks the sidebar can list in place of the whole tree, listing the tasks it finds:
 //
 //     saved_searches:
 //         - name: Projects under way

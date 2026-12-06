@@ -67,6 +67,16 @@ function applySearch(text: string | null) {
 watch(query, applySearch);
 onUnmounted(() => clearTimeout(searchTimer));
 
+// Words given from outside, as when what was searched for is saved and the field is emptied, are
+// shown in place of what was typed, and replace a search still waiting for typing to pause. The
+// field's own searches give back the words it holds, and leave it as it is.
+watch(words, (given) => {
+    if (searchTerms(query.value ?? '').join(' ') !== given) {
+        clearTimeout(searchTimer);
+        query.value = given;
+    }
+});
+
 function onCompositionStart() {
     composing = true;
     clearTimeout(searchTimer);
