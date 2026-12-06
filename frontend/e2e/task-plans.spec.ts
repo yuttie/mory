@@ -293,6 +293,11 @@ test('finds candidates by their tags and those of the tasks above them', async (
     await expect(titles).toHaveText(['Budget review']);
     await search.fill('#nothing');
     await expect(planner.locator('.candidates')).toContainText('No candidates match.');
+    // A tag left out leaves out the steps under the project carrying it.
+    await search.fill('-#paper');
+    await expect(titles).toHaveText(['Budget review']);
+    await search.fill('budget -#home');
+    await expect(titles).toHaveText(['Budget']);
 
     await page.goto(`/tasks-next/${uuid(1)}/descendants/schedule`);
     await expect(titles).toHaveText(['Budget', 'Outline']);
