@@ -18,7 +18,7 @@ vi.mock('@/views/Files.vue', () => ({ default: {} }));
 import { RouterLink } from 'vue-router';
 import { FILE_KINDS } from '@/file-kinds';
 import router from '@/router';
-import { taskRoute, tasksRoute } from '@/task-route';
+import { searchNameOf, searchSelection, taskRoute, tasksRoute } from '@/task-route';
 
 // Vuetify's `v-list-item` takes its active state from RouterLink's, so asking RouterLink is
 // asking whether the sidebar highlights the item.
@@ -155,5 +155,18 @@ describe('the task view\'s addresses', () => {
     it('takes the old address of an empty editor to the list alone', async () => {
         await router.push('/tasks-next/_/selected/status');
         expect(router.currentRoute.value.fullPath).toBe('/tasks-next/_/descendants/status');
+    });
+
+    // A name is the user's own words, and the address must give back each one it was made from,
+    // including one that reads as a path, an escape, the empty selection or a task.
+    it('gives back the name of a saved search chosen, whatever it holds', async () => {
+        for (const name of ['研究 / 今', 'a/b', '100%', 'a%2Fb', '?x#y', '..', '_', id, ' spaced ']) {
+            const { fullPath } = router.resolve(tasksRoute(searchSelection(name), 'status'));
+            await router.push(fullPath);
+            expect(router.currentRoute.value.name).toBe('TasksNextWithParams');
+            expect(searchNameOf(router.currentRoute.value.params.selectedNodeId)).toBe(name);
+        }
+        expect(searchNameOf(id)).toBeUndefined();
+        expect(searchNameOf('_')).toBeUndefined();
     });
 });
