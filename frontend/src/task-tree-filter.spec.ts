@@ -376,9 +376,17 @@ describe('filterTaskTree', () => {
             expect(titles(filterTaskTree(research, { query: 'hotel -#trip', hiddenStatuses: [] }).items)).toEqual([]);
         });
 
-        it('leaves out the statuses hidden as well', () => {
-            const filtered = filterTaskTree(research, { query: '-#area', hiddenStatuses: ['todo'] });
-            expect(filtered.items).toEqual([]);
+        it('leaves out the statuses hidden as well, a task kept only for what is under it found by neither', () => {
+            const waiting = [
+                task('My research', [
+                    tagged(task('Progress estimation', [task('Run the experiment', undefined, { kind: 'waiting' })]), ['project']),
+                    task('Review the literature', undefined, { kind: 'waiting' }),
+                ]),
+                task('Water the plants'),
+            ];
+            const filtered = filterTaskTree(waiting, { query: '-#project', hiddenStatuses: ['todo'] });
+            expect(titles(filtered.items)).toEqual([['My research', ['Review the literature']]]);
+            expect([...filtered.found]).toEqual(['Review the literature']);
         });
     });
 });
