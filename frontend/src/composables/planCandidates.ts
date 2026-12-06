@@ -102,9 +102,9 @@ export function usePlanCandidates(candidates: () => readonly TaskNode[], listRoo
     const terms = computed(() => query.value.words);
     const searching = computed(() => !isQueryEmpty(query.value));
     // A candidate is found by the titles its row draws, its own and those of the tasks above it, so
-    // that a project's name finds the steps standing in for it. Its tags are found the same way, a
-    // project's included, as a tag is mostly on the project rather than on each of its steps; and
-    // those of every task above it, the list's own included, as a row draws no tags to leave out.
+    // that a project's name finds the steps standing in for it. By a tag it is found through its
+    // own and those of every task above it, the list's own included, though the row draws only its
+    // own: a tag is mostly on a project rather than on each of its steps, which are the candidates.
     const shownCandidates = computed(() => {
         if (!searching.value) {
             return candidateTasks.value;

@@ -8,7 +8,7 @@ import type { TaskTreeItem } from '@/task-forest';
 
 export interface TaskTreeFilter {
     // What the search field holds, as `parseTaskQuery` reads it: words a task's title must each
-    // hold, and tags it must each carry, in any case and any order.
+    // hold, and tags one or another of its own must each hold, in any case and any order.
     query: string;
     // The statuses whose tasks are left out. A task naming no status is in the backlog, as its icon
     // and the Status view have it. One naming a status there is none of is never left out: no box
@@ -63,7 +63,8 @@ export function searchTerms(query: string): string[] {
     return query.normalize('NFC').split(/\s+/u).filter((term) => term !== '');
 }
 
-// What a search asks of a task: words its title must each hold, and tags it must each carry.
+// What a search asks of a task: words its title must each hold, and tags one or another of its own
+// must each hold.
 export interface TaskQuery {
     // What a row marks in the titles it draws.
     words: string[];
@@ -189,7 +190,7 @@ const NONE_FOUND: ReadonlySet<string> = new Set();
 export interface FilteredTaskTree {
     items: TaskTreeItem[];
     // The tasks let through on their own account, rather than kept for those under them: the ones
-    // a search finds. Empty when nothing is filtered.
+    // both the search and the statuses shown let through. Empty when nothing is filtered.
     found: ReadonlySet<string>;
 }
 
