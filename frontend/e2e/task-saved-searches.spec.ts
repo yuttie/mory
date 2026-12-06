@@ -188,6 +188,24 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
     await expect(page.locator('.app-bar-current')).toHaveText('All tasks');
 });
 
+// Not the tasks above the one it lists the task under, which it may list as well: opening one of
+// them would draw what else it holds.
+test('opens a search down to the task chosen from where it lists the task', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, [`.tasks/${RESEARCH}/${uuid(10)}.md`]: note('Read the literature') });
+    await page.goto('/tasks-next/_/descendants/status');
+    await choose(page, '研究 / 今');
+    await tree(page).getByRole('treeitem', { name: /^Progress estimation/ }).locator('.v-list-item__prepend button').click();
+    await tree(page).getByRole('treeitem', { name: /Submit the paper/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(3)}/descendants/status$`));
+    await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*研究 \/ 今\s*›\s*Progress estimation\s*$/);
+    await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
+
+    // Opened afresh, once the searches are read.
+    await page.reload();
+    await expect(picker(page)).toContainText('研究 / 今');
+    await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
+});
+
 test('keeps the view a tab lists when another tab chooses its own', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');

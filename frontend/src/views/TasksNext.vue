@@ -1063,15 +1063,12 @@ onUnmounted(router.afterEach(() => {
 }));
 
 // Opens the tree down to the task `id`, so that its row is drawn: in the tree drawn without a
-// search, and in the one drawn while a search is under way, which opens and closes apart.
+// search, and in the one drawn while a search is under way, which opens and closes apart. In a
+// saved search, only from the task it lists `id` under: one above that may be listed as well, and
+// opening it would draw what else it holds.
 function openUpTo(id: UUID) {
-    const above: string[] = [];
-    let parent = store.parentOf(id);
-    while (parent) {
-        above.push(parent);
-        parent = store.parentOf(parent);
-    }
-    openInTree(above);
+    const above = ancestorsWithin(treeViewForest.value, id) ?? store.ancestorsOf(id);
+    openInTree(above.map((node) => node.uuid));
 }
 
 // Where the task `id` went once moved, rather than leave it to vanish into a closed task or behind
