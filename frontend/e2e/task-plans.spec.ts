@@ -303,6 +303,9 @@ test('finds candidates by their tags and those of the tasks above them', async (
     await expect(titles).toHaveText(['Budget', 'Outline']);
     await planner.getByRole('textbox', { name: 'Search candidates' }).fill('#paper');
     await expect(titles).toHaveText(['Budget', 'Outline']);
+    // A tag of the list's own left out leaves out every candidate under it, as the tree would.
+    await planner.getByRole('textbox', { name: 'Search candidates' }).fill('-#paper');
+    await expect(planner.locator('.candidates')).toContainText('No candidates match.');
 });
 
 // Under the list's root, a row leaves the root out of the titles it draws, and so the search out of
