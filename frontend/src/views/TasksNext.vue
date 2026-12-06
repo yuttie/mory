@@ -92,6 +92,53 @@
         </AppBarContent>
         <template v-if="store.isLoaded">
             <v-sheet class="d-flex flex-column task-tree-container"><!-- NOTE: Necessary for <TaskTree> to have vertical scrollbar -->
+                <!-- The tasks the sidebar lists, one way of looking at them at a time: all of them,
+                     or what a saved search finds. Choosing one lists the same in the view beside
+                     it, as choosing a task lists what is under it. -->
+                <div class="tree-view-picker d-flex align-center flex-grow-0">
+                    <v-select
+                        v-bind:model-value="treeViewKey"
+                        v-bind:items="treeViewItems"
+                        label="View"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        v-on:update:model-value="onTreeViewChosen"
+                    >
+                        <template #selection="{ item }">
+                            <v-icon
+                                v-bind:icon="item.icon"
+                                size="small"
+                                class="mr-2"
+                            />
+                            <span class="text-truncate">{{ item.title }}</span>
+                        </template>
+                        <template #item="{ props: itemProps, item }">
+                            <v-list-item
+                                v-bind="itemProps"
+                                v-bind:prepend-icon="item.icon"
+                            >
+                                <template
+                                    v-if="item.count !== undefined"
+                                    #append
+                                >
+                                    <span
+                                        class="text-medium-emphasis tree-view-count"
+                                        v-bind:title="`${item.count} ${item.count === 1 ? 'task' : 'tasks'} found`"
+                                    >{{ item.count }}</span>
+                                </template>
+                            </v-list-item>
+                        </template>
+                    </v-select>
+                    <v-icon-btn
+                        v-if="treeViewSearch !== undefined"
+                        v-bind:icon="mdiPencilOutline"
+                        class="ml-1"
+                        v-bind:title="`Edit ${treeViewSearch.name}`"
+                        v-bind:aria-label="`Edit ${treeViewSearch.name}`"
+                        v-on:click="onEditSearch(treeViewSearch)"
+                    />
+                </div>
                 <TaskTreeSearch
                     v-model:search="treeSearch"
                     v-model:hidden-statuses="hiddenTreeStatuses"
@@ -99,35 +146,20 @@
                     savable
                     v-on:save="onSaveSearch"
                 />
-                <SavedTaskSearches
-                    ref="savedSearchesRef"
-                    v-bind:searches="taskSettings.savedSearches"
-                    v-bind:hidden-statuses="hiddenTreeStatuses"
-                    v-bind:selected="selectedSearchName"
-                    v-bind:active="activeNodeId"
-                    v-bind:search-route-for="searchRouteFor"
-                    v-bind:task-route-for="treeRouteFor"
-                    class="saved-searches-pane"
-                    v-on:add-child-task="onAddChildTask"
-                    v-on:edit-task="onEditTask"
-                >
-                    <template #actions="{ search }">
-                        <v-icon-btn
-                            v-bind:icon="mdiPencilOutline"
-                            variant="text"
-                            size="small"
-                            v-bind:title="`Edit ${search.name}`"
-                            v-bind:aria-label="`Edit ${search.name}`"
-                            v-on:click.stop.prevent="onEditSearch(search)"
-                        />
-                    </template>
-                </SavedTaskSearches>
                 <div
-                    v-if="filteredForest.length === 0 && store.tree.length > 0"
+                    v-if="treeViewName !== undefined && treeViewForest.length === 0"
+                    class="text-medium-emphasis pa-4"
+                >
+                    No tasks found.
+                </div>
+                <div
+                    v-else-if="filteredForest.length === 0 && store.tree.length > 0"
                     class="text-medium-emphasis pa-4"
                 >
                     No tasks match.
                 </div>
+                <!-- Each task a saved search finds says where it lives, as the tasks above it are not
+                     drawn above it here; nor is a task moved by dropping it where they are not. -->
                 <TaskTree
                     ref="taskTreeRef"
                     v-bind:items="filteredForest"
@@ -137,9 +169,10 @@
                     v-bind:highlight="treeTerms"
                     v-bind:found="filteredTree.found"
                     v-bind:fold-closed="!treeSearching"
+                    v-bind:caption-for="treeViewName === undefined ? undefined : captionInView"
                     show-add-child
                     show-edit
-                    movable
+                    v-bind:movable="treeViewName === undefined"
                     v-on:update:open="treeOpenNodes = $event"
                     v-on:add-child-task="onAddChildTask"
                     v-on:edit-task="onEditTask"
@@ -377,7 +410,6 @@ import { useDisplay } from 'vuetify';
 import { useLocalStorage } from '@/composables/localStorage';
 import AppBarContent from '@/components/AppBarContent.vue';
 import TaskTreeSearch from '@/components/TaskTreeSearch.vue';
-import SavedTaskSearches from '@/components/SavedTaskSearches.vue';
 import SavedSearchDialog from '@/components/SavedSearchDialog.vue';
 import { type SavedSearch, savedSearchForest } from '@/saved-searches';
 import { useTaskTreeFilter } from '@/composables/taskTreeFilter';
@@ -389,6 +421,7 @@ import {
     mdiCalendarClockOutline,
     mdiCalendarMultiselectOutline,
     mdiDotsVertical,
+    mdiFileTreeOutline,
     mdiFormatListChecks,
     mdiPencilOutline,
     mdiGridLarge,
@@ -397,7 +430,7 @@ import {
     mdiTrafficLightOutline,
 } from '@mdi/js';
 
-import { type TaskNode } from '@/task-forest';
+import { type TaskNode, type TaskTreeItem } from '@/task-forest';
 import { searchNameOf, searchSelection, taskRoute, tasksRoute } from '@/task-route';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
@@ -428,8 +461,6 @@ const taskEditorRef = ref<any>(null);
 const editorDialogRef = ref<InstanceType<typeof VDialog> | null>(null);
 const newTaskDialogRef = ref<InstanceType<typeof NewTaskDialog> | null>(null);
 const taskTreeRef = ref<InstanceType<typeof TaskTree> | null>(null);
-// The branches open in the tree while no search is under way.
-const openNodes = ref<UUID[]>([]);
 const newTaskDialogIsVisible = ref(false);
 // The task the next new task starts under, or `null` for the top: from Add, the selected task;
 // from a row's own button, that row's task.
@@ -464,13 +495,9 @@ const selectedNode = computed<TaskNode | undefined>(() => {
     return undefined;
 });
 
-// The saved search the address chooses in place of a task, by its name, and the search itself once
-// the settings hold it: a search not saved, or not read yet, finds nothing.
+// The saved search the address chooses in place of a task, by its name.
 const selectedSearchName = computed<string | undefined>(() => {
     return route.name === 'TasksNextWithParams' ? searchNameOf(route.params.selectedNodeId) : undefined;
-});
-const selectedSearch = computed<SavedSearch | undefined>(() => {
-    return taskSettings.savedSearches.find((search) => search.name === selectedSearchName.value);
 });
 
 // What the address chooses, a task or a saved search, for the addresses that keep the list as it is.
@@ -479,6 +506,122 @@ const selection = computed<string | undefined>(() => {
         return selectedNode.value.uuid;
     }
     return selectedSearchName.value === undefined ? undefined : searchSelection(selectedSearchName.value);
+});
+
+// What each saved search finds, by its name, leaving out the statuses the tree hides. A search not
+// saved, or not read yet, finds nothing.
+const searchForests = computed(() => new Map(taskSettings.savedSearches.map((search) => {
+    return [search.name, savedSearchForest(store.tree, search.query, hiddenTreeStatuses.value)];
+})));
+
+// The tasks above `id` that a forest draws above it: those from the task it lists `id` under, or
+// none when it lists `id` itself at the top. Undefined when it lists `id` nowhere.
+function ancestorsWithin(forest: readonly TaskTreeItem[], id: UUID): TaskNode[] | undefined {
+    const roots = new Set(forest.map((item) => item.uuid));
+    if (roots.has(id)) {
+        return [];
+    }
+    const above = store.ancestorsOf(id);
+    for (let index = above.length - 1; index >= 0; index -= 1) {
+        if (roots.has(above[index].uuid)) {
+            return above.slice(index);
+        }
+    }
+    return undefined;
+}
+
+// The saved search last chosen for the sidebar, kept for the next visit, or `null` for all the
+// tasks.
+const rememberedTreeView = useLocalStorage<string | null>('task-tree-view', null);
+
+// The saved search whose tasks the sidebar lists, by name, or none while it lists all of them: the
+// one the address chooses, and all the tasks with nothing chosen, so the sidebar and the list beside
+// it hold the same. With a task chosen, the one last chosen while it lists the task, so choosing a
+// task in it keeps it there, and all the tasks otherwise, so a task opened from elsewhere is shown.
+const treeViewName = computed<string | undefined>(() => {
+    if (selectedSearchName.value !== undefined) {
+        return selectedSearchName.value;
+    }
+    const node = selectedNode.value;
+    const remembered = rememberedTreeView.value;
+    if (node === undefined || remembered === null) {
+        return undefined;
+    }
+    const forest = searchForests.value.get(remembered);
+    return forest !== undefined && ancestorsWithin(forest, node.uuid) !== undefined ? remembered : undefined;
+});
+
+const treeViewSearch = computed<SavedSearch | undefined>(() => {
+    return taskSettings.savedSearches.find((search) => search.name === treeViewName.value);
+});
+
+// The view as the address and the picker name it: `_` for all the tasks, as for no task chosen.
+const treeViewKey = computed<string>(() => treeViewName.value === undefined ? '_' : searchSelection(treeViewName.value));
+
+// The tasks the sidebar lists, before its own search field and status filter.
+const treeViewForest = computed<TaskTreeItem[]>(() => {
+    return treeViewName.value === undefined ? store.tree : searchForests.value.get(treeViewName.value) ?? [];
+});
+
+// Choosing a search, or all the tasks, is remembered; so is all the tasks once a task the search
+// last chosen does not list is chosen, so the sidebar does not go back to the search when a task it
+// lists is chosen next. Not before the searches are read, as until then none lists anything.
+watch(() => route.params.selectedNodeId, (id) => {
+    if (route.name !== 'TasksNextWithParams') {
+        return;
+    }
+    const name = searchNameOf(id);
+    if (name !== undefined) {
+        rememberedTreeView.value = name;
+    }
+    else if (id === '_') {
+        rememberedTreeView.value = null;
+    }
+}, { immediate: true });
+watch(() => [selectedNode.value?.uuid, taskSettings.readAt !== null] as const, ([id, read]) => {
+    if (id !== undefined && read && treeViewName.value === undefined) {
+        rememberedTreeView.value = null;
+    }
+}, { immediate: true });
+
+// The views the picker offers: all the tasks, then each saved search with how many tasks it finds,
+// and one the address names that is not saved, as before the searches are read, so it is still
+// named.
+const treeViewItems = computed(() => {
+    const items: { title: string; value: string; icon: string; count?: number }[] = [
+        { title: 'All tasks', value: '_', icon: mdiFileTreeOutline },
+        ...taskSettings.savedSearches.map((search) => ({
+            title: search.name,
+            value: searchSelection(search.name),
+            icon: mdiBookmarkOutline,
+            count: searchForests.value.get(search.name)?.length ?? 0,
+        })),
+    ];
+    if (treeViewName.value !== undefined && treeViewSearch.value === undefined) {
+        items.push({ title: treeViewName.value, value: treeViewKey.value, icon: mdiBookmarkOutline, count: 0 });
+    }
+    return items;
+});
+
+const treeViewRoots = computed(() => new Set(treeViewForest.value.map((item) => item.uuid)));
+
+// Where each task a saved search finds lives, as the tasks above it are not drawn above it there.
+function captionInView(item: TaskNode): string | undefined {
+    if (!treeViewRoots.value.has(item.uuid)) {
+        return undefined;
+    }
+    const above = store.ancestorsOf(item.uuid).map((node) => node.title || 'Untitled');
+    return above.length === 0 ? undefined : above.join(' › ');
+}
+
+// The branches open in each view's tree while no search is under way, by the view's key: the same
+// task may be open in one and closed in another.
+const openNodesByView = ref<Record<string, UUID[]>>({});
+const openNodes = computed<UUID[]>({
+    get: () => openNodesByView.value[treeViewKey.value] ?? [],
+    set: (ids) => {
+        openNodesByView.value = { ...openNodesByView.value, [treeViewKey.value]: ids };
+    },
 });
 
 // The toolbar's own width, which the window's does not tell: beside the drawer and the tree, a
@@ -619,7 +762,7 @@ const {
     filtered: filteredTree,
     open: treeOpenNodes,
     openAlso: openInTree,
-} = useTaskTreeFilter(() => store.tree, hiddenTreeStatuses, openNodes);
+} = useTaskTreeFilter(() => treeViewForest.value, hiddenTreeStatuses, openNodes);
 
 // The rows alone, for what depends on them and not on which of them were found.
 const filteredForest = computed(() => filteredTree.value.items);
@@ -650,8 +793,7 @@ const selectedNodeDescendants = computed<TaskNode[]>(() => {
     }
     if (selectedSearchName.value !== undefined) {
         const listed = new Map<UUID, TaskNode>();
-        const found = selectedSearch.value === undefined ? [] : savedSearchForest(store.tree, selectedSearch.value.query, hiddenTreeStatuses.value);
-        for (const { uuid } of found) {
+        for (const { uuid } of searchForests.value.get(selectedSearchName.value) ?? []) {
             for (const task of [store.node(uuid), ...store.flattenDescendants(uuid)]) {
                 if (task !== undefined) {
                     listed.set(task.uuid, task);
@@ -742,12 +884,10 @@ function listRouteFor(node: TaskNode): RouteLocationRaw {
     return tasksRoute(selection.value, descendantsViewMode.value, node.uuid);
 }
 
-// Where choosing a saved search goes: what it finds, listed in the view the list is in.
-function searchRouteFor(search: SavedSearch): RouteLocationRaw {
-    return tasksRoute(searchSelection(search.name), descendantsViewMode.value);
+// Choosing a view chooses what it lists for the list beside it too, in the view the list is in.
+function onTreeViewChosen(key: string) {
+    void router.push(tasksRoute(key, descendantsViewMode.value));
 }
-
-const savedSearchesRef = ref<InstanceType<typeof SavedTaskSearches> | null>(null);
 
 // The saved search open in the dialog to change, or none while it saves the tree's search afresh.
 const searchDialogIsVisible = ref(false);
@@ -765,22 +905,36 @@ function onEditSearch(search: SavedSearch) {
     searchDialogIsVisible.value = true;
 }
 
-// A search saved afresh opens in the sidebar, so what it finds is seen where it was saved; one
-// renamed while chosen stays chosen under its new name.
+// A search saved afresh is chosen, so what it finds is seen where it was saved, and the field it was
+// typed in is emptied, as the search holds its words now. One renamed stays chosen under its new
+// name, with its branches open as they were.
 function onSearchSaved(search: SavedSearch, before: string | undefined) {
     if (before === undefined) {
-        savedSearchesRef.value?.open(search.name);
+        treeSearch.value = '';
+        void router.push(tasksRoute(searchSelection(search.name), descendantsViewMode.value));
         return;
     }
-    savedSearchesRef.value?.rename(before, search.name);
-    if (before !== search.name && selectedSearchName.value === before) {
+    if (before === search.name) {
+        return;
+    }
+    const { [searchSelection(before)]: nodes, ...rest } = openNodesByView.value;
+    openNodesByView.value = nodes === undefined ? rest : { ...rest, [searchSelection(search.name)]: nodes };
+    if (rememberedTreeView.value === before) {
+        rememberedTreeView.value = search.name;
+    }
+    if (selectedSearchName.value === before) {
         void router.replace(tasksRoute(searchSelection(search.name), descendantsViewMode.value));
     }
 }
 
-// A search deleted while chosen leaves all the tasks listed, as nothing chooses fewer.
+// A search deleted while chosen leaves all the tasks listed, as nothing chooses fewer, and one saved
+// later under its name starts with its branches closed.
 function onSearchRemoved(name: string) {
-    savedSearchesRef.value?.forget(name);
+    const { [searchSelection(name)]: _, ...rest } = openNodesByView.value;
+    openNodesByView.value = rest;
+    if (rememberedTreeView.value === name) {
+        rememberedTreeView.value = null;
+    }
     if (selectedSearchName.value === name) {
         void router.replace(tasksRoute(undefined, descendantsViewMode.value));
     }
@@ -898,8 +1052,8 @@ async function showMoved(id: UUID) {
     taskTreeRef.value?.reveal(id);
 }
 
-// Watchers for opening tree nodes when selected node changes
-watch(selectedNode, (node) => {
+// Opens the tree down to the selected task, in the view it is listed in, which may change with it.
+watch([selectedNode, treeViewKey], ([node]) => {
     if (node) {
         openUpTo(node.uuid);
     }
@@ -1207,22 +1361,22 @@ async function load(primed = false) {
     padding: 8px 8px 4px;
 }
 
-/* The saved searches take what they need, up to under half the sidebar, and scroll beyond it, so
-   the tree keeps room below them however many are open. */
-.saved-searches-pane {
-    flex: 0 1 auto;
-    max-height: 45%;
-    overflow-y: auto;
-    border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+.tree-view-picker {
+    padding: 8px 8px 0;
+}
+
+.tree-view-count {
+    font-size: 0.85em;
 }
 
 /* Mobile responsive adjustments */
 @media (max-width: 599px) { /* sm breakpoint in Vuetify 2 */
-    /* With the 52px of the search row above the tree, which keeps the room it had without it. */
+    /* With the 48px of the view picker and the 52px of the search row above the tree, which keeps
+       the room it had without them. */
     .task-tree-container {
         width: 100%;
-        max-height: 252px;
-        min-height: 202px;
+        max-height: 300px;
+        min-height: 250px;
     }
 
     .task-tree {

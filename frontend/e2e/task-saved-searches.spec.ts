@@ -46,70 +46,84 @@ const NOTES = {
     '.mory/tasks.yaml': SETTINGS,
 };
 
-function saved(page: Page): Locator {
-    return page.locator('.saved-searches-pane');
+function tree(page: Page): Locator {
+    return page.locator('.task-tree-container');
 }
 
-function searchRow(page: Page, name: string): Locator {
-    return saved(page).locator('.saved-search-row').filter({ has: page.locator('.v-list-item-title', { hasText: new RegExp(`^${name}$`) }) });
+// The titles of the rows the sidebar draws, with where each task a search found lives.
+function rows(page: Page): Locator {
+    return tree(page).getByRole('treeitem').locator('.v-list-item-title');
 }
 
-// A search as listed in the sidebar: its row, and the tasks it lists once open.
-function search(page: Page, name: string): Locator {
-    return saved(page).locator('.saved-search').filter({
-        has: page.locator('.saved-search-row .v-list-item-title', { hasText: new RegExp(`^${name}$`) }),
-    });
+// The picker of the view the sidebar lists, drawing the one chosen. Its field, not the combobox
+// in it, takes a click, as Vuetify lays the selection drawn over the combobox.
+function picker(page: Page): Locator {
+    return tree(page).locator('.v-select').filter({ has: page.getByRole('combobox', { name: 'View' }) });
 }
 
-// The titles of the rows a search open in the sidebar draws, with where each task found lives.
-function rows(page: Page, name: string): Locator {
-    return search(page, name).locator('.saved-search-tasks [role="treeitem"] .v-list-item-title');
+// The views the picker offers, each with how many tasks it finds, once it is open.
+function choices(page: Page): Locator {
+    return page.locator('.v-overlay--active .v-list-item');
 }
 
-test('lists the saved searches above the tree, each opening on what it finds and where each lives', async ({ context, page }) => {
+async function choose(page: Page, name: string): Promise<void> {
+    await picker(page).click();
+    await choices(page).filter({ has: page.locator('.v-list-item-title', { hasText: new RegExp(`^${name}$`) }) }).click();
+}
+
+test('lists all the tasks or what one saved search finds, each found with where it lives', async ({ context, page }) => {
     await mockBackend(context, NOTES);
-    await page.goto('/tasks-next');
-    await expect(saved(page).locator('.saved-search-row .v-list-item-title')).toHaveText(['Projects', '庭 / 今']);
+    await page.goto('/tasks-next/_/descendants/status');
+    await expect(picker(page)).toContainText('All tasks');
+    await expect(rows(page)).toHaveText(['My garden', 'Club garden', 'Water the plants', 'Show 1 closed']);
+    await picker(page).click();
     // The old project too: no status is hidden yet.
-    await expect(saved(page).locator('.saved-search-count')).toHaveText(['3', '2']);
+    await expect(choices(page)).toHaveText(['All tasks', 'Projects3', '庭 / 今2']);
+    await choices(page).filter({ hasText: 'Projects' }).click();
+    await expect(page).toHaveURL(/\/tasks-next\/search:Projects\/descendants\/status$/);
 
-    await page.getByRole('button', { name: 'Show what Projects finds' }).click();
     // Each with where it lives, and the closed one folded away as the tree folds it.
-    await expect(rows(page, 'Projects')).toHaveText([
+    await expect(rows(page)).toHaveText([
         'Submit the paper My garden › Vegetable beds',
         'Flower show Club garden',
         'Show 1 closed',
     ]);
-    await search(page, 'Projects').getByRole('treeitem', { name: /Flower show/ }).locator('.v-list-item__prepend button').click();
-    await expect(search(page, 'Projects').getByRole('treeitem', { name: /Book the hotel/ })).toBeVisible();
+    await tree(page).getByRole('treeitem', { name: /Flower show/ }).locator('.v-list-item__prepend button').click();
+    await expect(tree(page).getByRole('treeitem', { name: /Book the hotel/ })).toBeVisible();
 
     // An area within an area is listed beside it, and not again under it.
-    await page.getByRole('button', { name: 'Show what 庭 / 今 finds' }).click();
-    await expect(rows(page, '庭 / 今')).toHaveText(['My garden', 'Vegetable beds My garden']);
-    await expect(search(page, '庭 / 今').getByRole('treeitem', { name: /^My garden/ }).locator('.v-list-item__prepend button')).toHaveCount(0);
+    await choose(page, '庭 / 今');
+    await expect(rows(page)).toHaveText(['My garden', 'Vegetable beds My garden']);
+    await expect(tree(page).getByRole('treeitem', { name: /^My garden/ }).locator('.v-list-item__prepend button')).toHaveCount(0);
 
     // The statuses the tree hides, a search hides too.
     await page.getByRole('button', { name: 'Choose which statuses are shown' }).click();
     await page.locator('.v-overlay--active .v-list-item').filter({ has: page.getByText('Closed', { exact: true }) }).click();
     await page.keyboard.press('Escape');
-    await expect(saved(page).locator('.saved-search-count')).toHaveText(['2', '2']);
-    await expect(rows(page, 'Projects')).toHaveText([
+    await choose(page, 'Projects');
+    await expect(rows(page)).toHaveText([
         'Submit the paper My garden › Vegetable beds',
         'Flower show Club garden',
         'Book the hotel',
     ]);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Projects2', '庭 / 今2']);
+    await page.keyboard.press('Escape');
 
-    // What is open stays open on the next visit.
-    await page.reload();
-    await expect(rows(page, 'Projects').first()).toHaveText('Submit the paper My garden › Vegetable beds');
+    // Words typed search what the view lists.
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('hotel');
+    await expect(rows(page)).toHaveText(['Flower show Club garden', 'Book the hotel']);
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('');
+
+    await choose(page, 'All tasks');
+    await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status$/);
+    await expect(rows(page)).toHaveText(['My garden', 'Club garden', 'Water the plants']);
 });
 
-test('lists what a chosen search finds in the view, and keeps it chosen over the editor and another view', async ({ context, page }) => {
+test('lists what a chosen search finds beside it, and keeps it chosen for a task it lists', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');
-    await searchRow(page, 'Projects').click();
-    await expect(page).toHaveURL(/\/tasks-next\/search:Projects\/descendants\/status$/);
-    await expect(searchRow(page, 'Projects')).toHaveClass(/v-list-item--active/);
+    await choose(page, 'Projects');
     await expect(page.locator('.app-bar-current')).toHaveText('Projects');
     const listed = page.locator('.status-view .task-list-item .title-text');
     await expect(listed).toHaveText(['Submit the paper', 'Flower show', 'Book the hotel', 'Pack', 'Old project'], { useInnerText: true });
@@ -123,15 +137,39 @@ test('lists what a chosen search finds in the view, and keeps it chosen over the
     await page.getByRole('button', { name: 'Eisenhower Matrix' }).click();
     await expect(page).toHaveURL(/\/tasks-next\/search:Projects\/descendants\/eisenhower$/);
 
+    // A task it lists is chosen in it, and it stays chosen for the sidebar, on the next visit too.
+    await tree(page).getByRole('treeitem', { name: /Flower show/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${SHOW}/descendants/eisenhower$`));
+    await expect(picker(page)).toContainText('Projects');
+    await page.reload();
+    await expect(picker(page)).toContainText('Projects');
+    await expect(rows(page).first()).toHaveText('Submit the paper My garden › Vegetable beds');
+
+    // A task it does not list, as one opened from elsewhere, is shown among all the tasks, which
+    // the sidebar stays on for a task the search lists next. Each time once the searches are read,
+    // as until then none lists anything.
+    async function read(): Promise<void> {
+        await picker(page).click();
+        await expect(choices(page)).toHaveText(['All tasks', 'Projects3', '庭 / 今2']);
+        await page.keyboard.press('Escape');
+    }
+    await page.goto(`/tasks-next/${uuid(9)}/descendants/eisenhower`);
+    await read();
+    await expect(picker(page)).toContainText('All tasks');
+    await page.goto(`/tasks-next/${SHOW}/descendants/eisenhower`);
+    await read();
+    await expect(picker(page)).toContainText('All tasks');
+
     // A name of any letters, a slash included, is kept in the address and read back from it.
-    await searchRow(page, '庭 / 今').click();
+    await choose(page, '庭 / 今');
     await expect(page.locator('.app-bar-current')).toHaveText('庭 / 今');
     await page.reload();
     await expect(page.locator('.app-bar-current')).toHaveText('庭 / 今');
-    await expect(searchRow(page, '庭 / 今')).toHaveClass(/v-list-item--active/);
+    await expect(picker(page)).toContainText('庭 / 今');
 
     await page.locator('.app-bar-ancestors').getByRole('link', { name: 'All tasks' }).click();
     await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/eisenhower$/);
+    await expect(picker(page)).toContainText('All tasks');
 });
 
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
@@ -159,12 +197,14 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
         path: '.mory/tasks.yaml',
         content: SETTINGS + '    - name: 展示 trips\n      query: "#trip"\n',
     });
-    // Opened where it was saved, on what it finds.
-    await expect(rows(page, '展示 trips')).toHaveText(['Flower show Club garden']);
+    // Chosen where it was saved, on what it finds, and the field emptied, as the search holds its
+    // words now.
+    await expect.poll(() => decodeURIComponent(page.url())).toMatch(/\/tasks-next\/search:展示 trips\/descendants\/status$/);
+    await expect(picker(page)).toContainText('展示 trips');
+    await expect(page.getByRole('textbox', { name: 'Search tasks' })).toHaveValue('');
+    await expect(rows(page)).toHaveText(['Flower show Club garden']);
 
     // Renamed while chosen, it stays chosen under its new name.
-    await searchRow(page, '展示 trips').click();
-    await expect.poll(() => decodeURIComponent(page.url())).toMatch(/\/tasks-next\/search:展示 trips\/descendants\/status$/);
     await page.getByRole('button', { name: 'Edit 展示 trips' }).click();
     await expect(name).toHaveValue('展示 trips');
     await name.fill('旅行');
@@ -173,7 +213,8 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
     expect(repository.writes.at(-1)?.content).toBe(SETTINGS + '    - name: 旅行\n      query: "#trip"\n');
     await expect.poll(() => decodeURIComponent(page.url())).toMatch(/\/tasks-next\/search:旅行\/descendants\/status$/);
     await expect(page.locator('.app-bar-current')).toHaveText('旅行');
-    await expect(rows(page, '旅行')).toHaveText(['Flower show Club garden']);
+    await expect(picker(page)).toContainText('旅行');
+    await expect(rows(page)).toHaveText(['Flower show Club garden']);
 
     // Deleted only once asked again, and while chosen, leaving all the tasks listed.
     const writes = repository.writes.length;
@@ -186,7 +227,8 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     expect(repository.writes).toHaveLength(writes);
-    await expect(saved(page).locator('.saved-search-row .v-list-item-title')).toHaveText(['Projects', '庭 / 今', '旅行']);
+    await expect(picker(page)).toContainText('旅行');
+    await expect(rows(page)).toHaveText(['Flower show Club garden']);
     await page.getByRole('button', { name: 'Edit 旅行' }).click();
     await dialog.getByRole('button', { name: 'Delete' }).click();
     await expect(dialog.getByText('Delete the saved search “旅行”?')).toBeVisible();
@@ -194,7 +236,9 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
     await expect(dialog).toBeHidden();
     expect(repository.writes.at(-1)?.content).toBe(SETTINGS);
     await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status$/);
-    await expect(saved(page).locator('.saved-search-row .v-list-item-title')).toHaveText(['Projects', '庭 / 今']);
+    await expect(picker(page)).toContainText('All tasks');
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Projects3', '庭 / 今2']);
 });
 
 test('says why a search was not saved, and keeps what was typed', async ({ context, page }) => {

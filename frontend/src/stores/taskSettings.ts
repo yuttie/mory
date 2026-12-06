@@ -18,7 +18,7 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
     // As the file writes them; `resolvedStatusColors` is what to draw.
     const statusColors = ref<StatusColors>({});
     const resolvedStatusColors = computed(() => resolveStatusColors(statusColors.value));
-    // The searches of the task tree listed above it.
+    // The searches of the task tree, each a view of the tasks to choose for its sidebar.
     const savedSearches = ref<SavedSearch[]>([]);
     const problems = ref<string[]>([]);
     // The commit the last read began at, or `null` when it reached no file to read, failing for
