@@ -6,7 +6,7 @@ import { readImportance, isUrgent, compareUrgency, IMPORTANCE_ORDER, URGENCY_ORD
 import type { TaskDateField } from '@/task-date-cues';
 import { useTasksStore } from '@/stores/tasks';
 import { tagsOf } from '@/tags';
-import { isQueryEmpty, parseTaskQuery, tagsMatcher, titlesMatcher } from '@/task-tree-filter';
+import { anyTagMatcher, isQueryEmpty, parseTaskQuery, tagsMatcher, titlesMatcher } from '@/task-tree-filter';
 
 interface Rank {
     importance: Importance | undefined;
@@ -105,16 +105,18 @@ export function usePlanCandidates(candidates: () => readonly TaskNode[], listRoo
     // that a project's name finds the steps standing in for it. By a tag it is found through its
     // own and those of every task above it, the list's own included, though the row draws only its
     // own: a tag is mostly on a project rather than on each of its steps, which are the candidates.
+    // A tag left out leaves out every candidate under a task carrying it, as it does in the tree.
     const shownCandidates = computed(() => {
         if (!searching.value) {
             return candidateTasks.value;
         }
         const matches = titlesMatcher(terms.value);
         const tagged = tagsMatcher(query.value.tags);
+        const excluded = anyTagMatcher(query.value.excludedTags);
         return candidateTasks.value.filter((task) => {
             const { own, ancestors } = tasks.rowTitles(task, listRoot());
-            return matches([own, ...ancestors])
-                && tagged([task, ...tasks.ancestorsOf(task.uuid)].flatMap((node) => tagsOf(node.metadata)));
+            const tags = [task, ...tasks.ancestorsOf(task.uuid)].flatMap((node) => tagsOf(node.metadata));
+            return matches([own, ...ancestors]) && tagged(tags) && !excluded(tags);
         });
     });
     const lenders = computed(() => new Map(ranked.value.map(({ task, standing }) => [task.uuid, standing.lender])));
