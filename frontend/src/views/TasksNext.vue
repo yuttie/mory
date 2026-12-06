@@ -538,8 +538,24 @@ function ancestorsWithin(forest: readonly TaskTreeItem[], id: UUID): TaskNode[] 
 }
 
 // The saved search last chosen for the sidebar, kept for the next visit, or `null` for all the
-// tasks.
-const rememberedTreeView = useLocalStorage<string | null>('task-tree-view', null);
+// tasks. Read once rather than followed as other tabs write it: the view a tab lists is chosen in
+// that tab, and another tab choosing one, or passing over one for a task it does not list, would
+// otherwise change it under the task chosen here.
+const TREE_VIEW_STORAGE_KEY = 'task-tree-view';
+const rememberedTreeView = ref<string | null>(storedTreeView());
+watch(rememberedTreeView, (name) => {
+    localStorage.setItem(TREE_VIEW_STORAGE_KEY, JSON.stringify(name));
+});
+
+function storedTreeView(): string | null {
+    try {
+        const name: unknown = JSON.parse(localStorage.getItem(TREE_VIEW_STORAGE_KEY) ?? 'null');
+        return typeof name === 'string' ? name : null;
+    }
+    catch {
+        return null;
+    }
+}
 
 // The saved search whose tasks the sidebar lists, by name, or none while it lists all of them: the
 // one the address chooses, and all the tasks with nothing chosen, so the sidebar and the list beside
