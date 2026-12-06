@@ -156,9 +156,9 @@ test('finds tasks by a tag, and dims the tasks kept for them', async ({ context,
     await expect(tree(page)).toContainText('No tasks match.');
 });
 
-// Each search draws the tree anew, so it waits for typing to pause; clearing is one press. Time
-// stands still from the first search on, so nothing happens that the test does not let happen, and
-// from a search finding nothing, so no branch is left closing when it is cleared.
+// A tag left out asks for no task, so the tree is drawn as it stands less the branches it leaves
+// out: open and closed as it was, its closed tasks folded and no row dimmed, where a search finding
+// every task left would open every branch and unfold them.
 test('leaves out the tasks carrying a tag after a -, with everything under them, and opens nothing for it', async ({ context, page }) => {
     await mockBackend(context, {
         ...NOTES,
@@ -166,24 +166,33 @@ test('leaves out the tasks carrying a tag after a -, with everything under them,
         [`.tasks/${uuid(7)}.md`]: note('Plan the release party', { tags: ['Party'] }),
     });
     await page.goto('/tasks-next');
-    await toggle(page, 'Launch');
-    await expect(rows(page)).toHaveText(['Launch', 'Write the announcement', 'Ship', 'Water the plants', 'Plan the release party']);
+    await expect(rows(page)).toHaveText(['Launch', 'Water the plants', 'Plan the release party']);
 
-    // Ship goes with the steps under it, and the rest stand as they were, Launch open and dimmed by
-    // nothing, as no task is found more than another.
+    await search(page).fill('-#party');
+    await expect(rows(page)).toHaveText(['Launch', 'Water the plants']);
+    await toggle(page, 'Launch');
+    await toggle(page, 'Ship');
+    await expect(rows(page)).toHaveText(['Launch', 'Write the announcement', 'Ship', 'Build the release', 'Show 1 closed', 'Water the plants']);
+    await expect(row(page, 'Launch').locator('.v-list-item-title span').first()).not.toHaveClass(/text-medium-emphasis/);
+
+    // Ship goes with the steps under it.
     await search(page).fill('-#project');
     await expect(rows(page)).toHaveText(['Launch', 'Write the announcement', 'Water the plants', 'Plan the release party']);
-    await expect(row(page, 'Launch').locator('.v-list-item-title span').first()).not.toHaveClass(/text-medium-emphasis/);
-    await toggle(page, 'Launch');
-    await expect(rows(page)).toHaveText(['Launch', 'Water the plants', 'Plan the release party']);
 
     // With a word, among what is left; and the minus and ＃ an input method types.
     await search(page).fill('release ー＃party');
     await expect(rows(page)).toHaveText(['Launch', 'Ship', 'Build the release', 'Write release notes']);
     await search(page).fill('release -#project');
     await expect(rows(page)).toHaveText(['Plan the release party']);
+
+    // The branches opened while a tag was left out are the tree's own.
+    await search(page).fill('');
+    await expect(rows(page)).toHaveText(['Launch', 'Write the announcement', 'Ship', 'Build the release', 'Show 1 closed', 'Water the plants', 'Plan the release party']);
 });
 
+// Each search draws the tree anew, so it waits for typing to pause; clearing is one press. Time
+// stands still from the first search on, so nothing happens that the test does not let happen, and
+// from a search finding nothing, so no branch is left closing when it is cleared.
 test('searches once typing pauses, and gives the tree back at once when cleared', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.clock.install();
