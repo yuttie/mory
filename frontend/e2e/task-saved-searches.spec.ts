@@ -402,6 +402,47 @@ test('lists beside a search what it finds of a status the tree hides, as all the
     await expect(listed).toHaveText(['Submit the paper', 'Conference talk', 'Book the hotel', 'Pack', 'Old project'], { useInnerText: true });
 });
 
+test('lists the tasks a tag left out leaves, in the sidebar and beside it alike', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        '.mory/tasks.yaml': [
+            'saved_searches:',
+            '    - name: Outside projects',
+            '      query: "-#project"',
+            '    - name: Areas without projects',
+            '      query: "#area -#project"',
+            '',
+        ].join('\n'),
+    });
+    await page.goto('/tasks-next/_/descendants/status');
+    const listed = page.locator('.status-view .task-list-item .title-text');
+
+    // The tree as it stands, less each project and all under it, and nothing on its own.
+    await choose(page, 'Outside projects');
+    await expect(rows(page)).toHaveText(['My research', 'Student research', 'Water the plants']);
+    await expect(listed).toHaveText(['My research', 'Progress estimation', 'Student research', 'Water the plants'], { useInnerText: true });
+
+    // A task chosen in it lists what is under it less the same, and one it leaves out, as a link
+    // naming the search gives it, is shown among all the tasks, and the address no longer names the
+    // search, once the searches are read.
+    await tree(page).getByRole('treeitem', { name: /Student research/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/[^/]+/${STUDENT}/descendants/status$`));
+    expect(viewOf(page)).toBe('Outside projects');
+    await expect(picker(page)).toContainText('Outside projects');
+    await expect(listed).toHaveCount(0);
+    await page.goto(`/tasks-next/views/Outside%20projects/${uuid(6)}/descendants/status`);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('All tasks');
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(6)}/descendants/status$`));
+
+    // The areas found, each without the projects under it.
+    await choose(page, 'Areas without projects');
+    await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research']);
+    await expect(listed).toHaveText(['My research', 'Progress estimation'], { useInnerText: true });
+});
+
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');

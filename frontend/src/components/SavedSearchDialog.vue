@@ -22,7 +22,7 @@
                         v-model="query"
                         label="Search for"
                         placeholder="Words or #tags"
-                        hint="Words its title holds, and #tags it carries"
+                        hint="Words its title holds and #tags it carries; -#tags leave out what carries them, with all under it"
                         persistent-hint
                         v-bind:disabled="busy"
                         v-bind:error-messages="queryError"

@@ -421,7 +421,7 @@ import { useLocalStorage } from '@/composables/localStorage';
 import AppBarContent from '@/components/AppBarContent.vue';
 import TaskTreeSearch from '@/components/TaskTreeSearch.vue';
 import SavedSearchDialog from '@/components/SavedSearchDialog.vue';
-import { type SavedSearch, savedSearchForest } from '@/saved-searches';
+import { type SavedSearch, savedSearchForest, savedSearchLeavesOut } from '@/saved-searches';
 import { useTaskTreeFilter } from '@/composables/taskTreeFilter';
 import type NewTaskDialog from '@/components/NewTaskDialog.vue';
 import type TaskTree from '@/components/TaskTree.vue';
@@ -514,11 +514,20 @@ const addressedTreeView = computed<string | undefined>(() => {
 // The task the address chooses, for the addresses that keep the list as it is.
 const selection = computed<string | undefined>(() => selectedNode.value?.uuid);
 
-// What each saved search lists, by its name, leaving out the statuses the tree hides. A search not
-// saved, or not read yet, lists nothing.
+// What each saved search lists, by its name, leaving out the statuses the tree hides, and the tasks
+// it leaves out wherever they are, which are not under any it finds either. A search not saved, or
+// not read yet, lists nothing.
 const searchForests = computed(() => new Map(taskSettings.savedSearches.map((search) => {
     return [search.name, savedSearchForest(store.tree, search.query, hiddenTreeStatuses.value)];
 })));
+const searchLeavesOut = computed(() => new Map(taskSettings.savedSearches.map((search) => {
+    return [search.name, savedSearchLeavesOut(store.tree, search.query)];
+})));
+
+// Whether the saved search `name` leaves the task `id` out, by a tag on it or on a task above it.
+function leftOutBy(name: string, id: UUID): boolean {
+    return searchLeavesOut.value.get(name)?.has(id) ?? false;
+}
 
 // What each saved search holds, by its name: what it lists, and what it leaves out only for the
 // statuses the tree hides. A task chosen in it stays chosen there once its status is hidden, as
@@ -555,7 +564,7 @@ const treeViewName = computed<string | undefined>(() => {
         return name;
     }
     const forest = searchHoldings.value.get(name);
-    return forest !== undefined && ancestorsWithin(forest, node.uuid) !== undefined ? name : undefined;
+    return forest !== undefined && !leftOutBy(name, node.uuid) && ancestorsWithin(forest, node.uuid) !== undefined ? name : undefined;
 });
 
 // The saved search chosen with no task chosen in it, whose tasks the list beside the sidebar lists
@@ -833,8 +842,11 @@ function filterTasksByStatus(tasks: TaskNode[], hideCompleted: boolean): TaskNod
 // finds with theirs, or every task. A search holds what it finds whatever statuses the tree hides,
 // as all the tasks hold every task, so a task found is listed whether or not the sidebar draws it.
 const selectedNodeDescendants = computed<TaskNode[]>(() => {
+    // In a saved search, less the tasks it leaves out, as the sidebar draws none of them.
+    const view = treeViewName.value;
+    const shown = (tasks: TaskNode[]) => view === undefined ? tasks : tasks.filter((task) => !leftOutBy(view, task.uuid));
     if (activeNodeId.value !== undefined) {
-        return store.flattenDescendants(activeNodeId.value);
+        return shown(store.flattenDescendants(activeNodeId.value));
     }
     if (selectedSearchName.value !== undefined) {
         const listed = new Map<UUID, TaskNode>();
@@ -845,7 +857,7 @@ const selectedNodeDescendants = computed<TaskNode[]>(() => {
                 }
             }
         }
-        return [...listed.values()];
+        return shown([...listed.values()]);
     }
     return store.allTasks;
 });
