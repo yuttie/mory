@@ -423,6 +423,7 @@ import TaskTreeSearch from '@/components/TaskTreeSearch.vue';
 import SavedSearchDialog from '@/components/SavedSearchDialog.vue';
 import { type SavedSearch, savedSearchForest, savedSearchLeavesOut } from '@/saved-searches';
 import { findsTasks, parseTaskQuery } from '@/task-tree-filter';
+import { tagsOf } from '@/tags';
 import { useTaskTreeFilter } from '@/composables/taskTreeFilter';
 import type NewTaskDialog from '@/components/NewTaskDialog.vue';
 import type TaskTree from '@/components/TaskTree.vue';
@@ -828,7 +829,14 @@ const {
     filtered: filteredTree,
     open: treeOpenNodes,
     openAlso: openInTree,
-} = useTaskTreeFilter(() => treeViewForest.value, hiddenTreeStatuses, openNodes);
+} = useTaskTreeFilter(() => treeViewForest.value, hiddenTreeStatuses, openNodes, tagsAboveInView);
+
+// The tags of the tasks above one the sidebar lists at its top, which a saved search lists without
+// them: a tag left out by the sidebar's own search leaves it out for one of them, as it would leave
+// it out of all the tasks. A task at the top of all of them has none.
+function tagsAboveInView(item: TaskTreeItem): string[] {
+    return store.ancestorsOf(item.uuid).flatMap((node) => tagsOf(node.metadata));
+}
 
 // The rows alone, for what depends on them and not on which of them were found.
 const filteredForest = computed(() => filteredTree.value.items);
