@@ -273,6 +273,28 @@ test('keeps the view a tab lists when another tab chooses its own', async ({ con
     await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*$/);
 });
 
+// What is open under a finished project is still to be done, and is seen where it is: among all the
+// tasks, and in a search finding the project.
+test('keeps a task found of a status hidden for what is under it, dimmed, as all the tasks keep one', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, [`.tasks/${uuid(8)}/${uuid(10)}.md`]: note('Send the receipts') });
+    await page.goto('/tasks-next/_/descendants/status');
+    await page.getByRole('button', { name: 'Choose which statuses are shown' }).click();
+    await page.locator('.v-overlay--active .v-list-item').filter({ has: page.getByText('Closed', { exact: true }) }).click();
+    await page.keyboard.press('Escape');
+    const old = tree(page).getByRole('treeitem', { name: /^Old project/ }).locator('.v-list-item-title span').first();
+    await expect(rows(page)).toHaveText(['My research', 'Student research', 'Water the plants', 'Old project']);
+    await expect(old).toHaveClass(/text-medium-emphasis/);
+
+    // Kept, but not counted among what the search finds.
+    await choose(page, 'Projects');
+    await expect(rows(page)).toHaveText(['Submit the paper My research › Progress estimation', 'Conference talk Student research', 'Old project']);
+    await expect(old).toHaveClass(/text-medium-emphasis/);
+    await tree(page).getByRole('treeitem', { name: /^Old project/ }).locator('.v-list-item__prepend button').click();
+    await expect(tree(page).getByRole('treeitem', { name: /Send the receipts/ })).toBeVisible();
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Projects2', '研究 / 今2']);
+});
+
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');

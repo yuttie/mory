@@ -619,7 +619,7 @@ const treeViewItems = computed(() => {
             title: search.name,
             value: searchSelection(search.name),
             icon: mdiBookmarkOutline,
-            count: searchForests.value.get(search.name)?.length ?? 0,
+            count: foundAtTop(searchForests.value.get(search.name) ?? []),
         })),
     ];
     if (treeViewName.value !== undefined && treeViewSearch.value === undefined) {
@@ -627,6 +627,13 @@ const treeViewItems = computed(() => {
     }
     return items;
 });
+
+// How many tasks a search finds, of those it lists at the top: not one of a status hidden, which it
+// keeps only for what is under it, drawn dimmed, as the tree keeps one among all the tasks.
+function foundAtTop(forest: readonly TaskTreeItem[]): number {
+    const hidden = new Set<unknown>(hiddenTreeStatuses.value);
+    return forest.filter((item) => !hidden.has(item.metadata?.task?.status?.kind ?? 'backlog')).length;
+}
 
 // Why a saved search chosen lists no task: it finds none, or none is saved under its name, as when
 // it was renamed or deleted elsewhere. Nothing until the searches are read, as until then every

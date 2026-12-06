@@ -226,6 +226,28 @@ describe('savedSearchForest', () => {
         ]);
     });
 
+    // As the tree keeps one among all the tasks: what is open under a finished project is still to
+    // be done, and is seen where it is.
+    it('keeps a task found of a hidden status for what is under it alone', () => {
+        const finished = [
+            task('Finished project', {
+                tags: ['project'],
+                status: 'done',
+                children: [task('Send the receipts'), task('Write it up', { status: 'done' })],
+            }),
+            task('Old project', { tags: ['project'], status: 'done', children: [task('Archive it', { status: 'canceled' })] }),
+            task('Area', {
+                tags: ['project'],
+                children: [task('Dropped project', { tags: ['project'], status: 'canceled', children: [task('Tell them')] })],
+            }),
+        ];
+        expect(titles(savedSearchForest(finished, '#project', ['done', 'canceled']))).toEqual([
+            ['Finished project', ['Send the receipts']],
+            'Area',
+            ['Dropped project', ['Tell them']],
+        ]);
+    });
+
     it('finds by words and tags together, and nothing with nothing to search for', () => {
         expect(titles(savedSearchForest(tree, 'talk #project', []))).toEqual([['Conference talk', ['Book the hotel', 'Slides']]]);
         expect(savedSearchForest(tree, '#', [])).toEqual([]);
