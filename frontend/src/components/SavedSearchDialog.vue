@@ -131,8 +131,13 @@ watch(open, (isOpen) => {
     }
 }, { immediate: true });
 
-// A name another search has is refused before it is sent, as the file would refuse it.
+// A name another search has is refused before it is sent, as the file would refuse it. Not while a
+// save is under way, nor once it has closed the dialog: the list holds the name as soon as it is
+// written, and the dialog would say it is taken as it fades out.
 const nameError = computed<string | undefined>(() => {
+    if (busy.value || !open.value) {
+        return undefined;
+    }
     const trimmed = name.value.trim();
     if (trimmed === '') {
         return 'Give it a name.';
@@ -152,6 +157,11 @@ function close() {
 }
 
 async function run(change: () => Promise<void>) {
+    // A button loading still takes Enter while it has the focus, as a key held down repeats it, and
+    // a second write of the change would be refused for the first, or end the wait while it runs.
+    if (busy.value) {
+        return;
+    }
     busy.value = true;
     failure.value = null;
     try {
