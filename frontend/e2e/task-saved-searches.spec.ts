@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { mockBackend, uuid } from './backend';
+import { API_URL, mockBackend, uuid } from './backend';
 
 function note(title: string, { status = 'todo', tags }: { status?: string; tags?: string[] } = {}): string {
     return [
@@ -204,6 +204,31 @@ test('opens a search down to the task chosen from where it lists the task', asyn
     await page.reload();
     await expect(picker(page)).toContainText('研究 / 今');
     await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
+});
+
+// Every search would seem to find nothing until the searches are read; one the address names that
+// is not saved, as one deleted or renamed elsewhere, is said not to be once they are.
+test('says what a search finds only once the searches are read', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}notes/.mory/tasks.yaml`, async (route) => {
+        await released;
+        await route.fallback();
+    });
+    await page.goto('/tasks-next/search:Projects/descendants/status');
+    // Named from the address meanwhile.
+    await expect(picker(page)).toContainText('Projects');
+    await expect(tree(page)).not.toContainText('No tasks found.');
+    release();
+    await expect(rows(page)).toHaveText(['Submit the paper My research › Progress estimation', 'Conference talk Student research', 'Show 1 closed']);
+
+    await page.goto('/tasks-next/search:Gone/descendants/status');
+    await expect(tree(page)).toContainText('No search is saved as “Gone”.');
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Projects3', '研究 / 今2', 'Gone']);
 });
 
 // What was under it went with it, and the search it was chosen in lists what is left.
