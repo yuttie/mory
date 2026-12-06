@@ -745,11 +745,18 @@ const selectedNodeAncestors = computed<TaskNode[]>(() => {
 // The task a new one is created under: the selected task, or none when nothing is selected.
 const newTaskParent = computed<UUID | null>(() => selectedNode.value?.uuid ?? null);
 
-// Whether Add, Quick add and the Plan view's field have no task to add under: a saved search chosen
-// with no task in it. They would put one at the top of the tree, which is not where the search lists
-// anything, and what they added need not be among what it finds. With all the tasks listed, the top
-// is theirs.
-const nowhereToAdd = computed<boolean>(() => selectedNode.value === undefined && treeViewName.value !== undefined);
+// Whether Add, Quick add and the Plan view's field have no task to add under: a saved search
+// finding tasks chosen with no task in it. They would put one at the top of the tree, which is not
+// where the search lists anything, and what they added need not be among what it finds. With all
+// the tasks listed, the top is theirs, and so it is in a search only leaving tags out, which lists
+// the tree as it stands less those branches: what they add there is listed at its top.
+const nowhereToAdd = computed<boolean>(() => {
+    if (selectedNode.value !== undefined || treeViewName.value === undefined) {
+        return false;
+    }
+    const search = treeViewSearch.value;
+    return search === undefined || findsTasks(parseTaskQuery(search.query));
+});
 
 // Utility function to sort tasks by due date/deadline
 function sortTasksByDueDate(tasks: TaskNode[]): TaskNode[] {

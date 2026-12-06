@@ -412,18 +412,21 @@ test('lists beside a search what it finds of a status the tree hides, as all the
     await expect(listed).toHaveText(['Submit the paper', 'Conference talk', 'Book the hotel', 'Pack', 'Old project'], { useInnerText: true });
 });
 
+// A search only leaving tags out, and one finding tasks with tags left out.
+const LEAVING_OUT = {
+    ...NOTES,
+    '.mory/tasks.yaml': [
+        'saved_searches:',
+        '    - name: Outside projects',
+        '      query: "-#project"',
+        '    - name: Areas without projects',
+        '      query: "#area -#project"',
+        '',
+    ].join('\n'),
+};
+
 test('lists the tasks a tag left out leaves, in the sidebar and beside it alike', async ({ context, page }) => {
-    await mockBackend(context, {
-        ...NOTES,
-        '.mory/tasks.yaml': [
-            'saved_searches:',
-            '    - name: Outside projects',
-            '      query: "-#project"',
-            '    - name: Areas without projects',
-            '      query: "#area -#project"',
-            '',
-        ].join('\n'),
-    });
+    await mockBackend(context, LEAVING_OUT);
     await page.goto('/tasks-next/_/descendants/status');
     const listed = page.locator('.status-view .task-list-item .title-text');
 
@@ -467,6 +470,29 @@ test('lists the tasks a tag left out leaves, in the sidebar and beside it alike'
     await choose(page, 'Areas without projects');
     await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research']);
     await expect(listed).toHaveText(['My research', 'Progress estimation'], { useInnerText: true });
+});
+
+// A search only leaving tags out lists the tree as it stands less those branches, so its top is the
+// tree's, and a task added there is listed at it, as among all the tasks. The top of the tree is no
+// place in one finding tasks.
+test('adds at the top of a search only leaving tags out, and not of one finding tasks', async ({ context, page }) => {
+    const repository = await mockBackend(context, LEAVING_OUT);
+    await page.goto('/tasks-next/views/Outside%20projects/_/descendants/status');
+    const add = page.getByRole('button', { name: 'Add', exact: true });
+    const quickAdd = page.getByRole('button', { name: 'Quick add' });
+    await expect(rows(page)).toHaveText(['My research', 'Student research', 'Water the plants']);
+    await expect(quickAdd).toBeEnabled();
+    await add.click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill('Call the dentist');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect.poll(() => repository.writes.filter((write) => /^\.tasks\/[^/]+\.md$/.test(write.path)).length).toBe(1);
+    await expect(tree(page).getByRole('treeitem', { name: /^Call the dentist/ })).toBeVisible();
+    await expect(picker(page)).toContainText('Outside projects');
+
+    await choose(page, 'Areas without projects');
+    await expect(add).toBeDisabled();
+    await expect(quickAdd).toBeDisabled();
 });
 
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
