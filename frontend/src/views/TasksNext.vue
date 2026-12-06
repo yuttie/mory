@@ -47,7 +47,7 @@
                              draws it. -->
                         <span class="app-bar-ancestors text-medium-emphasis">
                             <router-link
-                                v-bind:to="tasksRoute(treeViewKey, descendantsViewMode)"
+                                v-bind:to="routeInView(undefined)"
                                 class="app-bar-link"
                             >
                                 <v-icon
@@ -65,7 +65,7 @@
                                 <!-- The view stays: going up lists the ancestor's descendants in
                                      the view they were listed in. -->
                                 <router-link
-                                    v-bind:to="tasksRoute(node.uuid, descendantsViewMode)"
+                                    v-bind:to="routeInView(node.uuid)"
                                     class="app-bar-link"
                                 >{{ node.title || 'Untitled' }}</router-link>
                             </template>
@@ -216,7 +216,7 @@
                         color="primary"
                         variant="outlined"
                         class="toolbar-button ml-3"
-                        v-bind:to="activeNodeId === undefined ? undefined : taskRoute(activeNodeId, descendantsViewMode)"
+                        v-bind:to="activeNodeId === undefined ? undefined : taskRoute(activeNodeId, descendantsViewMode, treeViewName)"
                         exact
                         v-bind:disabled="activeNodeId === undefined"
                         v-bind:active="false"
@@ -440,7 +440,7 @@ import {
 } from '@mdi/js';
 
 import { type TaskNode, type TaskTreeItem } from '@/task-forest';
-import { searchNameOf, searchSelection, taskRoute, tasksRoute } from '@/task-route';
+import { taskRoute, tasksRoute, treeViewOf } from '@/task-route';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
 
@@ -504,18 +504,14 @@ const selectedNode = computed<TaskNode | undefined>(() => {
     return undefined;
 });
 
-// The saved search the address chooses in place of a task, by its name.
-const selectedSearchName = computed<string | undefined>(() => {
-    return route.name === 'TasksNextWithParams' ? searchNameOf(route.params.selectedNodeId) : undefined;
+// The saved search the address names for the sidebar to list, by its name, or none for all the
+// tasks.
+const addressedTreeView = computed<string | undefined>(() => {
+    return route.name === 'TasksNextWithParams' ? treeViewOf(route.query) : undefined;
 });
 
-// What the address chooses, a task or a saved search, for the addresses that keep the list as it is.
-const selection = computed<string | undefined>(() => {
-    if (selectedNode.value !== undefined) {
-        return selectedNode.value.uuid;
-    }
-    return selectedSearchName.value === undefined ? undefined : searchSelection(selectedSearchName.value);
-});
+// The task the address chooses, for the addresses that keep the list as it is.
+const selection = computed<string | undefined>(() => selectedNode.value?.uuid);
 
 // What each saved search finds, by its name, leaving out the statuses the tree hides. A search not
 // saved, or not read yet, finds nothing.
@@ -539,75 +535,65 @@ function ancestorsWithin(forest: readonly TaskTreeItem[], id: UUID): TaskNode[] 
     return undefined;
 }
 
-// The saved search last chosen for the sidebar, kept for the next visit, or `null` for all the
-// tasks. Read once rather than followed as other tabs write it: the view a tab lists is chosen in
-// that tab, and another tab choosing one, or passing over one for a task it does not list, would
-// otherwise change it under the task chosen here.
-const TREE_VIEW_STORAGE_KEY = 'task-tree-view';
-const rememberedTreeView = ref<string | null>(storedTreeView());
-watch(rememberedTreeView, (name) => {
-    localStorage.setItem(TREE_VIEW_STORAGE_KEY, JSON.stringify(name));
+// The saved search whose tasks the sidebar lists, by name, or none while it lists all of them: the
+// one the address names, so the sidebar and the list beside it hold the same, a task chosen in it
+// keeps it there, and a bookmark, a new tab or Back gives it back. A task it does not list is shown
+// among all the tasks, as one a link names it with after the task has left it, once the searches
+// are read: until then none lists anything.
+const treeViewName = computed<string | undefined>(() => {
+    const name = addressedTreeView.value;
+    const node = selectedNode.value;
+    if (name === undefined || node === undefined || taskSettings.readAt === null) {
+        return name;
+    }
+    const forest = searchForests.value.get(name);
+    return forest !== undefined && ancestorsWithin(forest, node.uuid) !== undefined ? name : undefined;
 });
 
-function storedTreeView(): string | null {
-    try {
-        const name: unknown = JSON.parse(localStorage.getItem(TREE_VIEW_STORAGE_KEY) ?? 'null');
-        return typeof name === 'string' ? name : null;
+// The saved search chosen with no task chosen in it, whose tasks the list beside the sidebar lists
+// in place of a task's descendants.
+const selectedSearchName = computed<string | undefined>(() => {
+    return selectedNode.value === undefined ? treeViewName.value : undefined;
+});
+
+// The address names no search the sidebar does not list the task chosen in, so that it says what
+// is drawn: a bookmark taken then is of all the tasks, and choosing a task the search lists next
+// does not bring it back.
+watch(() => addressedTreeView.value !== undefined && treeViewName.value === undefined, (left) => {
+    if (left) {
+        void router.replace(addressWithTreeView(undefined));
     }
-    catch {
-        return null;
-    }
+}, { immediate: true });
+
+// The address as it is but for the saved search it names.
+function addressWithTreeView(view: string | undefined): RouteLocationRaw {
+    const { view: _, ...query } = route.query;
+    return { path: route.path, query: view === undefined ? query : { view, ...query }, hash: route.hash };
 }
 
-// The saved search whose tasks the sidebar lists, by name, or none while it lists all of them: the
-// one the address chooses, and all the tasks with nothing chosen, so the sidebar and the list beside
-// it hold the same. With a task chosen, the one last chosen while it lists the task, so choosing a
-// task in it keeps it there, and all the tasks otherwise, so a task opened from elsewhere is shown.
-const treeViewName = computed<string | undefined>(() => {
-    if (selectedSearchName.value !== undefined) {
-        return selectedSearchName.value;
-    }
-    const node = selectedNode.value;
-    const remembered = rememberedTreeView.value;
-    if (node === undefined || remembered === null) {
-        return undefined;
-    }
-    const forest = searchForests.value.get(remembered);
-    return forest !== undefined && ancestorsWithin(forest, node.uuid) !== undefined ? remembered : undefined;
-});
+// The key a view goes by in the picker and among the branches open in each: `_` for all the tasks,
+// and a saved search's name after a prefix, as a search may be named `_` too.
+const SEARCH_KEY_PREFIX = 'search:';
+
+function viewKeyOf(name: string | undefined): string {
+    return name === undefined ? '_' : SEARCH_KEY_PREFIX + name;
+}
+
+function viewNameOfKey(key: string): string | undefined {
+    return key.startsWith(SEARCH_KEY_PREFIX) ? key.slice(SEARCH_KEY_PREFIX.length) : undefined;
+}
 
 const treeViewSearch = computed<SavedSearch | undefined>(() => {
     return taskSettings.savedSearches.find((search) => search.name === treeViewName.value);
 });
 
-// The view as the address and the picker name it: `_` for all the tasks, as for no task chosen.
-const treeViewKey = computed<string>(() => treeViewName.value === undefined ? '_' : searchSelection(treeViewName.value));
+// The view as the picker names it.
+const treeViewKey = computed<string>(() => viewKeyOf(treeViewName.value));
 
 // The tasks the sidebar lists, before its own search field and status filter.
 const treeViewForest = computed<TaskTreeItem[]>(() => {
     return treeViewName.value === undefined ? store.tree : searchForests.value.get(treeViewName.value) ?? [];
 });
-
-// Choosing a search, or all the tasks, is remembered; so is all the tasks once a task the search
-// last chosen does not list is chosen, so the sidebar does not go back to the search when a task it
-// lists is chosen next. Not before the searches are read, as until then none lists anything.
-watch(() => route.params.selectedNodeId, (id) => {
-    if (route.name !== 'TasksNextWithParams') {
-        return;
-    }
-    const name = searchNameOf(id);
-    if (name !== undefined) {
-        rememberedTreeView.value = name;
-    }
-    else if (id === '_') {
-        rememberedTreeView.value = null;
-    }
-}, { immediate: true });
-watch(() => [selectedNode.value?.uuid, taskSettings.readAt !== null] as const, ([id, read]) => {
-    if (id !== undefined && read && treeViewName.value === undefined) {
-        rememberedTreeView.value = null;
-    }
-}, { immediate: true });
 
 // The views the picker offers: all the tasks, then each saved search with how many tasks it finds,
 // and one the address names that is not saved, as before the searches are read, so it is still
@@ -617,7 +603,7 @@ const treeViewItems = computed(() => {
         { title: 'All tasks', value: '_', icon: mdiFileTreeOutline },
         ...taskSettings.savedSearches.map((search) => ({
             title: search.name,
-            value: searchSelection(search.name),
+            value: viewKeyOf(search.name),
             icon: mdiBookmarkOutline,
             count: foundAtTop(searchForests.value.get(search.name) ?? []),
         })),
@@ -926,17 +912,23 @@ const viewModeOptions = computed(() => [
 // Where choosing a row in the tree goes: what is under it, listed in the view it is in. The editor
 // would cover that list, so a task's row opens it from its own button instead.
 function treeRouteFor(node: TaskNode): RouteLocationRaw {
-    return tasksRoute(node.uuid, descendantsViewMode.value);
+    return routeInView(node.uuid);
 }
 
 // Where choosing a task in the list goes: its editor, over the list as it is.
 function listRouteFor(node: TaskNode): RouteLocationRaw {
-    return tasksRoute(selection.value, descendantsViewMode.value, node.uuid);
+    return routeInView(selection.value, { task: node.uuid });
+}
+
+// An address in the view the sidebar lists: the task `selectedNodeId` chosen in it, or none, in
+// the view the list beside it is in, and the task `task` open in the editor over the list.
+function routeInView(selectedNodeId: string | undefined, { task, viewMode = descendantsViewMode.value }: { task?: string; viewMode?: string } = {}): RouteLocationRaw {
+    return tasksRoute(selectedNodeId, viewMode, { task, view: treeViewName.value });
 }
 
 // Choosing a view chooses what it lists for the list beside it too, in the view the list is in.
 function onTreeViewChosen(key: string) {
-    void router.push(tasksRoute(key, descendantsViewMode.value));
+    void router.push(tasksRoute(undefined, descendantsViewMode.value, { view: viewNameOfKey(key) }));
 }
 
 // The saved search open in the dialog to change, or none while it saves the tree's search afresh.
@@ -961,37 +953,27 @@ function onEditSearch(search: SavedSearch) {
 function onSearchSaved(search: SavedSearch, before: string | undefined) {
     if (before === undefined) {
         treeSearch.value = '';
-        void router.push(tasksRoute(searchSelection(search.name), descendantsViewMode.value));
+        void router.push(tasksRoute(undefined, descendantsViewMode.value, { view: search.name }));
         return;
     }
     if (before === search.name) {
         return;
     }
-    const { [searchSelection(before)]: nodes, ...rest } = openNodesByView.value;
-    openNodesByView.value = nodes === undefined ? rest : { ...rest, [searchSelection(search.name)]: nodes };
-    if (rememberedTreeView.value === before) {
-        rememberedTreeView.value = search.name;
-    }
-    if (selectedSearchName.value === before) {
-        void router.replace(tasksRoute(searchSelection(search.name), descendantsViewMode.value));
+    const { [viewKeyOf(before)]: nodes, ...rest } = openNodesByView.value;
+    openNodesByView.value = nodes === undefined ? rest : { ...rest, [viewKeyOf(search.name)]: nodes };
+    if (addressedTreeView.value === before) {
+        void router.replace(addressWithTreeView(search.name));
     }
 }
 
 // A search deleted while chosen leaves all the tasks listed, as nothing chooses fewer, and one saved
 // later under its name starts with its branches closed.
 function onSearchRemoved(name: string) {
-    const { [searchSelection(name)]: _, ...rest } = openNodesByView.value;
+    const { [viewKeyOf(name)]: _, ...rest } = openNodesByView.value;
     openNodesByView.value = rest;
-    if (rememberedTreeView.value === name) {
-        rememberedTreeView.value = null;
+    if (addressedTreeView.value === name) {
+        void router.replace(addressWithTreeView(undefined));
     }
-    if (selectedSearchName.value === name) {
-        void router.replace(tasksRoute(undefined, descendantsViewMode.value));
-    }
-}
-
-function navigateToState(selectedNodeId?: string, viewMode?: string) {
-    router.push(tasksRoute(selectedNodeId, viewMode));
 }
 
 // Set while the view closes the editor itself, as Cancel and Delete do, for the navigation
@@ -1129,7 +1111,7 @@ function onWindowFocus() {
 
 // Event handlers for UI interactions
 function onViewModeChange(newViewMode: string) {
-    navigateToState(selection.value, newViewMode);
+    void router.push(routeInView(selection.value, { viewMode: newViewMode }));
 }
 
 // Methods
@@ -1154,7 +1136,7 @@ function onAddSubtask() {
 
 // From a row's own button: the task's editor over the list as it is, as from the list.
 function onEditTask(id: UUID) {
-    router.push(tasksRoute(selection.value, descendantsViewMode.value, id));
+    router.push(routeInView(selection.value, { task: id }));
 }
 
 // The menu stays open for its switch, so it is closed here rather than left over the dialog.
@@ -1234,7 +1216,7 @@ async function onEditedTaskDelete(path: string) {
         return;
     }
     // The view the sidebar lists the task in, which it leaves once deleted.
-    const view = treeViewKey.value;
+    const view = treeViewName.value;
     try {
         await store.remove(path);
     }
@@ -1247,7 +1229,7 @@ async function onEditedTaskDelete(path: string) {
     // the task to select.
     if (route.params.selectedNodeId === uuid) {
         closingEditor = true;
-        router.replace(tasksRoute(view, descendantsViewMode.value));
+        router.replace(tasksRoute(undefined, descendantsViewMode.value, { view }));
     }
     else {
         closeEditor();
