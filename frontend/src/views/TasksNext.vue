@@ -42,11 +42,21 @@
                         <!-- Links, so a task up the path is one click away and can be opened in a
                              new tab. The root is what clears the selection: a row in the tree is a
                              link to its task, so clicking the selected one again keeps it. -->
+                        <!-- From the view the sidebar lists the task in: a saved search starts the
+                             path at the task it found the selected one under, as the sidebar
+                             draws it. -->
                         <span class="app-bar-ancestors text-medium-emphasis">
                             <router-link
-                                v-bind:to="tasksRoute(undefined, descendantsViewMode)"
+                                v-bind:to="tasksRoute(treeViewKey, descendantsViewMode)"
                                 class="app-bar-link"
-                            >All tasks</router-link>
+                            >
+                                <v-icon
+                                    v-if="treeViewName !== undefined"
+                                    v-bind:icon="mdiBookmarkOutline"
+                                    size="small"
+                                />
+                                {{ treeViewName ?? 'All tasks' }}
+                            </router-link>
                             <template
                                 v-for="node of selectedNodeAncestors"
                                 v-bind:key="node.uuid"
@@ -63,24 +73,18 @@
                         <span class="app-bar-separator text-medium-emphasis">›</span>
                         <span class="app-bar-current">{{ selectedNode.title || 'Untitled' }}</span>
                     </template>
-                    <!-- A saved search lists what it finds in place of a task's descendants, under all
-                         the tasks it searches. -->
-                    <template v-else-if="selectedSearchName !== undefined">
-                        <span class="app-bar-ancestors text-medium-emphasis">
-                            <router-link
-                                v-bind:to="tasksRoute(undefined, descendantsViewMode)"
-                                class="app-bar-link"
-                            >All tasks</router-link>
-                        </span>
-                        <span class="app-bar-separator text-medium-emphasis">›</span>
-                        <span class="app-bar-current">
-                            <v-icon
-                                v-bind:icon="mdiBookmarkOutline"
-                                size="small"
-                            />
-                            {{ selectedSearchName }}
-                        </span>
-                    </template>
+                    <!-- A saved search lists what it finds in place of a task's descendants, as a view
+                         beside all the tasks rather than under them. -->
+                    <span
+                        v-else-if="selectedSearchName !== undefined"
+                        class="app-bar-current"
+                    >
+                        <v-icon
+                            v-bind:icon="mdiBookmarkOutline"
+                            size="small"
+                        />
+                        {{ selectedSearchName }}
+                    </span>
                     <!-- The root alone, so the path still says what the list holds with nothing
                          selected, and the root does not come and go with the selection. -->
                     <span
@@ -676,9 +680,12 @@ const activeNodeId = computed<string | undefined>(() => {
     return selectedNode.value?.uuid;
 });
 
-// The tasks above the selected node, root first.
+// The tasks above the selected node, root first, as the sidebar draws them above it.
 const selectedNodeAncestors = computed<TaskNode[]>(() => {
-    return selectedNode.value ? store.ancestorsOf(selectedNode.value.uuid) : [];
+    if (selectedNode.value === undefined) {
+        return [];
+    }
+    return ancestorsWithin(treeViewForest.value, selectedNode.value.uuid) ?? store.ancestorsOf(selectedNode.value.uuid);
 });
 
 // The task a new one is created under: the selected task, or none when nothing is selected.
