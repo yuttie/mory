@@ -123,8 +123,14 @@ test('lists all the tasks or what one saved search finds, each found with where 
 test('lists what a chosen search finds beside it, and keeps it chosen for a task it lists', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');
+    const add = page.getByRole('button', { name: 'Add', exact: true });
+    const quickAdd = page.getByRole('button', { name: 'Quick add' });
+    await expect(add).toBeEnabled();
     await choose(page, 'Projects');
     await expect(page.locator('.app-bar-current')).toHaveText('Projects');
+    // No task to add under, as the search is no place in the tree.
+    await expect(add).toBeDisabled();
+    await expect(quickAdd).toBeDisabled();
     const listed = page.locator('.status-view .task-list-item .title-text');
     await expect(listed).toHaveText(['Submit the paper', 'Conference talk', 'Book the hotel', 'Pack', 'Old project'], { useInnerText: true });
 
@@ -144,6 +150,8 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
     await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(6)}/descendants/eisenhower$`));
     await expect(picker(page)).toContainText('Projects');
     await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*›\s*Conference talk\s*$/);
+    await expect(add).toBeEnabled();
+    await expect(quickAdd).toBeEnabled();
     await page.reload();
     await expect(picker(page)).toContainText('Projects');
     await expect(rows(page).first()).toHaveText('Submit the paper My research › Progress estimation');

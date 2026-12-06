@@ -222,12 +222,13 @@
                         <v-icon>{{ mdiPencil }}</v-icon>
                         <span class="toolbar-label">Edit</span>
                     </v-btn>
-                    <!-- New task button -->
+                    <!-- Under the selected task, or at the top with all the tasks listed. -->
                     <v-btn
                         title="Add"
                         color="primary"
                         variant="outlined"
                         class="toolbar-button ml-2"
+                        v-bind:disabled="nowhereToAdd"
                         v-on:click="newTask"
                     >
                         <v-icon>{{ mdiPlus }}</v-icon>
@@ -242,6 +243,7 @@
                         color="primary"
                         variant="outlined"
                         class="toolbar-button ml-2"
+                        v-bind:disabled="nowhereToAdd"
                         v-on:click="openQuickAdd"
                     >
                         <v-icon>{{ mdiFormatListChecks }}</v-icon>
@@ -264,6 +266,7 @@
                                 v-if="quickAddInMenu"
                                 v-bind:prepend-icon="mdiFormatListChecks"
                                 title="Quick add"
+                                v-bind:disabled="nowhereToAdd"
                                 v-on:click="openQuickAdd"
                             ></v-list-item>
                             <v-list-subheader>Config</v-list-subheader>
@@ -690,6 +693,11 @@ const selectedNodeAncestors = computed<TaskNode[]>(() => {
 
 // The task a new one is created under: the selected task, or none when nothing is selected.
 const newTaskParent = computed<UUID | null>(() => selectedNode.value?.uuid ?? null);
+
+// Whether Add and Quick add have no task to add under: a saved search chosen with no task in it.
+// They would put one at the top of the tree, which is not where the search lists anything, and
+// what they added need not be among what it finds. With all the tasks listed, the top is theirs.
+const nowhereToAdd = computed<boolean>(() => selectedNode.value === undefined && treeViewName.value !== undefined);
 
 // Utility function to sort tasks by due date/deadline
 function sortTasksByDueDate(tasks: TaskNode[]): TaskNode[] {
