@@ -180,7 +180,16 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
     await page.getByRole('button', { name: 'Edit 旅行' }).click();
     await dialog.getByRole('button', { name: 'Delete' }).click();
     await expect(dialog.getByText('Delete the saved search “旅行”?')).toBeVisible();
+    // Kept, it is back to be edited; let go, it is as it was.
+    await dialog.getByRole('button', { name: 'Keep it' }).click();
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
     expect(repository.writes).toHaveLength(writes);
+    await expect(saved(page).locator('.saved-search-row .v-list-item-title')).toHaveText(['Projects', '庭 / 今', '旅行']);
+    await page.getByRole('button', { name: 'Edit 旅行' }).click();
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await expect(dialog.getByText('Delete the saved search “旅行”?')).toBeVisible();
     await dialog.getByRole('button', { name: 'Delete' }).click();
     await expect(dialog).toBeHidden();
     expect(repository.writes.at(-1)?.content).toBe(SETTINGS);
