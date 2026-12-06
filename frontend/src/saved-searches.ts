@@ -56,7 +56,7 @@ function readList(list: readonly unknown[]): { listed: { search: SavedSearch; in
         }
         const { name, query } = item;
         if (typeof name !== 'string' || name.trim() === '') {
-            problems.push(`${which} has no name; give it one as text.`);
+            problems.push(isAbsent(name) ? `${which} has no name; give it one.` : `${which} has a name that is not text; quote it.`);
             return;
         }
         const named = `Saved search "${name}"`;
@@ -66,7 +66,7 @@ function readList(list: readonly unknown[]): { listed: { search: SavedSearch; in
             }
         }
         if (typeof query !== 'string' || isQueryEmpty(parseTaskQuery(query))) {
-            problems.push(`${named} has no query; give it words or #tags as text.`);
+            problems.push(isAbsent(query) ? `${named} has no query; give it words or #tags.` : `${named} has a query that is not text; quote it.`);
             return;
         }
         if (listed.some(({ search }) => search.name === name)) {
@@ -76,6 +76,12 @@ function readList(list: readonly unknown[]): { listed: { search: SavedSearch; in
         listed.push({ search: { name, query }, index });
     });
     return { listed, problems };
+}
+
+// Whether a value that is to be text is missing, or text with nothing in it, rather than one YAML
+// read as something else, as it reads `2026` or `true`: told apart, as the two are fixed apart.
+function isAbsent(value: unknown): boolean {
+    return value === undefined || value === null || typeof value === 'string';
 }
 
 export type SavedSearchEdit =
