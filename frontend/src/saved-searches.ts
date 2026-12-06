@@ -29,18 +29,25 @@ const KEYS = new Set(['name', 'query']);
 /// mapping, or still holds the legacy task data, saves none, and says so through `readTaskSettings`
 /// rather than twice.
 export function readSavedSearches(value: unknown): { searches: SavedSearch[]; problems: string[] } {
-    const searches: SavedSearch[] = [];
-    const problems: string[] = [];
     if (!isMapping(value) || 'tasks' in value) {
-        return { searches, problems };
+        return { searches: [], problems: [] };
     }
     const list = value.saved_searches;
     if (list === undefined || list === null) {
-        return { searches, problems };
+        return { searches: [], problems: [] };
     }
     if (!Array.isArray(list)) {
-        return { searches, problems: ['saved_searches must be a list.'] };
+        return { searches: [], problems: ['saved_searches must be a list.'] };
     }
+    const { listed, problems } = readList(list);
+    return { searches: listed.map(({ search }) => search), problems };
+}
+
+// The searches listed from the items of `saved_searches:`, each with its place among them, which an
+// edit of it needs, and a problem for each value not read.
+function readList(list: readonly unknown[]): { listed: { search: SavedSearch; index: number }[]; problems: string[] } {
+    const listed: { search: SavedSearch; index: number }[] = [];
+    const problems: string[] = [];
     list.forEach((item, index) => {
         const which = `Saved search ${index + 1}`;
         if (!isMapping(item)) {
@@ -62,13 +69,13 @@ export function readSavedSearches(value: unknown): { searches: SavedSearch[]; pr
             problems.push(`${named} has no query; give it words or #tags as text.`);
             return;
         }
-        if (searches.some((search) => search.name === name)) {
+        if (listed.some(({ search }) => search.name === name)) {
             problems.push(`${named} is named twice; only the first is listed.`);
             return;
         }
-        searches.push({ name, query });
+        listed.push({ search: { name, query }, index });
     });
-    return { searches, problems };
+    return { listed, problems };
 }
 
 export type SavedSearchEdit =
@@ -93,18 +100,21 @@ export function writeSavedSearches(source: string, edit: SavedSearchEdit): strin
         throw new Error('Its saved_searches: is not a list; fix it by hand first.');
     }
     const list: unknown[] = Array.isArray(old) ? [...old] : [];
-    const indexOf = (name: string) => list.findIndex((item) => isMapping(item) && item.name === name);
+    // A name is taken by any item holding it, listed or not, so the file never comes to hold two.
+    const taken = (name: string) => list.some((item) => isMapping(item) && item.name === name);
     if (edit.kind !== 'remove' && edit.search.name.trim() === '') {
         throw new Error('A saved search needs a name.');
     }
     if (edit.kind !== 'remove' && isQueryEmpty(parseTaskQuery(edit.search.query))) {
         throw new Error('A saved search needs words or #tags to search for.');
     }
-    const index = edit.kind === 'add' ? -1 : indexOf(edit.name);
+    // The search listed under the name, rather than the first item holding it: one before it that is
+    // left out, for want of a query, would take the edit, and the search listed stay as it was.
+    const index = edit.kind === 'add' ? -1 : readList(list).listed.find(({ search }) => search.name === edit.name)?.index ?? -1;
     if (edit.kind !== 'add' && index === -1) {
         throw new Error(`No search is saved as "${edit.name}" any more.`);
     }
-    if (edit.kind !== 'remove' && (edit.kind === 'add' || edit.search.name !== edit.name) && indexOf(edit.search.name) !== -1) {
+    if (edit.kind !== 'remove' && (edit.kind === 'add' || edit.search.name !== edit.name) && taken(edit.search.name)) {
         throw new Error(`A search is saved as "${edit.search.name}" already.`);
     }
     if (edit.kind === 'add') {

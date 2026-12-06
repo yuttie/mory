@@ -128,6 +128,15 @@ describe('writeSavedSearches', () => {
         });
     });
 
+    it('changes and removes the search listed under a name, not an item before it left out', () => {
+        const source = 'saved_searches:\n  - name: Projects\n  - name: Projects\n    query: "#project"\n';
+        expect(readSavedSearches(YAML.parse(source)).searches).toEqual([projects]);
+        expect(writeSavedSearches(source, { kind: 'update', name: 'Projects', search: { name: 'Projects', query: '#area' } })).toBe(
+            'saved_searches:\n  - name: Projects\n  - name: Projects\n    query: "#area"\n',
+        );
+        expect(writeSavedSearches(source, { kind: 'remove', name: 'Projects' })).toBe('saved_searches:\n  - name: Projects\n');
+    });
+
     it('keeps what it does not read in the list as written', () => {
         const source = 'saved_searches:\n  - "#loose"\n  - name: Projects\n    query: "#project"\n';
         expect(writeSavedSearches(source, { kind: 'remove', name: 'Projects' })).toBe('saved_searches:\n  - "#loose"\n');
