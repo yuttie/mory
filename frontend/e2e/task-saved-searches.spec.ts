@@ -188,6 +188,32 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
     await expect(page.locator('.app-bar-current')).toHaveText('All tasks');
 });
 
+test('keeps the view a tab lists when another tab chooses its own', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    await choose(page, 'Projects');
+    await tree(page).getByRole('treeitem', { name: /Conference talk/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${TALK}/descendants/status$`));
+    await expect(picker(page)).toContainText('Projects');
+    // Marked once the first tab has heard what the other stores, and had the time to act on it.
+    await page.evaluate(() => {
+        window.addEventListener('storage', (event) => {
+            if (event.key === 'task-tree-view') {
+                setTimeout(() => {
+                    document.body.dataset.treeViewStored = '';
+                }, 100);
+            }
+        });
+    });
+
+    const other = await context.newPage();
+    await other.goto('/tasks-next/_/descendants/status');
+    await expect(other.locator('.app-bar-current')).toHaveText('All tasks');
+    await expect(page.locator('body')).toHaveAttribute('data-tree-view-stored', '');
+    await expect(picker(page)).toContainText('Projects');
+    await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*$/);
+});
+
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');
