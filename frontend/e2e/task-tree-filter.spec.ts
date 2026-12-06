@@ -205,6 +205,32 @@ test('marks the titles of the tasks found alone', async ({ context, page }) => {
     }
 });
 
+// The statuses shown keep a task for the tasks under it as a search does, and it is dimmed as it is
+// for a search; with every status shown, none is kept so. A status that folds, as Done does, would
+// hide the task behind its fold.
+test('dims a task the statuses shown keep only for the tasks under it', async ({ context, page }) => {
+    await mockBackend(context, {
+        [`.tasks/${uuid(11)}.md`]: note('Someday project', { status: 'backlog' }),
+        [`.tasks/${uuid(11)}/${uuid(12)}.md`]: note('Sort the papers'),
+        [`.tasks/${uuid(13)}.md`]: note('Water the plants'),
+    });
+    await page.addInitScript(() => {
+        localStorage.setItem('task-tree-hidden-statuses', JSON.stringify(['backlog']));
+    });
+    await page.goto('/tasks-next');
+    const someday = row(page, 'Someday project').locator('.v-list-item-title span').first();
+    await expect(rows(page)).toHaveText(['Water the plants', 'Someday project']);
+    await expect(someday).toHaveClass(/text-medium-emphasis/);
+    await expect(row(page, 'Water the plants').locator('.v-list-item-title span').first()).not.toHaveClass(/text-medium-emphasis/);
+
+    await statuses(page).click();
+    await status(page, 'Show all').click();
+    await expect(hiddenCount(page)).toBeHidden();
+    // Drawn still, as a row gone would pass for one not dimmed.
+    await expect(someday).toBeVisible();
+    await expect(someday).not.toHaveClass(/text-medium-emphasis/);
+});
+
 // A reading and its candidates are not what is searched for, however long one is dwelt on.
 test('searches for the word an input method gives, not for what it composes', async ({ context, page, browserName }) => {
     test.skip(browserName !== 'chromium', 'Composes through the DevTools protocol, which only Chromium speaks.');
