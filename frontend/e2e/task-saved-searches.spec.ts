@@ -430,6 +430,15 @@ test('lists the tasks a tag left out leaves, in the sidebar and beside it alike'
     expect(viewOf(page)).toBe('Outside projects');
     await expect(picker(page)).toContainText('Outside projects');
     await expect(listed).toHaveCount(0);
+    // One deeper in it is listed in it too, its path running from the search down the tree as it
+    // stands, as the sidebar draws it.
+    await page.goto(`/tasks-next/views/Outside%20projects/${PROGRESS}/descendants/status`);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('Outside projects');
+    await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Outside projects\s*›\s*My research\s*$/);
+    await expect(listed).toHaveCount(0);
     await page.goto(`/tasks-next/views/Outside%20projects/${uuid(6)}/descendants/status`);
     await picker(page).click();
     await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
