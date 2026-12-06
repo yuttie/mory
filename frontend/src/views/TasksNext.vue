@@ -150,12 +150,14 @@
                     savable
                     v-on:save="onSaveSearch"
                 />
-                <div
-                    v-if="treeViewName !== undefined && treeViewForest.length === 0"
-                    class="text-medium-emphasis pa-4"
-                >
-                    No tasks found.
-                </div>
+                <template v-if="treeViewName !== undefined && treeViewForest.length === 0">
+                    <div
+                        v-if="treeViewEmptyText !== undefined"
+                        class="text-medium-emphasis pa-4"
+                    >
+                        {{ treeViewEmptyText }}
+                    </div>
+                </template>
                 <div
                     v-else-if="filteredForest.length === 0 && store.tree.length > 0"
                     class="text-medium-emphasis pa-4"
@@ -609,7 +611,7 @@ watch(() => [selectedNode.value?.uuid, taskSettings.readAt !== null] as const, (
 
 // The views the picker offers: all the tasks, then each saved search with how many tasks it finds,
 // and one the address names that is not saved, as before the searches are read, so it is still
-// named.
+// named, with no count, as nothing says what it would find.
 const treeViewItems = computed(() => {
     const items: { title: string; value: string; icon: string; count?: number }[] = [
         { title: 'All tasks', value: '_', icon: mdiFileTreeOutline },
@@ -621,9 +623,19 @@ const treeViewItems = computed(() => {
         })),
     ];
     if (treeViewName.value !== undefined && treeViewSearch.value === undefined) {
-        items.push({ title: treeViewName.value, value: treeViewKey.value, icon: mdiBookmarkOutline, count: 0 });
+        items.push({ title: treeViewName.value, value: treeViewKey.value, icon: mdiBookmarkOutline });
     }
     return items;
+});
+
+// Why a saved search chosen lists no task: it finds none, or none is saved under its name, as when
+// it was renamed or deleted elsewhere. Nothing until the searches are read, as until then every
+// search would seem to find nothing.
+const treeViewEmptyText = computed<string | undefined>(() => {
+    if (treeViewSearch.value !== undefined) {
+        return 'No tasks found.';
+    }
+    return taskSettings.readAt === null ? undefined : `No search is saved as “${treeViewName.value}”.`;
 });
 
 const treeViewRoots = computed(() => new Set(treeViewForest.value.map((item) => item.uuid)));
