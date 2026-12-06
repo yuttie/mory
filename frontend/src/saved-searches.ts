@@ -90,10 +90,12 @@ export type SavedSearchEdit =
     | { kind: 'update'; name: string; search: SavedSearch }
     | { kind: 'remove'; name: string };
 
-/// `.mory/tasks.yaml` with `edit` made to its `saved_searches:`, every other byte left alone. A
-/// search is added after the last, changed where it is, keeping a comment beside it, or removed with
-/// its lines; a block holding none of them is written afresh, and one left empty goes. What the
-/// list holds that is not read -- a key no search has, a search with no name -- stays as written.
+/// `.mory/tasks.yaml` with `edit` made to its `saved_searches:`, every byte outside the block left
+/// alone. A search is added after the last, changed where it is, keeping a comment beside it, or
+/// removed with its lines; a block not written so that its searches can be found, as a flow list is
+/// not, is written afresh, meaning the same but without the comments among them, and one left empty
+/// goes. What the list holds that is not read -- a key no search has, a search with no name -- stays
+/// as written.
 ///
 /// Throws, writing nothing, on a file this cannot read or edit, on a name another search has, on a
 /// search no longer there, or when the result would mean anything other than the original with
