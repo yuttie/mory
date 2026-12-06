@@ -159,6 +159,31 @@ test('finds tasks by a tag, and dims the tasks kept for them', async ({ context,
 // Each search draws the tree anew, so it waits for typing to pause; clearing is one press. Time
 // stands still from the first search on, so nothing happens that the test does not let happen, and
 // from a search finding nothing, so no branch is left closing when it is cleared.
+test('leaves out the tasks carrying a tag after a -, with everything under them, and opens nothing for it', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        [`.tasks/${LAUNCH}/${SHIP}.md`]: note('Ship', { tags: ['project'] }),
+        [`.tasks/${uuid(7)}.md`]: note('Plan the release party', { tags: ['Party'] }),
+    });
+    await page.goto('/tasks-next');
+    await toggle(page, 'Launch');
+    await expect(rows(page)).toHaveText(['Launch', 'Write the announcement', 'Ship', 'Water the plants', 'Plan the release party']);
+
+    // Ship goes with the steps under it, and the rest stand as they were, Launch open and dimmed by
+    // nothing, as no task is found more than another.
+    await search(page).fill('-#project');
+    await expect(rows(page)).toHaveText(['Launch', 'Write the announcement', 'Water the plants', 'Plan the release party']);
+    await expect(row(page, 'Launch').locator('.v-list-item-title span').first()).not.toHaveClass(/text-medium-emphasis/);
+    await toggle(page, 'Launch');
+    await expect(rows(page)).toHaveText(['Launch', 'Water the plants', 'Plan the release party']);
+
+    // With a word, among what is left; and the minus and ＃ an input method types.
+    await search(page).fill('release ー＃party');
+    await expect(rows(page)).toHaveText(['Launch', 'Ship', 'Build the release', 'Write release notes']);
+    await search(page).fill('release -#project');
+    await expect(rows(page)).toHaveText(['Plan the release party']);
+});
+
 test('searches once typing pauses, and gives the tree back at once when cleared', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.clock.install();
