@@ -422,16 +422,16 @@ test('lists the tasks a tag left out leaves, in the sidebar and beside it alike'
     await expect(rows(page)).toHaveText(['My research', 'Student research', 'Water the plants']);
     await expect(listed).toHaveText(['My research', 'Progress estimation', 'Student research', 'Water the plants'], { useInnerText: true });
 
-    // A task chosen in it lists what is under it less the same, and one it leaves out, as a link
-    // naming the search gives it, is shown among all the tasks, and the address no longer names the
-    // search, once the searches are read.
+    // A task chosen in it lists what is under it less the same.
     await tree(page).getByRole('treeitem', { name: /Student research/ }).click();
     await expect(page).toHaveURL(new RegExp(`/tasks-next/views/[^/]+/${STUDENT}/descendants/status$`));
     expect(viewOf(page)).toBe('Outside projects');
     await expect(picker(page)).toContainText('Outside projects');
     await expect(listed).toHaveCount(0);
-    // One deeper in it is listed in it too, its path running from the search down the tree as it
-    // stands, as the sidebar draws it.
+
+    // One deeper in it, as a link naming the search gives it, is listed in it too, its path running
+    // from the search down the tree as it stands, as the sidebar draws it, once the searches are
+    // read.
     await page.goto(`/tasks-next/views/Outside%20projects/${PROGRESS}/descendants/status`);
     await picker(page).click();
     await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
@@ -439,6 +439,9 @@ test('lists the tasks a tag left out leaves, in the sidebar and beside it alike'
     await expect(picker(page)).toContainText('Outside projects');
     await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Outside projects\s*›\s*My research\s*$/);
     await expect(listed).toHaveCount(0);
+
+    // One it leaves out, as a link naming the search gives it, is shown among all the tasks, and
+    // the address no longer names the search, once the searches are read.
     await page.goto(`/tasks-next/views/Outside%20projects/${uuid(6)}/descendants/status`);
     await picker(page).click();
     await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
