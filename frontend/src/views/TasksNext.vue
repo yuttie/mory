@@ -513,10 +513,17 @@ const addressedTreeView = computed<string | undefined>(() => {
 // The task the address chooses, for the addresses that keep the list as it is.
 const selection = computed<string | undefined>(() => selectedNode.value?.uuid);
 
-// What each saved search finds, by its name, leaving out the statuses the tree hides. A search not
-// saved, or not read yet, finds nothing.
+// What each saved search lists, by its name, leaving out the statuses the tree hides. A search not
+// saved, or not read yet, lists nothing.
 const searchForests = computed(() => new Map(taskSettings.savedSearches.map((search) => {
     return [search.name, savedSearchForest(store.tree, search.query, hiddenTreeStatuses.value)];
+})));
+
+// What each saved search holds, by its name: what it lists, and what it leaves out only for the
+// statuses the tree hides. A task chosen in it stays chosen there once its status is hidden, as
+// when it is finished, as one does among all the tasks.
+const searchHoldings = computed(() => new Map(taskSettings.savedSearches.map((search) => {
+    return [search.name, savedSearchForest(store.tree, search.query, [])];
 })));
 
 // The tasks above `id` that a forest draws above it: those from the task it lists `id` under, or
@@ -537,16 +544,16 @@ function ancestorsWithin(forest: readonly TaskTreeItem[], id: UUID): TaskNode[] 
 
 // The saved search whose tasks the sidebar lists, by name, or none while it lists all of them: the
 // one the address names, so the sidebar and the list beside it hold the same, a task chosen in it
-// keeps it there, and a bookmark, a new tab or Back gives it back. A task it does not list is shown
+// keeps it there, and a bookmark, a new tab or Back gives it back. A task it does not hold is shown
 // among all the tasks, as one a link names it with after the task has left it, once the searches
-// are read: until then none lists anything.
+// are read: until then none holds anything.
 const treeViewName = computed<string | undefined>(() => {
     const name = addressedTreeView.value;
     const node = selectedNode.value;
     if (name === undefined || node === undefined || taskSettings.readAt === null) {
         return name;
     }
-    const forest = searchForests.value.get(name);
+    const forest = searchHoldings.value.get(name);
     return forest !== undefined && ancestorsWithin(forest, node.uuid) !== undefined ? name : undefined;
 });
 
@@ -556,9 +563,9 @@ const selectedSearchName = computed<string | undefined>(() => {
     return selectedNode.value === undefined ? treeViewName.value : undefined;
 });
 
-// The address names no search the sidebar does not list the task chosen in, so that it says what
-// is drawn: a bookmark taken then is of all the tasks, and choosing a task the search lists next
-// does not bring it back.
+// The address names no search that does not hold the task chosen, so that it says what is drawn: a
+// bookmark taken then is of all the tasks, and choosing a task the search lists next does not bring
+// it back.
 watch(() => addressedTreeView.value !== undefined && treeViewName.value === undefined, (left) => {
     if (left) {
         void router.replace(withTreeView(route, undefined));
@@ -587,6 +594,12 @@ const treeViewKey = computed<string>(() => viewKeyOf(treeViewName.value));
 // The tasks the sidebar lists, before its own search field and status filter.
 const treeViewForest = computed<TaskTreeItem[]>(() => {
     return treeViewName.value === undefined ? store.tree : searchForests.value.get(treeViewName.value) ?? [];
+});
+
+// The tasks the sidebar's view holds, those of the statuses hidden included, for where the path to
+// a task chosen in it starts and what is opened to draw it.
+const treeViewHolding = computed<TaskTreeItem[]>(() => {
+    return treeViewName.value === undefined ? store.tree : searchHoldings.value.get(treeViewName.value) ?? [];
 });
 
 // The views the picker offers: all the tasks, then each saved search with how many tasks it finds,
@@ -703,7 +716,7 @@ const selectedNodeAncestors = computed<TaskNode[]>(() => {
     if (selectedNode.value === undefined) {
         return [];
     }
-    return ancestorsWithin(treeViewForest.value, selectedNode.value.uuid) ?? store.ancestorsOf(selectedNode.value.uuid);
+    return ancestorsWithin(treeViewHolding.value, selectedNode.value.uuid) ?? store.ancestorsOf(selectedNode.value.uuid);
 });
 
 // The task a new one is created under: the selected task, or none when nothing is selected.
@@ -1062,7 +1075,7 @@ onUnmounted(router.afterEach(() => {
 // saved search, only from the task it lists `id` under: one above that may be listed as well, and
 // opening it would draw what else it holds.
 function openUpTo(id: UUID) {
-    const above = ancestorsWithin(treeViewForest.value, id) ?? store.ancestorsOf(id);
+    const above = ancestorsWithin(treeViewHolding.value, id) ?? store.ancestorsOf(id);
     openInTree(above.map((node) => node.uuid));
 }
 

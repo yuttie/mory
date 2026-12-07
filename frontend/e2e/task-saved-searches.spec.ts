@@ -336,6 +336,35 @@ test('keeps a task found of a status hidden for what is under it, dimmed, as all
     await expect(choices(page)).toHaveText(['All tasks', 'Projects2', '研究 / 今2']);
 });
 
+// All the tasks keep a task chosen once its status is hidden, as when it is finished, though the
+// tree no longer draws it; so does a search that finds it, rather than leave for all the tasks.
+test('keeps a task chosen in a search there once its status is hidden, as all the tasks keep one', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    await choose(page, 'Projects');
+    const paper = tree(page).getByRole('treeitem', { name: /Submit the paper/ });
+    await paper.click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${uuid(3)}/descendants/status$`));
+    await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*$/);
+
+    await page.getByRole('button', { name: 'Choose which statuses are shown' }).click();
+    await page.locator('.v-overlay--active .v-list-item').filter({ has: page.getByText('To do', { exact: true }) }).click();
+    await page.keyboard.press('Escape');
+    await expect(paper).toHaveCount(0);
+    await expect(picker(page)).toContainText('Projects');
+    await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*$/);
+    await expect(page.locator('.app-bar-current')).toHaveText('Submit the paper');
+
+    // Opened afresh, once the searches are read.
+    await page.reload();
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Projects1', '研究 / 今0']);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('Projects');
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${uuid(3)}/descendants/status$`));
+    await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*$/);
+});
+
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');
