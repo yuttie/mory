@@ -47,6 +47,11 @@ describe('sidebar links to a redirecting route', () => {
 
         await router.push('/tasks-next/_/descendants/status');
         expect(isLinkActive('/tasks-next')).toBe(true);
+
+        // A saved search's view is a route of its own, but the tasks' as well.
+        await router.push('/tasks-next/views/Projects/_/descendants/status');
+        expect(router.currentRoute.value.name).toBe('TasksNextInView');
+        expect(isLinkActive('/tasks-next')).toBe(true);
     });
 });
 
