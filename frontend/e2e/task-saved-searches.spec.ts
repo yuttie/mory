@@ -197,6 +197,26 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
     await expect(page.locator('.app-bar-current')).toHaveText('All tasks');
 });
 
+// The Plan view adds a task under the task its list is of, as Add does, so a saved search with no
+// task chosen in it has no place for one: the top of the tree is not where it lists anything.
+test('adds a task from the Plan view in a search only under a task chosen in it', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/plan');
+    const plan = page.locator('.plan-view');
+    await expect(plan.getByRole('textbox', { name: 'Add a task', exact: true })).toBeEnabled();
+
+    await choose(page, 'Projects');
+    await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+    await expect(plan.getByRole('textbox', { name: 'Choose a task to add under' })).toBeDisabled();
+
+    await tree(page).getByRole('treeitem', { name: /Conference talk/ }).click();
+    const field = plan.getByRole('textbox', { name: 'Add a task under Conference talk' });
+    await expect(field).toBeEnabled();
+    await field.fill('Book the flight');
+    await field.press('Enter');
+    await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${STUDENT}/${TALK}/`))]);
+});
+
 // Not the tasks above the one it lists the task under, which it may list as well: opening one of
 // them would draw what else it holds.
 test('opens a search down to the task chosen from where it lists the task', async ({ context, page }) => {
