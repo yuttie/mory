@@ -224,7 +224,8 @@
                         <v-icon>{{ mdiPencil }}</v-icon>
                         <span class="toolbar-label">Edit</span>
                     </v-btn>
-                    <!-- Under the selected task, or at the top with all the tasks listed. -->
+                    <!-- Under the selected task, or at the top with all the tasks listed, or a
+                         search only leaving tags out, whose top is the tree's. -->
                     <v-btn
                         title="Add"
                         color="primary"
