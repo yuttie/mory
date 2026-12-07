@@ -440,7 +440,7 @@ import {
 } from '@mdi/js';
 
 import { type TaskNode, type TaskTreeItem } from '@/task-forest';
-import { taskRoute, tasksRoute, treeViewOf } from '@/task-route';
+import { isTasksRoute, taskRoute, tasksRoute, treeViewOf, withTreeView } from '@/task-route';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
 
@@ -497,7 +497,7 @@ const droppedStatuses = reactive(new Map<UUID, StatusKind>());
 
 // URL-derived state (single source of truth)
 const selectedNode = computed<TaskNode | undefined>(() => {
-    if (route.name === 'TasksNextWithParams' && route.params.selectedNodeId) {
+    if (isTasksRoute(route) && route.params.selectedNodeId) {
         const nodeId = route.params.selectedNodeId === '_' ? undefined : route.params.selectedNodeId as string;
         return nodeId ? store.node(nodeId) : undefined;
     }
@@ -507,7 +507,7 @@ const selectedNode = computed<TaskNode | undefined>(() => {
 // The saved search the address names for the sidebar to list, by its name, or none for all the
 // tasks.
 const addressedTreeView = computed<string | undefined>(() => {
-    return route.name === 'TasksNextWithParams' ? treeViewOf(route.query) : undefined;
+    return treeViewOf(route);
 });
 
 // The task the address chooses, for the addresses that keep the list as it is.
@@ -561,15 +561,9 @@ const selectedSearchName = computed<string | undefined>(() => {
 // does not bring it back.
 watch(() => addressedTreeView.value !== undefined && treeViewName.value === undefined, (left) => {
     if (left) {
-        void router.replace(addressWithTreeView(undefined));
+        void router.replace(withTreeView(route, undefined));
     }
 }, { immediate: true });
-
-// The address as it is but for the saved search it names.
-function addressWithTreeView(view: string | undefined): RouteLocationRaw {
-    const { view: _, ...query } = route.query;
-    return { path: route.path, query: view === undefined ? query : { view, ...query }, hash: route.hash };
-}
 
 // The key a view goes by in the picker and among the branches open in each: `_` for all the tasks,
 // and a saved search's name after a prefix, as a search may be named `_` too.
@@ -667,7 +661,7 @@ onUnmounted(() => toolbarObserver.disconnect());
 const quickAddInMenu = computed(() => display.xs.value || toolbarWidth.value < 310);
 
 const descendantsViewMode = computed<'plan' | 'schedule' | 'status' | 'eisenhower'>(() => {
-    if (route.name === 'TasksNextWithParams' && route.params.viewMode) {
+    if (isTasksRoute(route) && route.params.viewMode) {
         return route.params.viewMode as 'plan' | 'schedule' | 'status' | 'eisenhower';
     }
     return 'plan';
@@ -962,7 +956,7 @@ function onSearchSaved(search: SavedSearch, before: string | undefined) {
     const { [viewKeyOf(before)]: nodes, ...rest } = openNodesByView.value;
     openNodesByView.value = nodes === undefined ? rest : { ...rest, [viewKeyOf(search.name)]: nodes };
     if (addressedTreeView.value === before) {
-        void router.replace(addressWithTreeView(search.name));
+        void router.replace(withTreeView(route, search.name));
     }
 }
 
@@ -972,7 +966,7 @@ function onSearchRemoved(name: string) {
     const { [viewKeyOf(name)]: _, ...rest } = openNodesByView.value;
     openNodesByView.value = rest;
     if (addressedTreeView.value === name) {
-        void router.replace(addressWithTreeView(undefined));
+        void router.replace(withTreeView(route, undefined));
     }
 }
 
@@ -1048,7 +1042,7 @@ function keepUnsavedEdit(to: RouteLocationNormalized): boolean {
     if (closing || editedNode.value === undefined || !taskEditorRef.value?.isModified) {
         return true;
     }
-    if (to.name === 'TasksNextWithParams' && to.query.task === route.query.task) {
+    if (isTasksRoute(to) && to.query.task === route.query.task) {
         return true;
     }
     editorDialogRef.value?.animateClick();

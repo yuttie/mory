@@ -68,7 +68,8 @@ function choices(page: Page): Locator {
 
 // The saved search the address names for the sidebar, if any, as a bookmark would keep it.
 function viewOf(page: Page): string | null {
-    return new URL(page.url()).searchParams.get('view');
+    const segment = /^\/tasks-next\/views\/([^/]+)\//.exec(new URL(page.url()).pathname)?.[1];
+    return segment === undefined ? null : decodeURIComponent(segment);
 }
 
 async function choose(page: Page, name: string): Promise<void> {
@@ -85,7 +86,7 @@ test('lists all the tasks or what one saved search finds, each found with where 
     // The old project too: no status is hidden yet.
     await expect(choices(page)).toHaveText(['All tasks', 'Projects3', '研究 / 今2']);
     await choices(page).filter({ hasText: 'Projects' }).click();
-    await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status\?view=Projects$/);
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Projects\/_\/descendants\/status$/);
 
     // Each with where it lives, and the closed one folded away as the tree folds it.
     await expect(rows(page)).toHaveText([
@@ -141,18 +142,18 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
 
     await page.locator('.status-view .task-list-item', { hasText: 'Book the hotel' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status\?view=Projects&task=/);
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Projects\/_\/descendants\/status\?task=/);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toBeHidden();
 
     await page.getByRole('button', { name: 'Eisenhower Matrix' }).click();
-    await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/eisenhower\?view=Projects$/);
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Projects\/_\/descendants\/eisenhower$/);
 
     // A task it lists is chosen in it, and it stays chosen for the sidebar, on the next visit too.
     // The path starts from it, at the task it found, as the sidebar draws them.
     await tree(page).getByRole('treeitem', { name: /Conference talk/ }).locator('.v-list-item__prepend button').click();
     await tree(page).getByRole('treeitem', { name: /Book the hotel/ }).click();
-    await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(6)}/descendants/eisenhower\\?view=Projects$`));
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${uuid(6)}/descendants/eisenhower$`));
     await expect(picker(page)).toContainText('Projects');
     await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*›\s*Conference talk\s*$/);
     await expect(add).toBeEnabled();
@@ -161,7 +162,7 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
     await expect(picker(page)).toContainText('Projects');
     await expect(rows(page).first()).toHaveText('Submit the paper My research › Progress estimation');
     await page.locator('.app-bar-ancestors').getByRole('link', { name: 'Projects' }).click();
-    await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/eisenhower\?view=Projects$/);
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Projects\/_\/descendants\/eisenhower$/);
     await expect(page.locator('.app-bar-current')).toHaveText('Projects');
 
     // A task an address names a search with that does not list it, as a link kept after the task
@@ -173,7 +174,7 @@ test('lists what a chosen search finds beside it, and keeps it chosen for a task
         await expect(choices(page)).toHaveText(['All tasks', 'Projects3', '研究 / 今2']);
         await page.keyboard.press('Escape');
     }
-    await page.goto(`/tasks-next/${uuid(9)}/descendants/eisenhower?view=Projects`);
+    await page.goto(`/tasks-next/views/Projects/${uuid(9)}/descendants/eisenhower`);
     await read();
     await expect(picker(page)).toContainText('All tasks');
     await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(9)}/descendants/eisenhower$`));
@@ -204,7 +205,7 @@ test('opens a search down to the task chosen from where it lists the task', asyn
     await choose(page, '研究 / 今');
     await tree(page).getByRole('treeitem', { name: /^Progress estimation/ }).locator('.v-list-item__prepend button').click();
     await tree(page).getByRole('treeitem', { name: /Submit the paper/ }).click();
-    await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(3)}/descendants/status\\?view=`));
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/[^/]+/${uuid(3)}/descendants/status$`));
     expect(viewOf(page)).toBe('研究 / 今');
     await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*研究 \/ 今\s*›\s*Progress estimation\s*$/);
     await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
@@ -227,14 +228,14 @@ test('says what a search finds only once the searches are read', async ({ contex
         await released;
         await route.fallback();
     });
-    await page.goto('/tasks-next/_/descendants/status?view=Projects');
+    await page.goto('/tasks-next/views/Projects/_/descendants/status');
     // Named from the address meanwhile.
     await expect(picker(page)).toContainText('Projects');
     await expect(tree(page)).not.toContainText('No tasks found.');
     release();
     await expect(rows(page)).toHaveText(['Submit the paper My research › Progress estimation', 'Conference talk Student research', 'Show 1 closed']);
 
-    await page.goto('/tasks-next/_/descendants/status?view=Gone');
+    await page.goto('/tasks-next/views/Gone/_/descendants/status');
     await expect(tree(page)).toContainText('No search is saved as “Gone”.');
     await picker(page).click();
     await expect(choices(page)).toHaveText(['All tasks', 'Projects3', '研究 / 今2', 'Gone']);
@@ -246,12 +247,12 @@ test('deletes the task chosen in a search, and lists the search', async ({ conte
     await page.goto('/tasks-next/_/descendants/status');
     await choose(page, 'Projects');
     await tree(page).getByRole('treeitem', { name: /Submit the paper/ }).click();
-    await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(3)}/descendants/status\\?view=Projects$`));
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${uuid(3)}/descendants/status$`));
     await page.locator('.item-toolbar').getByTitle('Edit', { exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect.poll(() => repository.deletes).toEqual([`.tasks/${RESEARCH}/${PROGRESS}/${uuid(3)}.md`]);
     await expect(page.getByRole('dialog')).toBeHidden();
-    await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status\?view=Projects$/);
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Projects\/_\/descendants\/status$/);
     await expect(picker(page)).toContainText('Projects');
     await expect(rows(page)).toHaveText(['Conference talk Student research', 'Show 1 closed']);
 });
@@ -263,12 +264,12 @@ test('keeps the view chosen in the address, for Back, Forward and another tab', 
     await page.goto('/tasks-next/_/descendants/status');
     await choose(page, 'Projects');
     await tree(page).getByRole('treeitem', { name: /Conference talk/ }).click();
-    await expect(page).toHaveURL(new RegExp(`/tasks-next/${TALK}/descendants/status\\?view=Projects$`));
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${TALK}/descendants/status$`));
     await choose(page, '研究 / 今');
     await expect(page.locator('.app-bar-current')).toHaveText('研究 / 今');
 
     await page.goBack();
-    await expect(page).toHaveURL(new RegExp(`/tasks-next/${TALK}/descendants/status\\?view=Projects$`));
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${TALK}/descendants/status$`));
     await expect(picker(page)).toContainText('Projects');
     await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*$/);
     await page.goBack();
@@ -280,7 +281,7 @@ test('keeps the view chosen in the address, for Back, Forward and another tab', 
     await expect(page.locator('.app-bar-current')).toHaveText('Projects');
 
     const other = await context.newPage();
-    await other.goto(`/tasks-next/${TALK}/descendants/status?view=Projects`);
+    await other.goto(`/tasks-next/views/Projects/${TALK}/descendants/status`);
     await expect(picker(other)).toContainText('Projects');
     await expect(other.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*$/);
     await expect(rows(other)).toHaveText(['Submit the paper My research › Progress estimation', 'Conference talk Student research', 'Show 1 closed']);
@@ -290,6 +291,28 @@ test('keeps the view chosen in the address, for Back, Forward and another tab', 
     await expect(page.locator('.app-bar-current')).toHaveText('Projects');
     await expect(picker(page)).toContainText('Projects');
 });
+
+// A saved search's view has an address of its own, apart from all the tasks', and the task view
+// stays open from one to the other: an edit left unsaved is kept from Back in either, whichever
+// the view was opened in.
+for (const [start, next] of [['All tasks', 'Projects'], ['Projects', 'All tasks']] as const) {
+    test(`keeps an unsaved edit open on Back in ${next}, chosen after ${start}`, async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.goto(start === 'All tasks' ? '/tasks-next/_/descendants/status' : '/tasks-next/views/Projects/_/descendants/status');
+        await expect(picker(page)).toContainText(start);
+        await choose(page, next);
+        await expect(page.locator('.app-bar-current')).toHaveText(next);
+        await page.locator('.status-view .task-list-item').filter({ has: page.locator('.title-text', { hasText: 'Conference talk' }) }).click();
+        const title = page.getByRole('dialog').getByRole('textbox', { name: 'Title', exact: true });
+        await expect(title).toHaveValue('Conference talk');
+        await title.fill('Conference talk draft');
+
+        await page.evaluate(() => history.back());
+        await page.waitForTimeout(1000);
+        await expect(page).toHaveURL(new RegExp(`\\?task=${TALK}$`));
+        await expect(title).toHaveValue('Conference talk draft');
+    });
+}
 
 // What is open under a finished project is still to be done, and is seen where it is: among all the
 // tasks, and in a search finding the project.
@@ -340,7 +363,7 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
     });
     // Chosen where it was saved, on what it finds, and the field emptied, as the search holds its
     // words now.
-    await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status\?view=/);
+    await expect(page).toHaveURL(/\/tasks-next\/views\/[^/]+\/_\/descendants\/status$/);
     expect(viewOf(page)).toBe('学会 trips');
     await expect(picker(page)).toContainText('学会 trips');
     await expect(page.getByRole('textbox', { name: 'Search tasks' })).toHaveValue('');
@@ -348,7 +371,7 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
 
     // Renamed while chosen, with a task chosen in it, it stays chosen under its new name.
     await tree(page).getByRole('treeitem', { name: /Conference talk/ }).click();
-    await expect(page).toHaveURL(new RegExp(`/tasks-next/${TALK}/descendants/status\\?view=`));
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/[^/]+/${TALK}/descendants/status$`));
     await page.getByRole('button', { name: 'Edit 学会 trips' }).click();
     await expect(name).toHaveValue('学会 trips');
     await name.fill('出張');
@@ -356,7 +379,7 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
     await expect(dialog).toBeHidden();
     expect(repository.writes.at(-1)?.content).toBe(SETTINGS + '    - name: 出張\n      query: "#trip"\n');
     await expect.poll(() => viewOf(page)).toBe('出張');
-    await expect(page).toHaveURL(new RegExp(`/tasks-next/${TALK}/descendants/status\\?view=`));
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/[^/]+/${TALK}/descendants/status$`));
     await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*出張\s*$/);
     await expect(picker(page)).toContainText('出張');
     await expect(rows(page)).toHaveText(['Conference talk Student research']);
