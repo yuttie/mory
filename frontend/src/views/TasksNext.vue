@@ -293,6 +293,7 @@
                         v-bind:candidates="filteredSelectedNodeDescendants"
                         v-bind:route-for="listRouteFor"
                         v-bind:list-root="activeNodeId"
+                        v-bind:nowhere-to-add="nowhereToAdd"
                     />
                     <!-- Schedule view -->
                     <TaskScheduleView
@@ -722,9 +723,10 @@ const selectedNodeAncestors = computed<TaskNode[]>(() => {
 // The task a new one is created under: the selected task, or none when nothing is selected.
 const newTaskParent = computed<UUID | null>(() => selectedNode.value?.uuid ?? null);
 
-// Whether Add and Quick add have no task to add under: a saved search chosen with no task in it.
-// They would put one at the top of the tree, which is not where the search lists anything, and
-// what they added need not be among what it finds. With all the tasks listed, the top is theirs.
+// Whether Add, Quick add and the Plan view's field have no task to add under: a saved search chosen
+// with no task in it. They would put one at the top of the tree, which is not where the search lists
+// anything, and what they added need not be among what it finds. With all the tasks listed, the top
+// is theirs.
 const nowhereToAdd = computed<boolean>(() => selectedNode.value === undefined && treeViewName.value !== undefined);
 
 // Utility function to sort tasks by due date/deadline
