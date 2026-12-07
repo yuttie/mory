@@ -506,6 +506,18 @@ test('says a search renamed here is no longer saved under its old name', async (
     await expect(picker(page)).toContainText('All tasks');
 });
 
+// Signed out, no view is drawn, and the app bar names the route instead: a saved search's view is
+// the tasks', as all the tasks' is.
+test('names a saved search\'s view as the tasks\' in the app bar while signed out', async ({ context, page }) => {
+    // No token is held, and whatever is asked of moried is answered as without one.
+    await context.route(`${API_URL}**`, (route) => route.fulfill({ status: 401, json: {} }));
+    for (const address of ['/tasks-next/_/descendants/status', '/tasks-next/views/Projects/_/descendants/status']) {
+        await page.goto(address);
+        await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
+        await expect(page.locator('.v-app-bar .v-toolbar-title')).toHaveText('TasksNext');
+    }
+});
+
 test('says why a search was not saved, and keeps what was typed', async ({ context, page }) => {
     // Written by hand in a shape the settings cannot be edited in.
     await mockBackend(context, { ...NOTES, '.mory/tasks.yaml': 'tasks:\n    backlog: []\n' });
