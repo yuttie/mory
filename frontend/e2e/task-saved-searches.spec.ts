@@ -522,6 +522,32 @@ test('adds at the top of a search only leaving tags out, and not of one finding 
     await expect(quickAdd).toBeDisabled();
 });
 
+// A task chosen in a search and given a tag it leaves out is no longer listed there, and is shown
+// among all the tasks, as one a link names the search with after it has left it, its editor open
+// for the next change.
+test('shows a task given a tag its search leaves out among all the tasks, its editor open', async ({ context, page }) => {
+    const repository = await mockBackend(context, LEAVING_OUT);
+    await page.goto(`/tasks-next/views/Outside%20projects/${STUDENT}/descendants/status`);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('Outside projects');
+    await page.locator('.item-view .v-toolbar').getByRole('link', { name: 'Edit', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
+    await expect(title).toHaveValue('Student research');
+    expect(viewOf(page)).toBe('Outside projects');
+
+    await dialog.getByRole('combobox', { name: 'Tags' }).click();
+    await page.keyboard.type('project');
+    await page.keyboard.press('Control+s');
+    await expect.poll(() => repository.writes.length).toBe(1);
+    expect(repository.writes[0].content).toMatch(/^tags:\n\s*- project$/m);
+    await expect(picker(page)).toContainText('All tasks');
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${STUDENT}/descendants/status\\?task=${STUDENT}$`));
+    await expect(title).toHaveValue('Student research');
+});
+
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');
