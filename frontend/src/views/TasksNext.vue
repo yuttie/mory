@@ -1132,9 +1132,11 @@ async function showMoved(id: UUID) {
 
 // Opens the tree down to the selected task, in the view it is listed in, which may change with it,
 // and as the view opens on one: the listing may be in already, read by another view, and stay as it
-// is, as a sync finding nothing changed keeps it.
-watch([selectedNode, treeViewKey], ([node]) => {
-    if (node) {
+// is, as a sync finding nothing changed keeps it. In a saved search, only once the searches are
+// read: until then it lists nothing to open the task from, and every task above it would be opened,
+// drawing what else one the search lists as well holds.
+watch([selectedNode, treeViewKey, () => taskSettings.readAt !== null], ([node, , read]) => {
+    if (node && (read || treeViewName.value === undefined)) {
         openUpTo(node.uuid);
     }
 }, { immediate: true });
