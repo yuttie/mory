@@ -472,6 +472,33 @@ test('lists the tasks a tag left out leaves, in the sidebar and beside it alike'
     await expect(listed).toHaveText(['My research', 'Progress estimation'], { useInnerText: true });
 });
 
+// A search only leaving tags out is all the tasks less those branches, whatever statuses the tree
+// hides: beside the sidebar it lists what all the tasks list less them, and a task chosen in it of a
+// status the tree hides stays chosen in it, as it does among all the tasks.
+test('lists what all the tasks list less a tag left out, whatever statuses the tree hides', async ({ context, page }) => {
+    const passport = uuid(11);
+    await mockBackend(context, { ...LEAVING_OUT, [`.tasks/${passport}.md`]: note('Renew the passport', { status: 'done' }) });
+    await page.addInitScript(() => {
+        localStorage.setItem('task-tree-hidden-statuses', JSON.stringify(['done', 'canceled']));
+    });
+    await page.goto('/tasks-next/views/Outside%20projects/_/descendants/status');
+    const listed = page.locator('.status-view .task-list-item .title-text');
+    await expect(rows(page)).toHaveText(['My research', 'Student research', 'Water the plants']);
+    await expect(listed).toHaveText(
+        ['My research', 'Progress estimation', 'Student research', 'Water the plants', 'Renew the passport'],
+        { useInnerText: true },
+    );
+
+    // Once the searches are read, as a task it leaves out is shown among all the tasks.
+    await page.goto(`/tasks-next/views/Outside%20projects/${passport}/descendants/status`);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('Outside projects');
+    await expect(page.locator('.app-bar-current')).toHaveText('Renew the passport');
+    expect(viewOf(page)).toBe('Outside projects');
+});
+
 // A search only leaving tags out lists the tree as it stands less those branches, so its top is the
 // tree's, and a task added there is listed at it, as among all the tasks. The top of the tree is no
 // place in one finding tasks.
