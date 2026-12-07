@@ -308,6 +308,40 @@ for (const [view, address] of [['All tasks', `/tasks-next/${uuid(6)}/descendants
     });
 }
 
+// Saving a search reads the settings again as of no commit, as the listing has moved since, and
+// they are read as of none until it is synced after it, or for as long as that sync fails, with the
+// searches in hand all the same: a task chosen in a search meanwhile, as Back chooses it, is opened
+// down to as ever.
+test('opens a search down to the task chosen after a search is saved, before the listing is synced', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/views/Projects/${uuid(6)}/descendants/status`);
+    const chosen = tree(page).getByRole('treeitem', { name: /Book the hotel/ });
+    await expect(chosen).toBeVisible();
+    // Closed, so that choosing the task again has the branch to open.
+    await tree(page).getByRole('treeitem', { name: /Conference talk/ }).locator('.v-list-item__prepend button').click();
+    await expect(chosen).toBeHidden();
+
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('#trip');
+    const save = page.getByRole('button', { name: 'Save this search' });
+    await expect(save).not.toHaveClass(/v-icon-btn--disabled/);
+    await save.click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Trips');
+    // The sync after the save fails, and every one after it, so the listing stays behind it.
+    await page.route((url) => url.pathname === '/api/v2/entries', (route) => route.abort());
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Trips\/_\/descendants\/status$/);
+    // Once read again, as of no commit.
+    await expect.poll(() => page.evaluate(() => {
+        const app = (document.querySelector('#app') as unknown as { __vue_app__: SettingsApp }).__vue_app__;
+        return app.config.globalProperties.$pinia._s.get('task-settings')?.readAt;
+    })).toBeNull();
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${uuid(6)}/descendants/status$`));
+    await expect(chosen).toBeVisible();
+});
+
 // Every search would seem to find nothing until the searches are read; one the address names that
 // is not saved, as one deleted or renamed elsewhere, is said not to be once they are.
 test('says what a search finds only once the searches are read', async ({ context, page }) => {
@@ -738,3 +772,8 @@ test('says why a search was not saved, and keeps what was typed', async ({ conte
     await expect(dialog.locator('.v-alert')).toContainText('legacy task data');
     await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Projects');
 });
+
+// The app as a test reaches into the task settings it holds.
+interface SettingsApp {
+    config: { globalProperties: { $pinia: { _s: Map<string, { readAt: string | null }> } } };
+}

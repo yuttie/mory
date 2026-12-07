@@ -1130,13 +1130,23 @@ async function showMoved(id: UUID) {
     taskTreeRef.value?.reveal(id);
 }
 
+// Whether the sidebar's view holds the selected task, at its top or under a task it lists there,
+// of a status the tree hides or not: all the tasks do, and a saved search does once the searches
+// are read and it finds the task or one above it. Not by `readAt`, which a save of the settings
+// leaves null until the listing is synced after it, and for as long as that sync fails, with the
+// searches in hand all the same.
+const selectedHeld = computed<boolean>(() => {
+    const node = selectedNode.value;
+    return node !== undefined && (treeViewName.value === undefined || ancestorsWithin(treeViewHolding.value, node.uuid) !== undefined);
+});
+
 // Opens the tree down to the selected task, in the view it is listed in, which may change with it,
 // and as the view opens on one: the listing may be in already, read by another view, and stay as it
-// is, as a sync finding nothing changed keeps it. In a saved search, only once the searches are
-// read: until then it lists nothing to open the task from, and every task above it would be opened,
-// drawing what else one the search lists as well holds.
-watch([selectedNode, treeViewKey, () => taskSettings.readAt !== null], ([node, , read]) => {
-    if (node && (read || treeViewName.value === undefined)) {
+// is, as a sync finding nothing changed keeps it. In a saved search, only once it holds the task:
+// until the searches are read it holds nothing to open the task from, and every task above it would
+// be opened, drawing what else one the search lists as well holds.
+watch([selectedNode, treeViewKey, selectedHeld], ([node, , held]) => {
+    if (node && held) {
         openUpTo(node.uuid);
     }
 }, { immediate: true });
