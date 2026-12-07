@@ -220,9 +220,9 @@ function scalar(value: string): string {
 /// What a saved search lists: each task it finds, in the order the tree draws them, with what is
 /// under it. A task found under another found is listed as its own, and left out from under that
 /// one, so a search for the areas of work lists an area within another beside it rather than
-/// hidden in it. The statuses hidden are left out of what it lists as the tree leaves them out of all
-/// the tasks, the tasks it lists at the top among them: one of a hidden status is kept only for what
-/// is under it, found or not, as the view it is is one of the tasks as all of them are another.
+/// hidden in it. The statuses hidden are left out as the tree leaves them out of all the tasks, the
+/// tasks it lists at the top included: one of a hidden status is kept only for what is under it,
+/// found or not, as a search is one view of the tasks as all of them are another.
 export function savedSearchForest(tree: readonly TaskTreeItem[], query: string, hiddenStatuses: readonly string[]): TaskTreeItem[] {
     const parsed = parseTaskQuery(query);
     if (isQueryEmpty(parsed)) {
