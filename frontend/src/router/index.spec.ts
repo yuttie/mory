@@ -18,7 +18,7 @@ vi.mock('@/views/Files.vue', () => ({ default: {} }));
 import { RouterLink } from 'vue-router';
 import { FILE_KINDS } from '@/file-kinds';
 import router from '@/router';
-import { taskRoute, tasksRoute, treeViewOf } from '@/task-route';
+import { taskRoute, tasksRoute, treeViewOf, withTreeView } from '@/task-route';
 
 // Vuetify's `v-list-item` takes its active state from RouterLink's, so asking RouterLink is
 // asking whether the sidebar highlights the item.
@@ -158,26 +158,40 @@ describe('the task view\'s addresses', () => {
     });
 
     // A name is the user's own words, and the address must give back each one it was made from,
-    // including one that reads as a path, an escape, the empty selection, a task or another key.
+    // including one that reads as a path, an escape, the empty selection, a task or another key, and
+    // one a browser would read as where the path is or the one above.
     it('gives back the name of the saved search it names, whatever it holds, with a task or none', async () => {
-        for (const name of ['研究 / 今', 'a/b', '100%', 'a%2Fb', '?x#y', '&task=x', '..', '_', id, ' spaced ', '+']) {
+        const names = ['研究 / 今', 'a/b', '100%', 'a%2Fb', '?x#y', '&task=x', '.', '..', '~', '~.', '~~x', '_', 'views', id, ' spaced ', '+'];
+        for (const name of names) {
             for (const selected of ['_', id]) {
                 const { fullPath } = router.resolve(tasksRoute(selected, 'status', { task: id, view: name }));
-                await router.push(fullPath);
+                // As a browser reads it, which drops a segment `.`, and `..` with the one before it.
+                const url = new URL(fullPath, 'http://localhost');
+                await router.push(url.pathname + url.search + url.hash);
                 const route = router.currentRoute.value;
-                expect(route.name).toBe('TasksNextWithParams');
+                expect(route.name).toBe('TasksNextInView');
                 expect(route.params.selectedNodeId).toBe(selected);
-                expect(treeViewOf(route.query)).toBe(name);
+                expect(treeViewOf(route)).toBe(name);
                 expect(route.query.task).toBe(id);
             }
         }
     });
 
+    it('names the saved search in the path, before the task chosen in it', () => {
+        expect(router.resolve(taskRoute(id, 'status', 'Projects')).fullPath).toBe(`/tasks-next/views/Projects/${id}/descendants/status?task=${id}`);
+        expect(router.resolve(tasksRoute(undefined, 'status', { view: 'Projects' })).fullPath).toBe('/tasks-next/views/Projects/_/descendants/status');
+    });
+
     it('names no saved search for all the tasks', () => {
-        expect(router.resolve(tasksRoute('_', 'status')).fullPath).toBe('/tasks-next/_/descendants/status');
-        expect(router.resolve(taskRoute(id, 'status', 'Projects')).fullPath).toBe(`/tasks-next/${id}/descendants/status?view=Projects&task=${id}`);
-        expect(treeViewOf({})).toBeUndefined();
-        expect(treeViewOf({ view: '' })).toBeUndefined();
-        expect(treeViewOf({ view: ['a', 'b'] })).toBeUndefined();
+        const route = router.resolve(tasksRoute('_', 'status'));
+        expect(route.fullPath).toBe('/tasks-next/_/descendants/status');
+        expect(treeViewOf(route)).toBeUndefined();
+    });
+
+    it('changes the saved search an address names, and nothing else of it', async () => {
+        await router.push(`/tasks-next/views/Projects/${id}/descendants/status?task=${id}#notes`);
+        const route = router.currentRoute.value;
+        expect(router.resolve(withTreeView(route, 'Areas')).fullPath).toBe(`/tasks-next/views/Areas/${id}/descendants/status?task=${id}#notes`);
+        expect(router.resolve(withTreeView(route, undefined)).fullPath).toBe(`/tasks-next/${id}/descendants/status?task=${id}#notes`);
     });
 });

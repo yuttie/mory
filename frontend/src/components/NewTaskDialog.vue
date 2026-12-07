@@ -175,9 +175,7 @@ async function onSave(task: Task): Promise<void> {
 function openCreatedTask(): void {
     if (createdTaskUuid.value !== null) {
         // In the saved search the task view's sidebar lists, which keeps it where it lists the task.
-        const current = router.currentRoute.value;
-        const view = current.name === 'TasksNextWithParams' ? treeViewOf(current.query) : undefined;
-        router.push(taskRoute(createdTaskUuid.value, undefined, view));
+        router.push(taskRoute(createdTaskUuid.value, undefined, treeViewOf(router.currentRoute.value)));
     }
     successMessage.value = false;
 }
