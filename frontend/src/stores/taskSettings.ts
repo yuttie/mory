@@ -126,6 +126,12 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
                 }
                 throw error;
             }
+            // The write leaves the listing behind it, and the settings are read as of the listing's
+            // commit, so until it is synced `readAt` says nothing is read: what waits for the searches
+            // to be read, as the task view does to say a search is no longer saved, would wait for
+            // the next sync. So the listing is brought up to the write, as the tasks store brings it
+            // after each of its own. One that fails leaves it to the next sync, the file written.
+            await files.refresh().catch(() => undefined);
         }
         return edited;
     }

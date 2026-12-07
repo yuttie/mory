@@ -456,6 +456,36 @@ test('saves the search typed under a name, and changes and deletes it, in the fi
     await expect(choices(page)).toHaveText(['All tasks', 'Projects3', '研究 / 今2']);
 });
 
+// A search saved here is read back as any other: an address kept from before it was renamed, as in
+// the history, names one no longer saved, and is said to, or shown among all the tasks with a task
+// chosen in it, at once rather than at the next sync.
+test('says a search renamed here is no longer saved under its old name', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/views/Projects/_/descendants/status');
+    await expect(rows(page)).toHaveText(['Submit the paper My research › Progress estimation', 'Conference talk Student research', 'Show 1 closed']);
+    await page.getByRole('button', { name: 'Eisenhower Matrix' }).click();
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Projects\/_\/descendants\/eisenhower$/);
+    await tree(page).getByRole('treeitem', { name: /Conference talk/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${TALK}/descendants/eisenhower$`));
+    await page.goBack();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Projects\/_\/descendants\/status$/);
+
+    await page.getByRole('button', { name: 'Edit Projects' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Projects under way');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => viewOf(page)).toBe('Projects under way');
+
+    await page.goForward();
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Projects\/_\/descendants\/eisenhower$/);
+    await expect(tree(page)).toContainText('No search is saved as “Projects”.');
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${TALK}/descendants/eisenhower$`));
+    await expect(picker(page)).toContainText('All tasks');
+});
+
 test('says why a search was not saved, and keeps what was typed', async ({ context, page }) => {
     // Written by hand in a shape the settings cannot be edited in.
     await mockBackend(context, { ...NOTES, '.mory/tasks.yaml': 'tasks:\n    backlog: []\n' });
