@@ -246,6 +246,41 @@ test('opens a search down to the task chosen from where it lists the task', asyn
     await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
 });
 
+// The listing may be in before the view opens on a task, as over a slow connection, and the searches
+// not read yet: the search is opened down to the task once they are, and only from where it lists
+// the task, as when the view opened first.
+test('opens a search down to the task chosen once the searches are read, the listing in before the view', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        [`.tasks/${RESEARCH}/${uuid(10)}.md`]: note('Read the literature'),
+        'Reading list.md': '# Reading list\n',
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}notes/.mory/tasks.yaml`, async (route) => {
+        await released;
+        await route.fallback();
+    });
+    let load!: () => void;
+    const loaded = new Promise<void>((resolve) => {
+        load = resolve;
+    });
+    // The view's module, from the dev server or from a build.
+    await page.route(/\/(?:src\/views\/TasksNext\.vue|assets\/TasksNext-[\w-]+\.js)$/, async (route) => {
+        await loaded;
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/views/${encodeURIComponent('研究 / 今')}/${uuid(3)}/descendants/status`);
+    // The sidebar's notes say the listing is in.
+    await expect(page.getByText('Reading list')).toBeVisible();
+    load();
+    await expect(picker(page)).toContainText('研究 / 今');
+    release();
+    await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
+});
+
 // The view opens on a task chosen already, as Back from another view brings it back, with the
 // listing in and moried saying nothing has changed since, which keeps the listing as it is: the tree
 // is opened down to the task all the same, among all the tasks and in a search.
