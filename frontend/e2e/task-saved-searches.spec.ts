@@ -365,6 +365,23 @@ test('keeps a task chosen in a search there once its status is hidden, as all th
     await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Projects\s*$/);
 });
 
+// The list beside the sidebar holds every task among all the tasks whatever statuses the tree hides,
+// and what a search finds in it: a finished project is listed, as Done, whether or not anything is
+// left open under it.
+test('lists beside a search what it finds of a status the tree hides, as all the tasks list one', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    await page.getByRole('button', { name: 'Choose which statuses are shown' }).click();
+    await page.locator('.v-overlay--active .v-list-item').filter({ has: page.getByText('Closed', { exact: true }) }).click();
+    await page.keyboard.press('Escape');
+    const listed = page.locator('.status-view .task-list-item .title-text');
+    await expect(listed.filter({ hasText: 'Old project' })).toHaveCount(1);
+
+    await choose(page, 'Projects');
+    await expect(rows(page)).toHaveText(['Submit the paper My research › Progress estimation', 'Conference talk Student research']);
+    await expect(listed).toHaveText(['Submit the paper', 'Conference talk', 'Book the hotel', 'Pack', 'Old project'], { useInnerText: true });
+});
+
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/tasks-next/_/descendants/status');
