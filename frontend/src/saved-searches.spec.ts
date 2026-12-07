@@ -277,6 +277,22 @@ describe('savedSearchForest', () => {
         expect(savedSearchForest(tree, '-#area', ['done'])).toEqual([]);
         expect(savedSearchForest(tree, '-#', [])).toEqual([]);
     });
+
+    // A tag left out goes before anything is found, so what keeps a finished project is what is left
+    // open under it once those carrying the tag are gone.
+    it('keeps a task of a hidden status only for what a tag left out leaves under it', () => {
+        const finished = [
+            task('Finished project', {
+                tags: ['project'],
+                status: 'done',
+                children: [task('Send the receipts', { tags: ['errand'] }), task('Write it up')],
+            }),
+            task('Old project', { tags: ['project'], status: 'done', children: [task('Archive it', { tags: ['errand'] })] }),
+        ];
+        expect(titles(savedSearchForest(finished, '#project -#errand', ['done']))).toEqual([['Finished project', ['Write it up']]]);
+        expect(titles(savedSearchForest(finished, '-#errand', ['done']))).toEqual([['Finished project', ['Write it up']]]);
+        expect(titles(savedSearchForest(finished, '#project -#errand', []))).toEqual([['Finished project', ['Write it up']], 'Old project']);
+    });
 });
 
 describe('savedSearchLeavesOut', () => {
