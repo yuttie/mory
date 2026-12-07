@@ -246,6 +246,31 @@ test('opens a search down to the task chosen from where it lists the task', asyn
     await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
 });
 
+// The view opens on a task chosen already, as Back from another view brings it back, with the
+// listing in and moried saying nothing has changed since, which keeps the listing as it is: the tree
+// is opened down to the task all the same, among all the tasks and in a search.
+for (const [view, address] of [['All tasks', `/tasks-next/${uuid(6)}/descendants/status`], ['Projects', `/tasks-next/views/Projects/${uuid(6)}/descendants/status`]] as const) {
+    test(`opens the tree down to the task chosen when the view opens on it, in ${view}`, async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        // As moried answers a listing asked for since the commit it lists, rather than every file
+        // again as the mock does.
+        await page.route((url) => url.pathname === '/api/v2/entries' && url.searchParams.has('since'), async (route) => {
+            const since = new URL(route.request().url()).searchParams.get('since');
+            await route.fulfill({ json: { kind: 'delta', commit: since, head: since, base: since, changed: [], deleted: [] } });
+        });
+        await page.goto(address);
+        await expect(picker(page)).toContainText(view);
+        const chosen = tree(page).getByRole('treeitem', { name: /Book the hotel/ });
+        await expect(chosen).toBeVisible();
+
+        await page.getByRole('link', { name: 'Home' }).first().click();
+        await expect(page).toHaveURL(/\/$/);
+        await page.goBack();
+        await expect(picker(page)).toContainText(view);
+        await expect(chosen).toBeVisible();
+    });
+}
+
 // Every search would seem to find nothing until the searches are read; one the address names that
 // is not saved, as one deleted or renamed elsewhere, is said not to be once they are.
 test('says what a search finds only once the searches are read', async ({ context, page }) => {
