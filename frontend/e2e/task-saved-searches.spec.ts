@@ -272,7 +272,9 @@ test('opens a search down to the task chosen once the searches are read, the lis
         await loaded;
         await route.fallback();
     });
-    await page.goto(`/tasks-next/views/${encodeURIComponent('研究 / 今')}/${uuid(3)}/descendants/status`);
+    // Only until the address is taken: over the dev server, as CI serves the app, Firefox does not
+    // call the page loaded while the view's module is held.
+    await page.goto(`/tasks-next/views/${encodeURIComponent('研究 / 今')}/${uuid(3)}/descendants/status`, { waitUntil: 'commit' });
     // The sidebar's notes say the listing is in.
     await expect(page.getByText('Reading list')).toBeVisible();
     load();
