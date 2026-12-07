@@ -828,15 +828,15 @@ function filterTasksByStatus(tasks: TaskNode[], hideCompleted: boolean): TaskNod
 }
 
 // What the list beside the tree holds: the selected task's descendants, the tasks a saved search
-// finds with theirs, or every task. A search leaves out the statuses the tree hides, as it does in
-// the sidebar, so the list holds what is listed there.
+// finds with theirs, or every task. A search holds what it finds whatever statuses the tree hides,
+// as all the tasks hold every task, so a task found is listed whether or not the sidebar draws it.
 const selectedNodeDescendants = computed<TaskNode[]>(() => {
     if (activeNodeId.value !== undefined) {
         return store.flattenDescendants(activeNodeId.value);
     }
     if (selectedSearchName.value !== undefined) {
         const listed = new Map<UUID, TaskNode>();
-        for (const { uuid } of searchForests.value.get(selectedSearchName.value) ?? []) {
+        for (const { uuid } of searchHoldings.value.get(selectedSearchName.value) ?? []) {
             for (const task of [store.node(uuid), ...store.flattenDescendants(uuid)]) {
                 if (task !== undefined) {
                     listed.set(task.uuid, task);
