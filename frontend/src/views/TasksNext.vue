@@ -1130,12 +1130,14 @@ async function showMoved(id: UUID) {
     taskTreeRef.value?.reveal(id);
 }
 
-// Opens the tree down to the selected task, in the view it is listed in, which may change with it.
+// Opens the tree down to the selected task, in the view it is listed in, which may change with it,
+// and as the view opens on one: the listing may be in already, read by another view, and stay as it
+// is, as a sync finding nothing changed keeps it.
 watch([selectedNode, treeViewKey], ([node]) => {
     if (node) {
         openUpTo(node.uuid);
     }
-});
+}, { immediate: true });
 
 // Lifecycle hooks
 onMounted(async () => {
