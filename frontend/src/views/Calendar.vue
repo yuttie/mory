@@ -285,7 +285,10 @@
 <script lang="ts" setup>
 import { withCreatedAt } from '@/time';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { VBottomSheet, VMenu } from 'vuetify/components';
+// Each from its own module: the dev server serves `vuetify/components` as one module importing
+// every component Vuetify has, stylesheets and all, where a build would have shaken them out.
+import { VBottomSheet } from 'vuetify/components/VBottomSheet';
+import { VMenu } from 'vuetify/components/VMenu';
 
 import { useRoute, useRouter } from 'vue-router';
 
