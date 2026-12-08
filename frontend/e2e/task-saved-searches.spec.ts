@@ -246,6 +246,102 @@ test('opens a search down to the task chosen from where it lists the task', asyn
     await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
 });
 
+// The listing may be in before the view opens on a task, as over a slow connection, and the searches
+// not read yet: the search is opened down to the task once they are, and only from where it lists
+// the task, as when the view opened first.
+test('opens a search down to the task chosen once the searches are read, the listing in before the view', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        [`.tasks/${RESEARCH}/${uuid(10)}.md`]: note('Read the literature'),
+        'Reading list.md': '# Reading list\n',
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}notes/.mory/tasks.yaml`, async (route) => {
+        await released;
+        await route.fallback();
+    });
+    let load!: () => void;
+    const loaded = new Promise<void>((resolve) => {
+        load = resolve;
+    });
+    // The view's module, from the dev server or from a build.
+    await page.route(/\/(?:src\/views\/TasksNext\.vue|assets\/TasksNext-[\w-]+\.js)$/, async (route) => {
+        await loaded;
+        await route.fallback();
+    });
+    // Only until the address is taken: over the dev server, as CI serves the app, Firefox does not
+    // call the page loaded while the view's module is held.
+    await page.goto(`/tasks-next/views/${encodeURIComponent('研究 / 今')}/${uuid(3)}/descendants/status`, { waitUntil: 'commit' });
+    // The sidebar's notes say the listing is in.
+    await expect(page.getByText('Reading list')).toBeVisible();
+    load();
+    await expect(picker(page)).toContainText('研究 / 今');
+    release();
+    await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research', 'Submit the paper']);
+});
+
+// The view opens on a task chosen already, as Back from another view brings it back, with the
+// listing in and moried saying nothing has changed since, which keeps the listing as it is: the tree
+// is opened down to the task all the same, among all the tasks and in a search.
+for (const [view, address] of [['All tasks', `/tasks-next/${uuid(6)}/descendants/status`], ['Projects', `/tasks-next/views/Projects/${uuid(6)}/descendants/status`]] as const) {
+    test(`opens the tree down to the task chosen when the view opens on it, in ${view}`, async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        // As moried answers a listing asked for since the commit it lists, rather than every file
+        // again as the mock does.
+        await page.route((url) => url.pathname === '/api/v2/entries' && url.searchParams.has('since'), async (route) => {
+            const since = new URL(route.request().url()).searchParams.get('since');
+            await route.fulfill({ json: { kind: 'delta', commit: since, head: since, base: since, changed: [], deleted: [] } });
+        });
+        await page.goto(address);
+        await expect(picker(page)).toContainText(view);
+        const chosen = tree(page).getByRole('treeitem', { name: /Book the hotel/ });
+        await expect(chosen).toBeVisible();
+
+        await page.getByRole('link', { name: 'Home' }).first().click();
+        await expect(page).toHaveURL(/\/$/);
+        await page.goBack();
+        await expect(picker(page)).toContainText(view);
+        await expect(chosen).toBeVisible();
+    });
+}
+
+// Saving a search reads the settings again as of no commit, as the listing has moved since, and
+// they are read as of none until it is synced after it, or for as long as that sync fails, with the
+// searches in hand all the same: a task chosen in a search meanwhile, as Back chooses it, is opened
+// down to as ever.
+test('opens a search down to the task chosen after a search is saved, before the listing is synced', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/views/Projects/${uuid(6)}/descendants/status`);
+    const chosen = tree(page).getByRole('treeitem', { name: /Book the hotel/ });
+    await expect(chosen).toBeVisible();
+    // Closed, so that choosing the task again has the branch to open.
+    await tree(page).getByRole('treeitem', { name: /Conference talk/ }).locator('.v-list-item__prepend button').click();
+    await expect(chosen).toBeHidden();
+
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('#trip');
+    const save = page.getByRole('button', { name: 'Save this search' });
+    await expect(save).not.toHaveClass(/v-icon-btn--disabled/);
+    await save.click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('Trips');
+    // The sync after the save fails, and every one after it, so the listing stays behind it.
+    await page.route((url) => url.pathname === '/api/v2/entries', (route) => route.abort());
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Trips\/_\/descendants\/status$/);
+    // Once read again, as of no commit.
+    await expect.poll(() => page.evaluate(() => {
+        const app = (document.querySelector('#app') as unknown as { __vue_app__: SettingsApp }).__vue_app__;
+        return app.config.globalProperties.$pinia._s.get('task-settings')?.readAt;
+    })).toBeNull();
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/Projects/${uuid(6)}/descendants/status$`));
+    await expect(chosen).toBeVisible();
+});
+
 // Every search would seem to find nothing until the searches are read; one the address names that
 // is not saved, as one deleted or renamed elsewhere, is said not to be once they are.
 test('says what a search finds only once the searches are read', async ({ context, page }) => {
@@ -676,3 +772,8 @@ test('says why a search was not saved, and keeps what was typed', async ({ conte
     await expect(dialog.locator('.v-alert')).toContainText('legacy task data');
     await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Projects');
 });
+
+// The app as a test reaches into the task settings it holds.
+interface SettingsApp {
+    config: { globalProperties: { $pinia: { _s: Map<string, { readAt: string | null }> } } };
+}
