@@ -110,6 +110,17 @@ function stored(key: string): unknown {
     }
 }
 
+// The mode the list is in at an address: the one it names, or while it names the tree, the one the
+// list was last in, as the view draws it beside the tree.
+export function listViewModeOf(route: ReadAddress): ListViewMode {
+    const mode = viewModeOf(route);
+    if (mode !== TREE_VIEW_MODE) {
+        return mode;
+    }
+    const last = stored(LAST_LIST_VIEW_MODE_KEY);
+    return isListViewMode(last) ? last : 'plan';
+}
+
 // The view mode the tasks open in when an address names none: on a phone the one last used there,
 // or the tree before any was, as the tree is where the tasks are found; in a wider window the plan,
 // as ever.

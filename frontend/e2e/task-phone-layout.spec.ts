@@ -122,6 +122,25 @@ test.describe('on a phone', () => {
         await expect(list(page).getByRole('textbox', { name: 'Add a task under Project 2', exact: true })).toHaveValue('Half typed');
     });
 
+    // The tree draws what is under a task only while the task is open, so what was added under the
+    // task chosen in it is opened where the list shows it.
+    test('opens the list in the tree\'s place for what quick add put under the task chosen', async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.goto(`/tasks-next/${uuid(5)}/descendants/status`);
+        await mode(page, 'Tree').click();
+        await expect(row(page, 'Project 5')).toBeVisible();
+        await page.locator('.item-toolbar [aria-haspopup="menu"]').click();
+        await page.locator('.v-list-item').filter({ hasText: 'Quick add' }).click();
+        const outline = page.getByRole('dialog').filter({ hasText: 'Quick add tasks' });
+        await outline.locator('.cm-content').click();
+        await page.keyboard.type('- Added from the tree');
+        await outline.getByRole('button', { name: 'Add 1 task' }).click();
+        await page.locator('.v-snackbar').filter({ hasText: 'Added' }).getByRole('button', { name: 'Open' }).click();
+        await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(5)}/descendants/status$`));
+        await expect(tree(page)).toBeHidden();
+        await expect(list(page).getByText('Added from the tree', { exact: true })).toBeVisible();
+    });
+
     test('opens the tasks in the mode they were last shown in', async ({ context, page }) => {
         await mockBackend(context, NOTES);
         await page.goto('/tasks-next');
