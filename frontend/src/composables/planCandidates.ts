@@ -5,7 +5,8 @@ import type { TaskNode } from '@/task-forest';
 import { readImportance, isUrgent, compareUrgency, IMPORTANCE_ORDER, URGENCY_ORDER, type Importance, type Urgency } from '@/urgency';
 import type { TaskDateField } from '@/task-date-cues';
 import { useTasksStore } from '@/stores/tasks';
-import { searchTerms, titlesMatcher } from '@/task-tree-filter';
+import { tagsOf } from '@/tags';
+import { isQueryEmpty, parseTaskQuery, tagsMatcher, titlesMatcher } from '@/task-tree-filter';
 
 interface Rank {
     importance: Importance | undefined;
@@ -43,7 +44,10 @@ export const LENT_FIELDS: readonly TaskDateField[] = ['due_by', 'deadline'];
 export interface PlanCandidates {
     /// What the candidates are searched for, as typed.
     searched: Ref<string>;
+    /// The words searched for, to mark in the titles a row draws.
     terms: ComputedRef<string[]>;
+    /// Whether a search is under way, for words or for tags.
+    searching: ComputedRef<boolean>;
     /// The candidates in ranked order, narrowed by the search.
     shown: ComputedRef<TaskNode[]>;
     /// For each candidate, the task above it whose dates raise its rank, if one does.
@@ -94,19 +98,25 @@ export function usePlanCandidates(candidates: () => readonly TaskNode[], listRoo
     // anew every row it keeps, to mark it: with 240 candidates, all kept, each key took Firefox 68 to
     // 90 ms and Chrome 40 to 54 ms on a production build, which on every key would stall the typing.
     const searched = ref('');
-    const terms = computed(() => searchTerms(searched.value));
+    const query = computed(() => parseTaskQuery(searched.value));
+    const terms = computed(() => query.value.words);
+    const searching = computed(() => !isQueryEmpty(query.value));
     // A candidate is found by the titles its row draws, its own and those of the tasks above it, so
-    // that a project's name finds the steps standing in for it.
+    // that a project's name finds the steps standing in for it. By a tag it is found through its
+    // own and those of every task above it, the list's own included, though the row draws only its
+    // own: a tag is mostly on a project rather than on each of its steps, which are the candidates.
     const shownCandidates = computed(() => {
-        if (terms.value.length === 0) {
+        if (!searching.value) {
             return candidateTasks.value;
         }
         const matches = titlesMatcher(terms.value);
+        const tagged = tagsMatcher(query.value.tags);
         return candidateTasks.value.filter((task) => {
             const { own, ancestors } = tasks.rowTitles(task, listRoot());
-            return matches([own, ...ancestors]);
+            return matches([own, ...ancestors])
+                && tagged([task, ...tasks.ancestorsOf(task.uuid)].flatMap((node) => tagsOf(node.metadata)));
         });
     });
     const lenders = computed(() => new Map(ranked.value.map(({ task, standing }) => [task.uuid, standing.lender])));
-    return { searched, terms, shown: shownCandidates, lenders };
+    return { searched, terms, searching, shown: shownCandidates, lenders };
 }
