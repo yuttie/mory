@@ -4,9 +4,12 @@ import type { TaskTreeItem } from '@/task-forest';
 import { STATUS_KINDS } from '@/task';
 import {
     STATUS_PRESETS,
+    anyTagMatcher,
     branchIds,
     filterTaskTree,
+    findsTasks,
     highlight,
+    isQueryEmpty,
     parseTaskQuery,
     presetState,
     searchTerms,
@@ -53,19 +56,35 @@ describe('searchTerms', () => {
 
 describe('parseTaskQuery', () => {
     it('tells the tags asked for from the words, by a # before them', () => {
-        expect(parseTaskQuery('draft #研究  report #Project')).toEqual({ words: ['draft', 'report'], tags: ['研究', 'Project'] });
+        expect(parseTaskQuery('draft #研究  report #Project')).toEqual({ words: ['draft', 'report'], tags: ['研究', 'Project'], excludedTags: [] });
     });
 
     it('takes the full-width ＃ an input method types for a #', () => {
-        expect(parseTaskQuery('＃研究　論文')).toEqual({ words: ['論文'], tags: ['研究'] });
+        expect(parseTaskQuery('＃研究　論文')).toEqual({ words: ['論文'], tags: ['研究'], excludedTags: [] });
     });
 
     it('asks for nothing with a # alone, as while a tag is being typed', () => {
-        expect(parseTaskQuery('# ＃')).toEqual({ words: [], tags: [] });
+        expect(parseTaskQuery('# ＃')).toEqual({ words: [], tags: [], excludedTags: [] });
     });
 
     it('reads a # inside a word as part of it', () => {
-        expect(parseTaskQuery('C# F#')).toEqual({ words: ['C#', 'F#'], tags: [] });
+        expect(parseTaskQuery('C# F#')).toEqual({ words: ['C#', 'F#'], tags: [], excludedTags: [] });
+    });
+
+    it('leaves out a tag by a - before its #', () => {
+        expect(parseTaskQuery('#area -#project 論文')).toEqual({ words: ['論文'], tags: ['area'], excludedTags: ['project'] });
+    });
+
+    it('takes the minuses an input method types for a -, before either #', () => {
+        expect(parseTaskQuery('ー＃研究 －#mory -＃私用')).toEqual({ words: [], tags: [], excludedTags: ['研究', 'mory', '私用'] });
+    });
+
+    it('asks for nothing with a - or a -# alone, as while a tag left out is being typed', () => {
+        expect(parseTaskQuery('- -# ー ー＃ －')).toEqual({ words: [], tags: [], excludedTags: [] });
+    });
+
+    it('reads a - before a word, and a minus inside one, as part of it', () => {
+        expect(parseTaskQuery('-draft ーー e-mail #-x')).toEqual({ words: ['-draft', 'ーー', 'e-mail'], tags: ['-x'], excludedTags: [] });
     });
 
     it('composes the tags as it does the words', () => {
@@ -92,6 +111,36 @@ describe('tagsMatcher', () => {
     it('matches anything with no terms, and nothing without tags when asked for one', () => {
         expect(tagsMatcher([])([])).toBe(true);
         expect(tagsMatcher(['project'])([])).toBe(false);
+    });
+});
+
+describe('anyTagMatcher', () => {
+    it('finds any term in any tag, by a part of it in any case', () => {
+        const carries = anyTagMatcher(['project', 'trip']);
+        expect(carries(['area', 'Trips'])).toBe(true);
+        expect(carries(['Project:fun'])).toBe(true);
+        expect(carries(['area'])).toBe(false);
+    });
+
+    it('finds a tag written in decomposed characters by the composed ones typed', () => {
+        expect(anyTagMatcher(['ガイド'])(['\u30AB\u3099イドライン'])).toBe(true);
+    });
+
+    // Where tagsMatcher takes every list: a tag left out of a search with none leaves nothing out.
+    it('finds nothing with no terms', () => {
+        expect(anyTagMatcher([])(['project'])).toBe(false);
+        expect(anyTagMatcher([])([])).toBe(false);
+    });
+});
+
+describe('isQueryEmpty and findsTasks', () => {
+    it('take a tag left out for something asked of the tasks, though not for any task to find', () => {
+        const excluding = parseTaskQuery('-#project');
+        expect(isQueryEmpty(excluding)).toBe(false);
+        expect(findsTasks(excluding)).toBe(false);
+        expect(findsTasks(parseTaskQuery('-#project #area'))).toBe(true);
+        expect(findsTasks(parseTaskQuery('-#project draft'))).toBe(true);
+        expect(isQueryEmpty(parseTaskQuery('- -# ー＃'))).toBe(true);
     });
 });
 
@@ -321,6 +370,71 @@ describe('filterTaskTree', () => {
 
     it('hands back the tree it was given for a # alone', () => {
         expect(filterTaskTree(tree, { query: '#', hiddenStatuses: [] }).items).toBe(tree);
+        expect(filterTaskTree(tree, { query: '-#', hiddenStatuses: [] }).items).toBe(tree);
+    });
+
+    describe('with a tag left out', () => {
+        const garden = [
+            tagged(task('My garden', [
+                tagged(task('Vegetable beds', [task('Run the experiment')]), ['project']),
+                task('Review the literature'),
+            ]), ['area']),
+            task('Club garden', [
+                tagged(task('Flower show', [task('Book the hotel')]), ['Project', 'trip']),
+            ]),
+            task('Water the plants'),
+        ];
+
+        it('leaves out each task carrying it, with everything under it, and finds none of the rest more than another', () => {
+            const filtered = filterTaskTree(garden, { query: '-#project', hiddenStatuses: [] });
+            expect(titles(filtered.items)).toEqual([
+                ['My garden', ['Review the literature']],
+                'Club garden',
+                'Water the plants',
+            ]);
+            expect(filtered.found.size).toBe(0);
+        });
+
+        it('keeps the rows it leaves as they were, and the tree whole when it carries none of it', () => {
+            const filtered = filterTaskTree(garden, { query: '-#project', hiddenStatuses: [] });
+            expect(filtered.items[2]).toBe(garden[2]);
+            expect(filterTaskTree(garden, { query: '-#nothing', hiddenStatuses: [] }).items).toBe(garden);
+        });
+
+        it('finds what is asked for among the tasks it leaves', () => {
+            const filtered = filterTaskTree(garden, { query: 'garden -#area', hiddenStatuses: [] });
+            expect(titles(filtered.items)).toEqual(['Club garden']);
+            expect([...filtered.found]).toEqual(['Club garden']);
+            expect(titles(filterTaskTree(garden, { query: '#trip -#project', hiddenStatuses: [] }).items)).toEqual([]);
+            expect(titles(filterTaskTree(garden, { query: 'hotel -#trip', hiddenStatuses: [] }).items)).toEqual([]);
+        });
+
+        it('leaves out a task at the top for a tag on a task above it that the tree does not draw', () => {
+            // As a saved search lists the tasks it finds: the tags above each, given for those at
+            // the top alone.
+            const listed = [garden[0].children![0], garden[1].children![0], garden[2]];
+            const above = new Map([['Vegetable beds', ['area']], ['Book the hotel', ['area']]]);
+            const filtered = filterTaskTree(listed, {
+                query: '-#area',
+                hiddenStatuses: [],
+                tagsAbove: (item) => above.get(item.uuid) ?? [],
+            });
+            expect(titles(filtered.items)).toEqual([['Flower show', ['Book the hotel']], 'Water the plants']);
+            expect(filterTaskTree(listed, { query: '-#area', hiddenStatuses: [] }).items).toBe(listed);
+        });
+
+        it('leaves out the statuses hidden as well, a task kept only for what is under it found by neither', () => {
+            const waiting = [
+                task('My garden', [
+                    tagged(task('Vegetable beds', [task('Run the experiment', undefined, { kind: 'waiting' })]), ['project']),
+                    task('Review the literature', undefined, { kind: 'waiting' }),
+                ]),
+                task('Water the plants'),
+            ];
+            const filtered = filterTaskTree(waiting, { query: '-#project', hiddenStatuses: ['todo'] });
+            expect(titles(filtered.items)).toEqual([['My garden', ['Review the literature']]]);
+            expect([...filtered.found]).toEqual(['Review the literature']);
+        });
     });
 });
 

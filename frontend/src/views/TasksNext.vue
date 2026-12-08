@@ -128,7 +128,7 @@
                                 >
                                     <span
                                         class="text-medium-emphasis tree-view-count"
-                                        v-bind:title="`${item.count} ${item.count === 1 ? 'task' : 'tasks'} found`"
+                                        v-bind:title="countTitle(item.count, item.finds)"
                                     >{{ item.count }}</span>
                                 </template>
                             </v-list-item>
@@ -224,7 +224,8 @@
                         <v-icon>{{ mdiPencil }}</v-icon>
                         <span class="toolbar-label">Edit</span>
                     </v-btn>
-                    <!-- Under the selected task, or at the top with all the tasks listed. -->
+                    <!-- Under the selected task, or at the top with all the tasks listed, or a
+                         search only leaving tags out, whose top is the tree's. -->
                     <v-btn
                         title="Add"
                         color="primary"
@@ -421,7 +422,9 @@ import { useLocalStorage } from '@/composables/localStorage';
 import AppBarContent from '@/components/AppBarContent.vue';
 import TaskTreeSearch from '@/components/TaskTreeSearch.vue';
 import SavedSearchDialog from '@/components/SavedSearchDialog.vue';
-import { type SavedSearch, savedSearchForest } from '@/saved-searches';
+import { type SavedSearch, savedSearchForest, savedSearchLeavesOut } from '@/saved-searches';
+import { findsTasks, parseTaskQuery } from '@/task-tree-filter';
+import { tagsOf } from '@/tags';
 import { useTaskTreeFilter } from '@/composables/taskTreeFilter';
 import type NewTaskDialog from '@/components/NewTaskDialog.vue';
 import type TaskTree from '@/components/TaskTree.vue';
@@ -514,11 +517,20 @@ const addressedTreeView = computed<string | undefined>(() => {
 // The task the address chooses, for the addresses that keep the list as it is.
 const selection = computed<string | undefined>(() => selectedNode.value?.uuid);
 
-// What each saved search lists, by its name, leaving out the statuses the tree hides. A search not
-// saved, or not read yet, lists nothing.
+// What each saved search lists, by its name, leaving out the statuses the tree hides, and the tasks
+// it leaves out wherever they are, which are not under any it finds either. A search not saved, or
+// not read yet, lists nothing.
 const searchForests = computed(() => new Map(taskSettings.savedSearches.map((search) => {
     return [search.name, savedSearchForest(store.tree, search.query, hiddenTreeStatuses.value)];
 })));
+const searchLeavesOut = computed(() => new Map(taskSettings.savedSearches.map((search) => {
+    return [search.name, savedSearchLeavesOut(store.tree, search.query)];
+})));
+
+// Whether the saved search `name` leaves the task `id` out, by a tag on it or on a task above it.
+function leftOutBy(name: string, id: UUID): boolean {
+    return searchLeavesOut.value.get(name)?.has(id) ?? false;
+}
 
 // What each saved search holds, by its name: what it lists, and what it leaves out only for the
 // statuses the tree hides. A task chosen in it stays chosen there once its status is hidden, as
@@ -555,7 +567,7 @@ const treeViewName = computed<string | undefined>(() => {
         return name;
     }
     const forest = searchHoldings.value.get(name);
-    return forest !== undefined && ancestorsWithin(forest, node.uuid) !== undefined ? name : undefined;
+    return forest !== undefined && !leftOutBy(name, node.uuid) && ancestorsWithin(forest, node.uuid) !== undefined ? name : undefined;
 });
 
 // The saved search chosen with no task chosen in it, whose tasks the list beside the sidebar lists
@@ -607,14 +619,19 @@ const treeViewHolding = computed<TaskTreeItem[]>(() => {
 // and one the address names that is not saved, as before the searches are read, so it is still
 // named, with no count, as nothing says what it would find.
 const treeViewItems = computed(() => {
-    const items: { title: string; value: string; icon: string; count?: number }[] = [
+    const items: { title: string; value: string; icon: string; count?: number; finds?: boolean }[] = [
         { title: 'All tasks', value: '_', icon: mdiFileTreeOutline },
-        ...taskSettings.savedSearches.map((search) => ({
-            title: search.name,
-            value: viewKeyOf(search.name),
-            icon: mdiBookmarkOutline,
-            count: foundAtTop(searchForests.value.get(search.name) ?? []),
-        })),
+        ...taskSettings.savedSearches.map((search) => {
+            const forest = searchForests.value.get(search.name) ?? [];
+            const finds = findsTasks(parseTaskQuery(search.query));
+            return {
+                title: search.name,
+                value: viewKeyOf(search.name),
+                icon: mdiBookmarkOutline,
+                count: finds ? foundAtTop(forest) : forest.length,
+                finds,
+            };
+        }),
     ];
     if (treeViewName.value !== undefined && treeViewSearch.value === undefined) {
         items.push({ title: treeViewName.value, value: treeViewKey.value, icon: mdiBookmarkOutline });
@@ -638,6 +655,12 @@ const treeViewEmptyText = computed<string | undefined>(() => {
     }
     return taskSettings.readAt === null ? undefined : `No search is saved as “${treeViewName.value}”.`;
 });
+
+// What the count beside a view in the picker counts: the tasks its search finds, or for a search
+// only leaving tags out, which finds none, the tasks at the top of the tree it leaves.
+function countTitle(count: number, finds: boolean | undefined): string {
+    return `${count} ${count === 1 ? 'task' : 'tasks'} ${finds === false ? 'at the top' : 'found'}`;
+}
 
 const treeViewRoots = computed(() => new Set(treeViewForest.value.map((item) => item.uuid)));
 
@@ -723,11 +746,18 @@ const selectedNodeAncestors = computed<TaskNode[]>(() => {
 // The task a new one is created under: the selected task, or none when nothing is selected.
 const newTaskParent = computed<UUID | null>(() => selectedNode.value?.uuid ?? null);
 
-// Whether Add, Quick add and the Plan view's field have no task to add under: a saved search chosen
-// with no task in it. They would put one at the top of the tree, which is not where the search lists
-// anything, and what they added need not be among what it finds. With all the tasks listed, the top
-// is theirs.
-const nowhereToAdd = computed<boolean>(() => selectedNode.value === undefined && treeViewName.value !== undefined);
+// Whether Add, Quick add and the Plan view's field have no task to add under: a saved search
+// finding tasks chosen with no task in it. They would put one at the top of the tree, which is not
+// where the search lists anything, and what they added need not be among what it finds. With all
+// the tasks listed, the top is theirs, and so it is in a search only leaving tags out, which lists
+// the tree as it stands less those branches: what they add there is listed at its top.
+const nowhereToAdd = computed<boolean>(() => {
+    if (selectedNode.value !== undefined || treeViewName.value === undefined) {
+        return false;
+    }
+    const search = treeViewSearch.value;
+    return search === undefined || findsTasks(parseTaskQuery(search.query));
+});
 
 // Utility function to sort tasks by due date/deadline
 function sortTasksByDueDate(tasks: TaskNode[]): TaskNode[] {
@@ -807,7 +837,14 @@ const {
     filtered: filteredTree,
     open: treeOpenNodes,
     openAlso: openInTree,
-} = useTaskTreeFilter(() => treeViewForest.value, hiddenTreeStatuses, openNodes);
+} = useTaskTreeFilter(() => treeViewForest.value, hiddenTreeStatuses, openNodes, tagsAboveInView);
+
+// The tags of the tasks above one the sidebar lists at its top, which a saved search lists without
+// them: a tag left out by the sidebar's own search leaves it out for one of them, as it would leave
+// it out of all the tasks. A task at the top of all of them has none.
+function tagsAboveInView(item: TaskTreeItem): string[] {
+    return store.ancestorsOf(item.uuid).flatMap((node) => tagsOf(node.metadata));
+}
 
 // The rows alone, for what depends on them and not on which of them were found.
 const filteredForest = computed(() => filteredTree.value.items);
@@ -833,8 +870,11 @@ function filterTasksByStatus(tasks: TaskNode[], hideCompleted: boolean): TaskNod
 // finds with theirs, or every task. A search holds what it finds whatever statuses the tree hides,
 // as all the tasks hold every task, so a task found is listed whether or not the sidebar draws it.
 const selectedNodeDescendants = computed<TaskNode[]>(() => {
+    // In a saved search, less the tasks it leaves out, as the sidebar draws none of them.
+    const view = treeViewName.value;
+    const shown = (tasks: TaskNode[]) => view === undefined ? tasks : tasks.filter((task) => !leftOutBy(view, task.uuid));
     if (activeNodeId.value !== undefined) {
-        return store.flattenDescendants(activeNodeId.value);
+        return shown(store.flattenDescendants(activeNodeId.value));
     }
     if (selectedSearchName.value !== undefined) {
         const listed = new Map<UUID, TaskNode>();
@@ -845,7 +885,7 @@ const selectedNodeDescendants = computed<TaskNode[]>(() => {
                 }
             }
         }
-        return [...listed.values()];
+        return shown([...listed.values()]);
     }
     return store.allTasks;
 });
