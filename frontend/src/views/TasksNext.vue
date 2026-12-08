@@ -778,26 +778,16 @@ const treeShown = computed(() => !display.xs.value || addressedViewMode.value ==
 // The mode drawn as chosen among the buttons: on a phone the tree is one of them.
 const chosenViewMode = computed<ViewMode>(() => display.xs.value ? addressedViewMode.value : descendantsViewMode.value);
 
-// The tree comes back scrolled where it was left: a box that is not drawn keeps no scroll offset, so
-// it is read as the tree is hidden, before the change is drawn, and set again once it is back. The
-// task chosen is then brought into sight, as it may have changed from the path above the list, and
-// a phone that opened a task's list from its address never left the tree at all.
-let treeScrollTop = 0;
+// The task chosen is brought into sight as the tree is shown again: it may have changed from the path
+// above the list, and a phone that opened a task's list from its address never saw the tree at all.
+// Where the tree was scrolled is the browser's to keep while it is hidden.
 watch(treeShown, async (shown) => {
-    const scroller = () => (treeContainerRef.value?.$el as Element | undefined)?.querySelector('.v-treeview');
-    if (!shown) {
-        treeScrollTop = scroller()?.scrollTop ?? 0;
-        return;
-    }
-    if (!display.xs.value) {
+    if (!shown || !display.xs.value) {
         return;
     }
     await nextTick();
-    const tree = scroller();
-    if (tree) {
-        tree.scrollTop = treeScrollTop;
-        tree.querySelector('.v-list-item--active')?.scrollIntoView({ block: 'nearest' });
-    }
+    const container = treeContainerRef.value?.$el as Element | undefined;
+    container?.querySelector('.v-list-item--active')?.scrollIntoView({ block: 'nearest' });
 });
 
 // The task open in the editor over the list, which the address names. A task the listing does not
