@@ -168,7 +168,7 @@
         <component
             v-bind:is="$vuetify.display.xs ? VBottomSheet : VMenu"
             v-model="selectedOpen"
-            v-bind="$vuetify.display.xs ? {} : eventMenuProps"
+            v-bind="$vuetify.display.xs ? eventSheetProps : eventMenuProps"
         >
             <v-card v-if="selectedEvent" flat class="event-card">
                 <v-toolbar
@@ -177,7 +177,9 @@
                     flat
                     class="event-card-toolbar"
                 >
-                    <v-toolbar-title>{{ selectedEvent.name }}</v-toolbar-title>
+                    <v-toolbar-title id="event-card-title">
+                        {{ selectedEvent.name }}
+                    </v-toolbar-title>
                     <v-spacer></v-spacer>
                     <v-chip
                         v-if="selectedEvent.source === 'ical'"
@@ -380,6 +382,9 @@ const eventMenuProps = computed(() => ({
     minWidth: 0,
     width: '30em',
 }));
+// A sheet is a modal dialog, which a screen reader announces by its name, and it has none of its
+// own: the event's is the one it shows.
+const eventSheetProps = { 'aria-labelledby': 'event-card-title' };
 // Which imported calendars this browser is not drawing. A view preference, not repository data:
 // the `enabled` flag in the settings decides what is fetched at all and is shared through
 // `.mory/calendars.yaml`, while this only stops what arrived from being drawn here. Ids of
