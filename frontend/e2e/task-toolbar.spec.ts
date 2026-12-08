@@ -24,7 +24,8 @@ for (const width of [360, 840, 1200, 1400]) {
         const toolbar = page.locator('.item-view .v-toolbar');
         const views = toolbar.locator('.v-btn-group');
         await expect(views).toBeVisible();
-        for (const name of ['Plan', 'Schedule', 'Status', 'Eisenhower Matrix']) {
+        // On a phone the tree is one of them, as it takes the list's place there.
+        for (const name of [...(width < 600 ? ['Tree'] : []), 'Plan', 'Schedule', 'Status', 'Eisenhower Matrix']) {
             expect(await within(views.getByRole('button', { name, exact: true }), views), name).toBe(true);
         }
         // Quick add is in the menu where the toolbar has no room for it: on a phone, and here at

@@ -241,7 +241,7 @@ import { STATUS_LABEL, type UUID } from '@/task';
 import { type OutlineTask, type TaskWrite, countTasks, parseOutline, writesOf } from '@/task-outline';
 import { statusColor } from '@/status-color';
 import { statusIcon } from '@/status-icon';
-import { isTasksRoute, taskRoute, tasksRoute, treeViewOf } from '@/task-route';
+import { isTasksRoute, listViewModeOf, taskRoute, tasksRoute, treeViewOf } from '@/task-route';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
@@ -432,8 +432,9 @@ async function add(): Promise<void> {
     }
     // Every task landed. A sync that failed after them only leaves the tree behind until the next.
     // In the view the task view lists them in, as the saved search its sidebar lists, which keeps it
-    // where it lists them.
-    const viewMode = isTasksRoute(route) ? String(route.params.viewMode) : undefined;
+    // where it lists them. In the mode the list is in, not on the tree a phone may show in its place,
+    // which draws what is under a task only while the task is open.
+    const viewMode = isTasksRoute(route) ? listViewModeOf(route) : undefined;
     const view = treeViewOf(route);
     createdRoute.value = placedUnder.value === null
         ? taskRoute(writes[0].uuid, undefined, view)
