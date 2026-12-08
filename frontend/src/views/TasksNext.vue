@@ -1,5 +1,9 @@
 <template>
-    <div id="tasks-next" class="d-flex" v-bind:class="{ 'flex-column': !$vuetify.display.smAndUp, 'flex-row': $vuetify.display.smAndUp }">
+    <div
+        id="tasks-next"
+        class="d-flex"
+        v-bind:class="{ 'flex-column': !$vuetify.display.smAndUp, 'flex-row': $vuetify.display.smAndUp, phone: $vuetify.display.xs }"
+    >
         <!-- Outside the check for a loaded store, so the app bar does not show the route's name
              until the tasks arrive. -->
         <AppBarContent>
@@ -1575,11 +1579,13 @@ async function load(primed = false) {
     font-size: 0.85em;
 }
 
-/* Mobile responsive adjustments */
-@media (max-width: 599px) { /* sm breakpoint in Vuetify 2 */
-    /* The tree and the list each take all the room under the toolbar, one at a time. The toolbar
-       is the list's, and holds the buttons that choose between the two, so the list's box is
-       dissolved for it to stand above the tree as well. */
+/* The tree and the list each take all the room under the toolbar, one at a time. The toolbar is the
+   list's, and holds the buttons that choose between the two, so the list's box is dissolved for it
+   to stand above the tree as well. A phone is told by Vuetify's `xs`, which also says which of the
+   two is shown, rather than by a media query: where a pixel ratio that is not whole leaves the
+   window between 599px and 600px wide, a query for 599px said otherwise, and the tree was left no
+   room for a single row. */
+.phone {
     .item-view {
         display: contents !important;
     }

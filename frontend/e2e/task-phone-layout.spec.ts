@@ -145,3 +145,44 @@ test('a wider window draws the tree beside the list, whatever the address says o
     const listBox = (await list(page).boundingBox())!;
     expect(treeBox.x + treeBox.width).toBeLessThanOrEqual(listBox.x);
 });
+
+// A pixel ratio that is not whole leaves the window a fraction of a pixel wide, which Vuetify reads
+// rounded and a media query does not: a phone is told by one of them alone, or the tree may be left
+// no room at all. Only Firefox takes a ratio from its preferences, at which these viewports come out
+// 599.17px and 599.65px wide.
+for (const { width, ratio, phone } of [
+    { width: 599, ratio: '1.2', phone: true },
+    { width: 600, ratio: '0.9', phone: false },
+]) {
+    test.describe(`at a pixel ratio of ${ratio}`, () => {
+        const scaled = test.extend({
+            launchOptions: [async ({ launchOptions }, use) => {
+                await use({ ...launchOptions, firefoxUserPrefs: { ...launchOptions.firefoxUserPrefs, 'layout.css.devPixelsPerPx': ratio } });
+            }, { scope: 'worker' }],
+        });
+        scaled.use({ viewport: { width, height: HEIGHT } });
+
+        scaled(`draws the tree as ${phone ? 'a phone does' : 'a wider window does'} where the window is ${phone ? 'under' : 'just under'} 600px wide`, async ({ browserName, context, page }) => {
+            scaled.skip(browserName !== 'firefox', 'Only Firefox takes a pixel ratio from its preferences.');
+            await mockBackend(context, NOTES);
+            await page.goto(`/tasks-next/${uuid(1)}/descendants/tree`);
+            const shown = await page.evaluate(() => [window.innerWidth, document.documentElement.getBoundingClientRect().width]);
+            expect(shown[1], 'the window is a fraction of a pixel under 600px wide').toBeGreaterThan(599);
+            expect(shown[1]).toBeLessThan(600);
+            expect(shown[0]).toBe(phone ? 599 : 600);
+            await expect(row(page, 'Project 1')).toBeVisible();
+            const box = (await tree(page).boundingBox())!;
+            if (phone) {
+                await expect(list(page)).toBeHidden();
+                expect(box.y + box.height).toBeGreaterThan(HEIGHT - 10);
+                const toolbar = (await page.locator('.item-toolbar').boundingBox())!;
+                expect(toolbar.y + toolbar.height).toBeLessThanOrEqual(box.y);
+            }
+            else {
+                // Within the error the fractions of a pixel leave.
+                const listBox = (await list(page).boundingBox())!;
+                expect(box.x + box.width).toBeLessThanOrEqual(listBox.x + 0.01);
+            }
+        });
+    });
+}
