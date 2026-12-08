@@ -2,9 +2,10 @@ import { expect, test } from '@playwright/test';
 import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { mockBackend, uuid } from './backend';
 
-function note(title: string): string {
+function note(title: string, tags: string[] = []): string {
     return [
         '---',
+        ...(tags.length === 0 ? [] : [`tags: [${tags.join(', ')}]`]),
         'task:',
         '  status:',
         '    kind: todo',
@@ -30,12 +31,26 @@ const NOTES = {
     [`.tasks/${OTHER}/${CHORE}.md`]: note('Chore'),
 };
 
+// The same, with a saved search finding Phase and Other: Phase listed apart from Project, with where
+// it lives, and each with what is under it.
+const SEARCHED = {
+    ...NOTES,
+    [`.tasks/${PROJECT}/${PHASE}.md`]: note('Phase', ['stage']),
+    [`.tasks/${OTHER}.md`]: note('Other', ['stage']),
+    '.mory/tasks.yaml': 'saved_searches:\n    - name: Stages\n      query: "#stage"\n',
+};
+
 function tree(page: Page): Locator {
     return page.locator('.task-tree-container');
 }
 
-function row(page: Page, name: string): Locator {
+function row(page: Page, name: string | RegExp): Locator {
     return tree(page).getByRole('treeitem', { name });
+}
+
+// The titles of the rows the tree draws, with where each task a saved search found lives.
+function rows(page: Page): Locator {
+    return tree(page).getByRole('treeitem').locator('.v-list-item-title');
 }
 
 // The copy of the dragged task that follows the pointer.
@@ -96,6 +111,13 @@ async function openTree(page: Page): Promise<void> {
     await settled(page);
 }
 
+// The sidebar listing the saved search, with nothing selected, as `openTree` leaves it.
+async function openSearch(page: Page): Promise<void> {
+    await page.goto('/tasks-next/views/Stages/_/descendants/status');
+    await expect(rows(page)).toHaveText(['Phase Project', 'Other']);
+    await settled(page);
+}
+
 test('moves a task, and everything under it, under the task it is dropped on', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await openTree(page);
@@ -137,6 +159,46 @@ test('dims the tasks the dragged one cannot go under, and refuses a drop on them
     // Long enough for a move to have been asked for, were one going to be.
     await page.waitForTimeout(300);
     expect(repository.renames).toEqual([]);
+});
+
+test('moves a task in a saved search\'s view under the task it is dropped on, in the view', async ({ context, page }) => {
+    const repository = await mockBackend(context, SEARCHED);
+    await openSearch(page);
+    await row(page, /^Other/).locator('.v-list-item__prepend button').click();
+    await expect(row(page, 'Chore')).toBeVisible();
+    await settled(page);
+
+    await pickUp(page, row(page, 'Chore'));
+    await moveOver(page, row(page, /^Phase/));
+    await expect(row(page, /^Phase/)).toHaveCSS('outline-style', 'solid');
+    await page.mouse.up();
+
+    await expect.poll(() => repository.renames).toEqual([
+        { from: `.tasks/${OTHER}/${CHORE}.md`, to: `.tasks/${PROJECT}/${PHASE}/${CHORE}.md` },
+    ]);
+    // Phase is opened to show where the task went, in the view it was dropped in.
+    await expect(row(page, /^Phase/)).toHaveAttribute('aria-expanded', 'true');
+    await expect(row(page, 'Chore')).toHaveAttribute('aria-level', '2');
+    await expect(page).toHaveURL(/\/tasks-next\/views\/Stages\/_\/descendants\/status$/);
+    expect(repository.writes).toEqual([]);
+});
+
+// A task the search finds is listed at its top wherever it lives, so one dropped on another it
+// finds is drawn where it was, saying where it lives now.
+test('keeps a task a saved search finds at the top of its view when dropped on another it finds', async ({ context, page }) => {
+    const repository = await mockBackend(context, SEARCHED);
+    await openSearch(page);
+
+    await pickUp(page, row(page, /^Other/));
+    await moveOver(page, row(page, /^Phase/));
+    await page.mouse.up();
+
+    await expect.poll(() => repository.renames).toEqual([
+        { from: `.tasks/${OTHER}.md`, to: `.tasks/${PROJECT}/${PHASE}/${OTHER}.md` },
+        { from: `.tasks/${OTHER}/${CHORE}.md`, to: `.tasks/${PROJECT}/${PHASE}/${OTHER}/${CHORE}.md` },
+    ]);
+    await expect(rows(page)).toHaveText(['Phase Project', 'Other Project › Phase']);
+    await expect(row(page, /^Other/)).toHaveAttribute('aria-level', '1');
 });
 
 test('selects nothing when the task is let go where it was picked up', async ({ context, page }) => {

@@ -165,7 +165,9 @@
                     No tasks match.
                 </div>
                 <!-- Each task a saved search finds says where it lives, as the tasks above it are not
-                     drawn above it here; nor is a task moved by dropping it where they are not. -->
+                     drawn above it here. A task dropped on another goes under that one wherever
+                     either is listed: a drop names only the new parent, which is the row's task in
+                     any view. -->
                 <TaskTree
                     ref="taskTreeRef"
                     v-bind:items="filteredForest"
@@ -178,7 +180,7 @@
                     v-bind:caption-for="treeViewName === undefined ? undefined : captionInView"
                     show-add-child
                     show-edit
-                    v-bind:movable="treeViewName === undefined"
+                    movable
                     v-on:update:open="treeOpenNodes = $event"
                     v-on:add-child-task="onAddChildTask"
                     v-on:edit-task="onEditTask"
