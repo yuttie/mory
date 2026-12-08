@@ -121,11 +121,13 @@
             >
                 <template #header>
                     <!-- A task is added where it is planned from: under the task the list is of,
-                         and To do, as a task in the backlog is no candidate. -->
+                         and To do, as a task in the backlog is no candidate. Nowhere where the
+                         view the list is in has no place for one, as Add has none there. -->
                     <v-text-field
                         v-model="added"
                         class="candidate-add"
-                        v-bind:label="`Add a task${rootTitle ? ` under ${rootTitle}` : ''}`"
+                        v-bind:label="nowhereToAdd ? 'Choose a task to add under' : `Add a task${rootTitle ? ` under ${rootTitle}` : ''}`"
+                        v-bind:disabled="nowhereToAdd"
                         placeholder="Title [2h, <=2026-12-10]"
                         density="compact"
                         hide-details="auto"
@@ -620,6 +622,9 @@ const props = defineProps<{
     candidates: TaskNode[];
     routeFor: (task: TaskNode) => RouteLocationRaw;
     listRoot?: string;
+    // Whether the view the list is in has no place to add a task, as a saved search with no task
+    // chosen in it has none: with no `listRoot`, one would go at the top of the tree.
+    nowhereToAdd?: boolean;
 }>();
 
 // Created once: Sortable knows the list a drag began in by its group object.
@@ -1051,7 +1056,7 @@ const addError = ref('');
 const adding = ref(false);
 async function add(): Promise<void> {
     const line = added.value.replace(/\s*\n\s*/g, ' ').trim();
-    if (line === '' || adding.value) {
+    if (line === '' || adding.value || props.nowhereToAdd) {
         return;
     }
     const outline = parseOutline(line, zones.zone);

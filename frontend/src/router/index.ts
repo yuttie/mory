@@ -67,6 +67,13 @@ const routes: Array<RouteRecordRaw> = [
                 name: 'TasksNextWithParams',
                 component: TasksNext,
             },
+            // A saved search the sidebar lists in place of all the tasks, named before the task
+            // chosen in it, as a task is chosen from what the view lists.
+            {
+                path: 'views/:view/:selectedNodeId/descendants/:viewMode',
+                name: 'TasksNextInView',
+                component: TasksNext,
+            },
             // The editor was a tab beside the list, and its addresses are in bookmarks and history.
             // They open the task's editor, over the list of what is under it.
             {

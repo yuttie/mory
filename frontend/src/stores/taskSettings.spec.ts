@@ -2,7 +2,7 @@ import { createPinia, disposePinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, reactive } from 'vue';
 
-const files = vi.hoisted(() => ({ read: vi.fn(), readVersion: vi.fn(), writeChecked: vi.fn(), commitId: 'initial', entries: [{ path: '.mory/tasks.yaml', time: '2026-10-04T00:00:00Z' }] }));
+const files = vi.hoisted(() => ({ read: vi.fn(), readVersion: vi.fn(), writeChecked: vi.fn(), refresh: vi.fn(), commitId: 'initial' as string | null, entries: [{ path: '.mory/tasks.yaml', time: '2026-10-04T00:00:00Z' }] }));
 vi.mock('@/stores/files', async () => {
     const { reactive } = await import('vue');
     return { useFilesStore: () => reactive(files) };
@@ -16,6 +16,7 @@ beforeEach(() => {
     vi.resetAllMocks();
     files.commitId = 'initial';
     files.read.mockResolvedValue('default_lead_time: 7d\n');
+    files.refresh.mockResolvedValue([]);
 });
 afterEach(() => disposePinia(pinia));
 
@@ -107,6 +108,39 @@ describe('the commit a read is of', () => {
         await store.loadAt('initial');
         expect(store.readAt).toBe('initial');
         expect(store.problems).toEqual([]);
+    });
+});
+
+describe('a write of its own', () => {
+    // A write leaves the listing behind it, as the files store holds a listing as of no commit until
+    // it is synced, and a read then is of none: the searches would seem unread until the next sync.
+    it('brings the listing up to it, and reads the settings as of the commit it lands on', async () => {
+        const store = useTaskSettingsStore();
+        await store.load();
+        const shared = reactive(files);
+        files.readVersion.mockResolvedValue({ content: 'default_lead_time: 7d\n', etag: '"v1"' });
+        files.writeChecked.mockImplementation(async () => {
+            shared.commitId = null;
+            return '"v2"';
+        });
+        files.refresh.mockImplementation(async () => {
+            shared.commitId = 'written';
+            return [];
+        });
+        await store.editSavedSearches({ kind: 'add', search: { name: 'Projects', query: '#project' } });
+        expect(files.refresh).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(store.readAt).toBe('written'));
+    });
+
+    it('stands written when the listing cannot be brought up to it', async () => {
+        const store = useTaskSettingsStore();
+        await store.load();
+        files.readVersion.mockResolvedValue({ content: '', etag: 'absent' });
+        files.refresh.mockRejectedValue(new Error('offline'));
+        await store.saveStatusColors({ done: 'red' });
+        expect(files.writeChecked).toHaveBeenCalledWith('.mory/tasks.yaml', 'status_colors:\n    done: red\n', 'absent');
+        expect(files.refresh).toHaveBeenCalledTimes(1);
+        expect(store.statusColors).toEqual({ done: 'red' });
     });
 });
 
