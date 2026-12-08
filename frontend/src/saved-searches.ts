@@ -5,15 +5,16 @@
 //         - name: Projects under way
 //           query: "#project"
 //
-// A query is what the tree's search field takes, words and `#tags`. The web app alone reads them:
-// what a search finds is a way of looking at the tasks, and changes nothing moried or the MCP tools
-// work out, as `work_hours` changes nothing they do.
+// A query is what the tree's search field takes, words, `#tags` and `-#tags`. The web app alone
+// reads them: what a search finds is a way of looking at the tasks, and changes nothing moried or
+// the MCP tools work out, as `work_hours` changes nothing they do.
 
 import YAML from 'yaml';
 
 import { hasKey, sameValue, splice } from '@/frontmatter';
+import { tagsOf } from '@/tags';
 import type { TaskTreeItem } from '@/task-forest';
-import { filterTaskTree, isQueryEmpty, parseTaskQuery, taskMatcher } from '@/task-tree-filter';
+import { anyTagMatcher, filterTaskTree, findsTasks, isQueryEmpty, parseTaskQuery, taskMatcher, withChildren, withoutTagged } from '@/task-tree-filter';
 import { type TasksYaml, isMapping, openTasksYaml, trimmedEnd, valueOf, wholeLines, writeBlock } from '@/tasks-yaml';
 
 export interface SavedSearch {
@@ -222,11 +223,18 @@ function scalar(value: string): string {
 /// one, so a search for the areas of work lists an area within another beside it rather than
 /// hidden in it. The statuses hidden are left out as the tree leaves them out of all the tasks, the
 /// tasks it lists at the top included: one of a hidden status is kept only for what is under it,
-/// found or not, as a search is one view of the tasks as all of them are another.
-export function savedSearchForest(tree: readonly TaskTreeItem[], query: string, hiddenStatuses: readonly string[]): TaskTreeItem[] {
+/// found or not, as a search is one view of the tasks as all of them are another. A tag left out
+/// leaves out each task carrying it, and everything under it, before any is found; with nothing
+/// else asked for, what is left is listed as the tree draws it, rather than every task found on
+/// its own.
+export function savedSearchForest(whole: readonly TaskTreeItem[], query: string, hiddenStatuses: readonly string[]): TaskTreeItem[] {
     const parsed = parseTaskQuery(query);
     if (isQueryEmpty(parsed)) {
         return [];
+    }
+    const tree = withoutTagged([...whole], parsed.excludedTags);
+    if (!findsTasks(parsed)) {
+        return filterTaskTree(tree, { query: '', hiddenStatuses }).items;
     }
     const matches = taskMatcher(parsed);
     const found: TaskTreeItem[] = [];
@@ -251,13 +259,25 @@ export function savedSearchForest(tree: readonly TaskTreeItem[], query: string, 
     return filterTaskTree(found.map(without), { query: '', hiddenStatuses }).items;
 }
 
-// A task with none under it is a leaf, as v-treeview would otherwise give it a chevron that opens on
-// nothing.
-function withChildren(item: TaskTreeItem, children: TaskTreeItem[]): TaskTreeItem {
-    if (children.length > 0) {
-        return { ...item, children };
+/// The tasks a saved search leaves out wherever they are: each carrying a tag it leaves out, and
+/// everything under one. What is under a task it lists is listed less these, in the sidebar as
+/// beside it.
+export function savedSearchLeavesOut(tree: readonly TaskTreeItem[], query: string): ReadonlySet<string> {
+    const left = new Set<string>();
+    const terms = parseTaskQuery(query).excludedTags;
+    if (terms.length === 0) {
+        return left;
     }
-    const leaf = { ...item };
-    delete leaf.children;
-    return leaf;
+    const carries = anyTagMatcher(terms);
+    function walk(items: readonly TaskTreeItem[], out: boolean) {
+        for (const item of items) {
+            const itemOut = out || carries(tagsOf(item.metadata));
+            if (itemOut) {
+                left.add(item.uuid);
+            }
+            walk(item.children ?? [], itemOut);
+        }
+    }
+    walk(tree, false);
+    return left;
 }

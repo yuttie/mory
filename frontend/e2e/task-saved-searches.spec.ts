@@ -120,6 +120,16 @@ test('lists all the tasks or what one saved search finds, each found with where 
     await page.getByRole('textbox', { name: 'Search tasks' }).fill('hotel');
     await expect(rows(page)).toHaveText(['Conference talk Student research', 'Book the hotel']);
     await page.getByRole('textbox', { name: 'Search tasks' }).fill('');
+    await expect(rows(page)).toHaveText([
+        'Submit the paper My research › Progress estimation',
+        'Conference talk Student research',
+        'Book the hotel',
+    ]);
+    // A tag left out there leaves out a task found under one carrying it, which the view draws
+    // nowhere above it, as it would leave it out of all the tasks.
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('-#area');
+    await expect(rows(page)).toHaveText(['Conference talk Student research', 'Book the hotel']);
+    await page.getByRole('textbox', { name: 'Search tasks' }).fill('');
 
     await choose(page, 'All tasks');
     await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/status$/);
@@ -400,6 +410,142 @@ test('lists beside a search what it finds of a status the tree hides, as all the
     await choose(page, 'Projects');
     await expect(rows(page)).toHaveText(['Submit the paper My research › Progress estimation', 'Conference talk Student research']);
     await expect(listed).toHaveText(['Submit the paper', 'Conference talk', 'Book the hotel', 'Pack', 'Old project'], { useInnerText: true });
+});
+
+// A search only leaving tags out, and one finding tasks with tags left out.
+const LEAVING_OUT = {
+    ...NOTES,
+    '.mory/tasks.yaml': [
+        'saved_searches:',
+        '    - name: Outside projects',
+        '      query: "-#project"',
+        '    - name: Areas without projects',
+        '      query: "#area -#project"',
+        '',
+    ].join('\n'),
+};
+
+test('lists the tasks a tag left out leaves, in the sidebar and beside it alike', async ({ context, page }) => {
+    await mockBackend(context, LEAVING_OUT);
+    await page.goto('/tasks-next/_/descendants/status');
+    const listed = page.locator('.status-view .task-list-item .title-text');
+
+    // The tree as it stands, less each project and all under it, and nothing on its own.
+    await choose(page, 'Outside projects');
+    await expect(rows(page)).toHaveText(['My research', 'Student research', 'Water the plants']);
+    await expect(listed).toHaveText(['My research', 'Progress estimation', 'Student research', 'Water the plants'], { useInnerText: true });
+
+    // A task chosen in it lists what is under it less the same.
+    await tree(page).getByRole('treeitem', { name: /Student research/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/views/[^/]+/${STUDENT}/descendants/status$`));
+    expect(viewOf(page)).toBe('Outside projects');
+    await expect(picker(page)).toContainText('Outside projects');
+    await expect(listed).toHaveCount(0);
+
+    // One deeper in it, as a link naming the search gives it, is listed in it too, its path running
+    // from the search down the tree as it stands, as the sidebar draws it, once the searches are
+    // read.
+    await page.goto(`/tasks-next/views/Outside%20projects/${PROGRESS}/descendants/status`);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('Outside projects');
+    await expect(page.locator('.app-bar-ancestors')).toHaveText(/^\s*Outside projects\s*›\s*My research\s*$/);
+    await expect(listed).toHaveCount(0);
+
+    // One it leaves out, as a link naming the search gives it, is shown among all the tasks, and
+    // the address no longer names the search, once the searches are read.
+    await page.goto(`/tasks-next/views/Outside%20projects/${uuid(6)}/descendants/status`);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    // A search leaving tags out alone finds no task, and counts those at its top.
+    await expect(choices(page).locator('.tree-view-count')).toHaveCount(2);
+    await expect(choices(page).locator('.tree-view-count').first()).toHaveAttribute('title', '3 tasks at the top');
+    await expect(choices(page).locator('.tree-view-count').last()).toHaveAttribute('title', '2 tasks found');
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('All tasks');
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(6)}/descendants/status$`));
+
+    // The areas found, each without the projects under it.
+    await choose(page, 'Areas without projects');
+    await expect(rows(page)).toHaveText(['My research', 'Progress estimation My research']);
+    await expect(listed).toHaveText(['My research', 'Progress estimation'], { useInnerText: true });
+});
+
+// A search only leaving tags out is all the tasks less those branches, whatever statuses the tree
+// hides: beside the sidebar it lists what all the tasks list less them, and a task chosen in it of a
+// status the tree hides stays chosen in it, as it does among all the tasks.
+test('lists what all the tasks list less a tag left out, whatever statuses the tree hides', async ({ context, page }) => {
+    const passport = uuid(11);
+    await mockBackend(context, { ...LEAVING_OUT, [`.tasks/${passport}.md`]: note('Renew the passport', { status: 'done' }) });
+    await page.addInitScript(() => {
+        localStorage.setItem('task-tree-hidden-statuses', JSON.stringify(['done', 'canceled']));
+    });
+    await page.goto('/tasks-next/views/Outside%20projects/_/descendants/status');
+    const listed = page.locator('.status-view .task-list-item .title-text');
+    await expect(rows(page)).toHaveText(['My research', 'Student research', 'Water the plants']);
+    await expect(listed).toHaveText(
+        ['My research', 'Progress estimation', 'Student research', 'Water the plants', 'Renew the passport'],
+        { useInnerText: true },
+    );
+
+    // Once the searches are read, as a task it leaves out is shown among all the tasks.
+    await page.goto(`/tasks-next/views/Outside%20projects/${passport}/descendants/status`);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('Outside projects');
+    await expect(page.locator('.app-bar-current')).toHaveText('Renew the passport');
+    expect(viewOf(page)).toBe('Outside projects');
+});
+
+// A search only leaving tags out lists the tree as it stands less those branches, so its top is the
+// tree's, and a task added there is listed at it, as among all the tasks. The top of the tree is no
+// place in one finding tasks.
+test('adds at the top of a search only leaving tags out, and not of one finding tasks', async ({ context, page }) => {
+    const repository = await mockBackend(context, LEAVING_OUT);
+    await page.goto('/tasks-next/views/Outside%20projects/_/descendants/status');
+    const add = page.getByRole('button', { name: 'Add', exact: true });
+    const quickAdd = page.getByRole('button', { name: 'Quick add' });
+    await expect(rows(page)).toHaveText(['My research', 'Student research', 'Water the plants']);
+    await expect(quickAdd).toBeEnabled();
+    await add.click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill('Call the dentist');
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await expect.poll(() => repository.writes.filter((write) => /^\.tasks\/[^/]+\.md$/.test(write.path)).length).toBe(1);
+    await expect(tree(page).getByRole('treeitem', { name: /^Call the dentist/ })).toBeVisible();
+    await expect(picker(page)).toContainText('Outside projects');
+
+    await choose(page, 'Areas without projects');
+    await expect(add).toBeDisabled();
+    await expect(quickAdd).toBeDisabled();
+});
+
+// A task chosen in a search and given a tag it leaves out is no longer listed there, and is shown
+// among all the tasks, as one a link names the search with after it has left it, its editor open
+// for the next change.
+test('shows a task given a tag its search leaves out among all the tasks, its editor open', async ({ context, page }) => {
+    const repository = await mockBackend(context, LEAVING_OUT);
+    await page.goto(`/tasks-next/views/Outside%20projects/${STUDENT}/descendants/status`);
+    await picker(page).click();
+    await expect(choices(page)).toHaveText(['All tasks', 'Outside projects3', 'Areas without projects2']);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toContainText('Outside projects');
+    await page.locator('.item-view .v-toolbar').getByRole('link', { name: 'Edit', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
+    await expect(title).toHaveValue('Student research');
+    expect(viewOf(page)).toBe('Outside projects');
+
+    await dialog.getByRole('combobox', { name: 'Tags' }).click();
+    await page.keyboard.type('project');
+    await page.keyboard.press('Control+s');
+    await expect.poll(() => repository.writes.length).toBe(1);
+    expect(repository.writes[0].content).toMatch(/^tags:\n\s*- project$/m);
+    await expect(picker(page)).toContainText('All tasks');
+    await expect(page).toHaveURL(new RegExp(`/tasks-next/${STUDENT}/descendants/status\\?task=${STUDENT}$`));
+    await expect(title).toHaveValue('Student research');
 });
 
 test('saves the search typed under a name, and changes and deletes it, in the file as written', async ({ context, page }) => {

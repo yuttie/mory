@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 
-import { readSavedSearches, savedSearchForest, writeSavedSearches } from '@/saved-searches';
+import { readSavedSearches, savedSearchForest, savedSearchLeavesOut, writeSavedSearches } from '@/saved-searches';
 import type { TaskTreeItem } from '@/task-forest';
 
 describe('readSavedSearches', () => {
@@ -256,5 +256,58 @@ describe('savedSearchForest', () => {
     it('hands back a task found with nothing taken from under it as it was', () => {
         const [talk] = savedSearchForest(tree, 'talk', []);
         expect(talk).toBe(tree[1].children![0]);
+    });
+
+    it('leaves out a tag left out with everything under it, from under the tasks found too', () => {
+        expect(titles(savedSearchForest(tree, '#area -#project', []))).toEqual([
+            ['My research', ['Explain the research']],
+            ['Progress estimation', ['Experiment']],
+            'Student research',
+        ]);
+        expect(titles(savedSearchForest(tree, 'research -#area', []))).toEqual([]);
+        expect(titles(savedSearchForest(tree, 'hotel -#project', []))).toEqual([]);
+    });
+
+    it('lists the tree as it stands, less a tag left out, with nothing else asked for', () => {
+        expect(titles(savedSearchForest(tree, '-#project', []))).toEqual([
+            ['My research', [['Progress estimation', ['Experiment']], 'Explain the research']],
+            'Student research',
+        ]);
+        expect(titles(savedSearchForest(tree, '-#area', []))).toEqual(['Old project']);
+        expect(savedSearchForest(tree, '-#area', ['done'])).toEqual([]);
+        expect(savedSearchForest(tree, '-#', [])).toEqual([]);
+    });
+
+    // A tag left out goes before anything is found, so what keeps a finished project is what is left
+    // open under it once those carrying the tag are gone.
+    it('keeps a task of a hidden status only for what a tag left out leaves under it', () => {
+        const finished = [
+            task('Finished project', {
+                tags: ['project'],
+                status: 'done',
+                children: [task('Send the receipts', { tags: ['errand'] }), task('Write it up')],
+            }),
+            task('Old project', { tags: ['project'], status: 'done', children: [task('Archive it', { tags: ['errand'] })] }),
+        ];
+        expect(titles(savedSearchForest(finished, '#project -#errand', ['done']))).toEqual([['Finished project', ['Write it up']]]);
+        expect(titles(savedSearchForest(finished, '-#errand', ['done']))).toEqual([['Finished project', ['Write it up']]]);
+        expect(titles(savedSearchForest(finished, '#project -#errand', []))).toEqual([['Finished project', ['Write it up']], 'Old project']);
+    });
+});
+
+describe('savedSearchLeavesOut', () => {
+    const tree = [
+        task('My research', {
+            children: [task('Paper', { tags: ['Project'], children: [task('Figures')] }), task('Review')],
+        }),
+        task('Water the plants'),
+    ];
+
+    it('names each task carrying a tag left out, and everything under it', () => {
+        expect([...savedSearchLeavesOut(tree, '#area -#project')]).toEqual(['Paper', 'Figures']);
+    });
+
+    it('names none for a search leaving nothing out', () => {
+        expect(savedSearchLeavesOut(tree, '#project').size).toBe(0);
     });
 });
