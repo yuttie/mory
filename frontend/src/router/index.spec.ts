@@ -153,8 +153,8 @@ describe('the task view\'s addresses', () => {
 
     // A phone shows the tree or the list, one at a time, and opens on the one it last showed.
     describe('opened on a phone', () => {
-        function phone(last: string | null): void {
-            vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+        function phone(last: string | null, width = 360): void {
+            vi.stubGlobal('window', { innerWidth: width });
             vi.stubGlobal('localStorage', { getItem: (key: string) => key === LAST_VIEW_MODE_KEY ? last : null });
         }
 
@@ -180,6 +180,16 @@ describe('the task view\'s addresses', () => {
                 await router.push('/tasks-next');
                 expect(router.currentRoute.value.fullPath, kept).toBe('/tasks-next/_/descendants/tree');
             }
+        });
+
+        // Where Vuetify's `xs` ends, as the view draws the tree beside the list from there on.
+        it('opens the sidebar\'s link on the plan in a window 600px wide', async () => {
+            phone('"tree"', 600);
+            await router.push('/tasks-next');
+            expect(router.currentRoute.value.fullPath).toBe('/tasks-next/_/descendants/plan');
+            phone('"tree"', 599);
+            await router.push('/tasks-next');
+            expect(router.currentRoute.value.fullPath).toBe('/tasks-next/_/descendants/tree');
         });
     });
 

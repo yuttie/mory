@@ -183,6 +183,9 @@ for (const { width, ratio, phone } of [
                 const listBox = (await list(page).boundingBox())!;
                 expect(box.x + box.width).toBeLessThanOrEqual(listBox.x + 0.01);
             }
+            // And the tasks open as they would on such a window.
+            await page.goto('/tasks-next');
+            await expect(page).toHaveURL(phone ? /\/tasks-next\/_\/descendants\/tree$/ : /\/tasks-next\/_\/descendants\/plan$/);
         });
     });
 }
