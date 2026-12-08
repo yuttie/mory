@@ -1,5 +1,5 @@
 import { createApp } from 'vue';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // The suites run in Node, where web history has no `window` to read the location from.
 vi.mock('vue-router', async (importOriginal) => {
@@ -18,7 +18,7 @@ vi.mock('@/views/Files.vue', () => ({ default: {} }));
 import { RouterLink } from 'vue-router';
 import { FILE_KINDS } from '@/file-kinds';
 import router from '@/router';
-import { taskRoute, tasksRoute, treeViewOf, withTreeView } from '@/task-route';
+import { LAST_LIST_VIEW_MODE_KEY, LAST_VIEW_MODE_KEY, listViewModeOf, taskRoute, tasksRoute, treeViewOf, viewModeOf, withTreeView } from '@/task-route';
 
 // Vuetify's `v-list-item` takes its active state from RouterLink's, so asking RouterLink is
 // asking whether the sidebar highlights the item.
@@ -149,6 +149,69 @@ describe('the task view\'s addresses', () => {
     it('opens the sidebar\'s link on the plan view of all tasks', async () => {
         await router.push('/tasks-next');
         expect(router.currentRoute.value.fullPath).toBe('/tasks-next/_/descendants/plan');
+    });
+
+    // A phone shows the tree or the list, one at a time, and opens on the one it last showed.
+    describe('opened on a phone', () => {
+        function phone(last: string | null, width = 360): void {
+            vi.stubGlobal('window', { innerWidth: width });
+            vi.stubGlobal('localStorage', { getItem: (key: string) => key === LAST_VIEW_MODE_KEY ? last : null });
+        }
+
+        afterEach(() => {
+            vi.unstubAllGlobals();
+        });
+
+        it('opens the sidebar\'s link on the tree before any view mode was used', async () => {
+            phone(null);
+            await router.push('/tasks-next');
+            expect(router.currentRoute.value.fullPath).toBe('/tasks-next/_/descendants/tree');
+        });
+
+        it('opens the sidebar\'s link on the view mode last used', async () => {
+            phone('"status"');
+            await router.push('/tasks-next');
+            expect(router.currentRoute.value.fullPath).toBe('/tasks-next/_/descendants/status');
+        });
+
+        it('opens the sidebar\'s link on the tree where what was kept is no view mode', async () => {
+            for (const kept of ['"board"', '{', '7']) {
+                phone(kept);
+                await router.push('/tasks-next');
+                expect(router.currentRoute.value.fullPath, kept).toBe('/tasks-next/_/descendants/tree');
+            }
+        });
+
+        // Where Vuetify's `xs` ends, as the view draws the tree beside the list from there on.
+        it('opens the sidebar\'s link on the plan in a window 600px wide', async () => {
+            phone('"tree"', 600);
+            await router.push('/tasks-next');
+            expect(router.currentRoute.value.fullPath).toBe('/tasks-next/_/descendants/plan');
+            phone('"tree"', 599);
+            await router.push('/tasks-next');
+            expect(router.currentRoute.value.fullPath).toBe('/tasks-next/_/descendants/tree');
+        });
+    });
+
+    it('reads an address naming no view mode the view knows as the plan', () => {
+        expect(viewModeOf(router.resolve('/tasks-next/_/descendants/board'))).toBe('plan');
+        expect(viewModeOf(router.resolve('/tasks-next/_/descendants/tree'))).toBe('tree');
+        expect(viewModeOf(router.resolve('/tasks-next/views/Projects/_/descendants/status'))).toBe('status');
+    });
+
+    // What is drawn beside the tree, and in its place on a phone, while an address names the tree.
+    it('reads the list\'s mode at an address naming the tree as the one it was last in', () => {
+        const tree = router.resolve('/tasks-next/_/descendants/tree');
+        try {
+            for (const [kept, mode] of [['"status"', 'status'], [null, 'plan'], ['"tree"', 'plan'], ['{', 'plan']] as const) {
+                vi.stubGlobal('localStorage', { getItem: (key: string) => key === LAST_LIST_VIEW_MODE_KEY ? kept : null });
+                expect(listViewModeOf(tree), String(kept)).toBe(mode);
+                expect(listViewModeOf(router.resolve('/tasks-next/_/descendants/schedule')), String(kept)).toBe('schedule');
+            }
+        }
+        finally {
+            vi.unstubAllGlobals();
+        }
     });
 
     // Where the editor was a tab beside the list.
