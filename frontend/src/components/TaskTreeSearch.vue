@@ -5,6 +5,16 @@
             label="Search tasks"
             v-bind:delay="250"
         />
+        <!-- Saves what is searched for under a name, to be listed above the tree. -->
+        <v-icon-btn
+            v-if="savable"
+            v-bind:icon="mdiBookmarkPlusOutline"
+            v-bind:disabled="isQueryEmpty(parseTaskQuery(search))"
+            class="ml-1"
+            title="Save this search"
+            aria-label="Save this search"
+            v-on:click="$emit('save', search)"
+        />
         <!-- Counts the statuses left out, so a tree missing tasks says why. Named
              outright, count and all, as the badge would otherwise name the button
              after itself, and announces the count as it changes. -->
@@ -100,13 +110,13 @@
 // for, the field's words once typing pauses, and the statuses it leaves out; useTaskTreeFilter
 // draws the tree from both.
 
-import { mdiFilterVariant } from '@mdi/js';
+import { mdiBookmarkPlusOutline, mdiFilterVariant } from '@mdi/js';
 import { computed } from 'vue';
 
 import TaskSearchField from '@/components/TaskSearchField.vue';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { type StatusKind, STATUS_KINDS, STATUS_LABEL } from '@/task';
-import { STATUS_PRESETS, type PresetState, presetState, togglePreset } from '@/task-tree-filter';
+import { STATUS_PRESETS, type PresetState, isQueryEmpty, parseTaskQuery, presetState, togglePreset } from '@/task-tree-filter';
 import { statusColor } from '@/status-color';
 import { statusIcon } from '@/status-icon';
 
@@ -118,6 +128,15 @@ const search = defineModel<string>('search', { required: true });
 // The statuses the tree leaves out, by name rather than by those it shows, so a status added
 // later is shown until it is unticked.
 const hiddenStatuses = defineModel<string[]>('hiddenStatuses', { required: true });
+
+defineProps<{
+    // Whether what is searched for can be saved, as it can above the task list's own tree.
+    savable?: boolean;
+}>();
+
+defineEmits<{
+    (e: 'save', query: string): void;
+}>();
 
 const taskSettings = useTaskSettingsStore();
 
