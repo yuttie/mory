@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router';
 import type { RouteRecordRaw } from 'vue-router';
 
 import { canHaveChildNote, childNotePath } from '@/note-forest';
+import { openingViewMode } from '@/task-route';
 
 const Home      = () => import('../views/Home.vue');
 const Calendar  = () => import('../views/Calendar.vue');
@@ -57,7 +58,7 @@ const routes: Array<RouteRecordRaw> = [
         redirect: to => {
             return {
                 name: 'TasksNextWithParams',
-                params: { selectedNodeId: '_', viewMode: 'plan' },
+                params: { selectedNodeId: '_', viewMode: openingViewMode() },
             };
         },
         // Nested for the same reason as the calendar's routes.

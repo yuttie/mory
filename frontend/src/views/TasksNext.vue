@@ -95,7 +95,14 @@
             </v-toolbar-title>
         </AppBarContent>
         <template v-if="store.isLoaded">
-            <v-sheet class="d-flex flex-column task-tree-container"><!-- NOTE: Necessary for <TaskTree> to have vertical scrollbar -->
+            <!-- On a phone the tree and the list each take the whole screen, one at a time. The tree
+                 is hidden rather than taken out while the list is shown, so going back to it finds
+                 it scrolled where it was left. -->
+            <v-sheet
+                v-show="treeShown"
+                ref="treeContainerRef"
+                class="task-tree-container"
+            ><!-- NOTE: Necessary for <TaskTree> to have vertical scrollbar -->
                 <!-- The tasks the sidebar lists, one way of looking at them at a time: all of them,
                      or what a saved search finds. Choosing one lists the same in the view beside
                      it, as choosing a task lists what is under it. -->
@@ -192,7 +199,7 @@
                 <v-toolbar ref="toolbarRef" flat border color="transparent" class="item-toolbar flex-grow-0">
                     <!-- View mode selector -->
                     <v-btn-toggle
-                        v-bind:model-value="descendantsViewMode"
+                        v-bind:model-value="chosenViewMode"
                         v-on:update:model-value="onViewModeChange"
                         mandatory
                         class="ml-2"
@@ -218,7 +225,7 @@
                         color="primary"
                         variant="outlined"
                         class="toolbar-button ml-3"
-                        v-bind:to="activeNodeId === undefined ? undefined : taskRoute(activeNodeId, descendantsViewMode, treeViewName)"
+                        v-bind:to="activeNodeId === undefined ? undefined : taskRoute(activeNodeId, addressedViewMode, treeViewName)"
                         exact
                         v-bind:disabled="activeNodeId === undefined"
                         v-bind:active="false"
@@ -287,9 +294,27 @@
                         </v-list>
                     </v-menu>
                 </v-toolbar>
-                <v-alert v-if="planHistoryError" type="warning">{{ planHistoryError }}</v-alert>
-                <v-alert v-for="problem of taskSettings.problems" v-bind:key="problem" type="warning">{{ problem }}</v-alert>
-                <div class="view-container flex-grow-1">
+                <v-alert
+                    v-if="planHistoryError"
+                    type="warning"
+                    class="item-alert"
+                >
+                    {{ planHistoryError }}
+                </v-alert>
+                <v-alert
+                    v-for="problem of taskSettings.problems"
+                    v-bind:key="problem"
+                    type="warning"
+                    class="item-alert"
+                >
+                    {{ problem }}
+                </v-alert>
+                <!-- Taken out while a phone shows the tree in its place, as a view drawn into no
+                     room would measure none. -->
+                <div
+                    v-if="listShown"
+                    class="view-container flex-grow-1"
+                >
                     <!-- Plan view -->
                     <TaskPlanView
                         v-if="descendantsViewMode === 'plan'"
@@ -446,7 +471,20 @@ import {
 } from '@mdi/js';
 
 import { type TaskNode, type TaskTreeItem } from '@/task-forest';
-import { isTasksRoute, taskRoute, tasksRoute, treeViewOf, withTreeView } from '@/task-route';
+import {
+    type ListViewMode,
+    type ViewMode,
+    LAST_LIST_VIEW_MODE_KEY,
+    LAST_VIEW_MODE_KEY,
+    TREE_VIEW_MODE,
+    isListViewMode,
+    isTasksRoute,
+    taskRoute,
+    tasksRoute,
+    treeViewOf,
+    viewModeOf,
+    withTreeView,
+} from '@/task-route';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
 
@@ -687,6 +725,7 @@ const openNodes = computed<UUID[]>({
 
 // The toolbar's own width, which the window's does not tell: beside the drawer and the tree, a
 // window 840px wide leaves it 274px, where its buttons without their labels take 300px.
+const treeContainerRef = ref<ComponentPublicInstance | null>(null);
 const toolbarRef = ref<ComponentPublicInstance | null>(null);
 const toolbarWidth = ref(Infinity);
 const toolbarObserver = new ResizeObserver(([entry]) => { toolbarWidth.value = entry.contentRect.width; });
@@ -699,11 +738,60 @@ watch(toolbarRef, (toolbar) => {
 onUnmounted(() => toolbarObserver.disconnect());
 const quickAddInMenu = computed(() => display.xs.value || toolbarWidth.value < 310);
 
-const descendantsViewMode = computed<'plan' | 'schedule' | 'status' | 'eisenhower'>(() => {
-    if (isTasksRoute(route) && route.params.viewMode) {
-        return route.params.viewMode as 'plan' | 'schedule' | 'status' | 'eisenhower';
+// The view mode the address names: one of the list's, or the tree, which a phone shows in place of
+// the list. The addresses that keep the view as it is carry this one on.
+const addressedViewMode = computed<ViewMode>(() => {
+    return isTasksRoute(route) ? viewModeOf(route) : 'plan';
+});
+
+// The mode the list was last in, which it is in again while the address names the tree: where
+// choosing a task in the tree goes on a phone, and what a wider window draws beside the tree.
+const lastListViewMode = useLocalStorage<ListViewMode>(LAST_LIST_VIEW_MODE_KEY, 'plan');
+
+const descendantsViewMode = computed<ListViewMode>(() => {
+    if (addressedViewMode.value !== TREE_VIEW_MODE) {
+        return addressedViewMode.value;
     }
-    return 'plan';
+    return isListViewMode(lastListViewMode.value) ? lastListViewMode.value : 'plan';
+});
+
+// A phone opens the tasks in the mode it last showed them in, so only a phone records one.
+watch(addressedViewMode, (mode) => {
+    if (mode !== TREE_VIEW_MODE) {
+        lastListViewMode.value = mode;
+    }
+    if (display.xs.value) {
+        localStorage.setItem(LAST_VIEW_MODE_KEY, JSON.stringify(mode));
+    }
+}, { immediate: true });
+
+// Which of the two a phone shows; a wider window has room for both.
+const listShown = computed(() => !display.xs.value || addressedViewMode.value !== TREE_VIEW_MODE);
+const treeShown = computed(() => !display.xs.value || addressedViewMode.value === TREE_VIEW_MODE);
+
+// The mode drawn as chosen among the buttons: on a phone the tree is one of them.
+const chosenViewMode = computed<ViewMode>(() => display.xs.value ? addressedViewMode.value : descendantsViewMode.value);
+
+// The tree comes back scrolled where it was left: a box that is not drawn keeps no scroll offset, so
+// it is read as the tree is hidden, before the change is drawn, and set again once it is back. The
+// task chosen is then brought into sight, as it may have changed from the path above the list, and
+// a phone that opened a task's list from its address never left the tree at all.
+let treeScrollTop = 0;
+watch(treeShown, async (shown) => {
+    const scroller = () => (treeContainerRef.value?.$el as Element | undefined)?.querySelector('.v-treeview');
+    if (!shown) {
+        treeScrollTop = scroller()?.scrollTop ?? 0;
+        return;
+    }
+    if (!display.xs.value) {
+        return;
+    }
+    await nextTick();
+    const tree = scroller();
+    if (tree) {
+        tree.scrollTop = treeScrollTop;
+        tree.querySelector('.v-list-item--active')?.scrollIntoView({ block: 'nearest' });
+    }
 });
 
 // The task open in the editor over the list, which the address names. A task the listing does not
@@ -952,6 +1040,7 @@ const eisenhowerQuadrants = computed(() => {
 });
 
 const viewModeOptions = computed(() => [
+    ...(display.xs.value ? [{ text: 'Tree', icon: mdiFileTreeOutline, value: TREE_VIEW_MODE }] : []),
     { text: 'Plan', icon: mdiCalendarClockOutline, value: 'plan' },
     { text: 'Schedule', icon: mdiCalendarMultiselectOutline, value: 'schedule' },
     { text: 'Status', icon: mdiTrafficLightOutline, value: 'status' },
@@ -961,9 +1050,10 @@ const viewModeOptions = computed(() => [
 // URL management functions
 
 // Where choosing a row in the tree goes: what is under it, listed in the view it is in. The editor
-// would cover that list, so a task's row opens it from its own button instead.
+// would cover that list, so a task's row opens it from its own button instead. On a phone the list
+// takes the tree's place, in the mode it was last in.
 function treeRouteFor(node: TaskNode): RouteLocationRaw {
-    return routeInView(node.uuid);
+    return routeInView(node.uuid, display.xs.value ? { viewMode: descendantsViewMode.value } : {});
 }
 
 // Where choosing a task in the list goes: its editor, over the list as it is.
@@ -973,13 +1063,13 @@ function listRouteFor(node: TaskNode): RouteLocationRaw {
 
 // An address in the view the sidebar lists: the task `selectedNodeId` chosen in it, or none, in
 // the view the list beside it is in, and the task `task` open in the editor over the list.
-function routeInView(selectedNodeId: string | undefined, { task, viewMode = descendantsViewMode.value }: { task?: string; viewMode?: string } = {}): RouteLocationRaw {
+function routeInView(selectedNodeId: string | undefined, { task, viewMode = addressedViewMode.value }: { task?: string; viewMode?: string } = {}): RouteLocationRaw {
     return tasksRoute(selectedNodeId, viewMode, { task, view: treeViewName.value });
 }
 
 // Choosing a view chooses what it lists for the list beside it too, in the view the list is in.
 function onTreeViewChosen(key: string) {
-    void router.push(tasksRoute(undefined, descendantsViewMode.value, { view: viewNameOfKey(key) }));
+    void router.push(tasksRoute(undefined, addressedViewMode.value, { view: viewNameOfKey(key) }));
 }
 
 // The saved search open in the dialog to change, or none while it saves the tree's search afresh.
@@ -1004,7 +1094,7 @@ function onEditSearch(search: SavedSearch) {
 function onSearchSaved(search: SavedSearch, before: string | undefined) {
     if (before === undefined) {
         treeSearch.value = '';
-        void router.push(tasksRoute(undefined, descendantsViewMode.value, { view: search.name }));
+        void router.push(tasksRoute(undefined, addressedViewMode.value, { view: search.name }));
         return;
     }
     if (before === search.name) {
@@ -1175,8 +1265,28 @@ function onWindowFocus() {
 }
 
 // Event handlers for UI interactions
+// Going to the tree from a list it opened goes back to it through history, so the tree a task was
+// chosen in and that task's list stay two entries however often one is left for the other. The
+// tree is then as it was left, with the task chosen in it before this one.
 function onViewModeChange(newViewMode: string) {
+    if (newViewMode === TREE_VIEW_MODE && cameFromTree()) {
+        router.back();
+        return;
+    }
     void router.push(routeInView(selection.value, { viewMode: newViewMode }));
+}
+
+// Whether Back leads to the tree of the view the sidebar lists, with no editor over it.
+function cameFromTree(): boolean {
+    const back = router.options.history.state.back;
+    if (typeof back !== 'string') {
+        return false;
+    }
+    const before = router.resolve(back);
+    return isTasksRoute(before)
+        && viewModeOf(before) === TREE_VIEW_MODE
+        && treeViewOf(before) === treeViewName.value
+        && before.query.task === undefined;
 }
 
 // Methods
@@ -1294,7 +1404,7 @@ async function onEditedTaskDelete(path: string) {
     // the task to select.
     if (route.params.selectedNodeId === uuid) {
         closingEditor = true;
-        router.replace(tasksRoute(undefined, descendantsViewMode.value, { view }));
+        router.replace(tasksRoute(undefined, addressedViewMode.value, { view }));
     }
     else {
         closeEditor();
@@ -1450,7 +1560,11 @@ async function load(primed = false) {
     overflow: hidden auto;
 }
 
+/* Not Vuetify's `d-flex`, which is `!important` and would keep the tree drawn while `v-show` hides
+   it. */
 .task-tree-container {
+    display: flex;
+    flex-direction: column;
     width: 300px;
 }
 
@@ -1468,12 +1582,30 @@ async function load(primed = false) {
 
 /* Mobile responsive adjustments */
 @media (max-width: 599px) { /* sm breakpoint in Vuetify 2 */
-    /* With the 48px of the view picker and the 52px of the search row above the tree, which keeps
-       the room it had without them. */
+    /* The tree and the list each take all the room under the toolbar, one at a time. The toolbar
+       is the list's, and holds the buttons that choose between the two, so the list's box is
+       dissolved for it to stand above the tree as well. */
+    .item-view {
+        display: contents !important;
+    }
+
+    .item-toolbar {
+        order: 1;
+    }
+
+    .item-alert {
+        order: 2;
+    }
+
+    .task-tree-container,
+    .view-container {
+        order: 3;
+        flex: 1 1 0;
+        min-height: 0;
+    }
+
     .task-tree-container {
         width: 100%;
-        max-height: 300px;
-        min-height: 250px;
     }
 
     .task-tree {
