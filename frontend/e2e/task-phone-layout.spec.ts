@@ -35,7 +35,7 @@ test.describe('on a phone', () => {
         await page.goto('/tasks-next');
         await expect(page).toHaveURL(/\/tasks-next\/_\/descendants\/tree$/);
         await expect(row(page, 'Project 1')).toBeVisible();
-        await expect(list(page)).toHaveCount(0);
+        await expect(list(page)).toBeHidden();
         await expect(mode(page, 'Tree')).toHaveClass(/v-btn--active/);
         const box = (await tree(page).boundingBox())!;
         expect(box.width).toBeGreaterThan(340);
@@ -62,7 +62,7 @@ test.describe('on a phone', () => {
 
         await page.goBack();
         await expect(row(page, 'Project 30')).toBeVisible();
-        await expect(list(page)).toHaveCount(0);
+        await expect(list(page)).toBeHidden();
         // Where it was left, rather than at its top.
         expect(await scrolled(page)).toBe(700);
     });
@@ -99,6 +99,27 @@ test.describe('on a phone', () => {
         await row(page, 'Project 3').click();
         await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(3)}/descendants/status$`));
         await expect(mode(page, 'Status')).toHaveClass(/v-btn--active/);
+    });
+
+    // As beside the tree, where the list stays as it is when another task is chosen.
+    test('keeps the list as it was left when another task is chosen in the tree', async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.goto('/tasks-next');
+        await row(page, 'Project 1').click();
+        const range = list(page).locator('.plan-range');
+        await expect(range).toBeVisible();
+        const thisWeek = (await range.textContent())!;
+        await list(page).getByTitle('Next week', { exact: true }).click();
+        await expect(range).not.toHaveText(thisWeek);
+        const moved = (await range.textContent())!;
+        await list(page).getByRole('textbox', { name: 'Add a task under Project 1', exact: true }).fill('Half typed');
+
+        await mode(page, 'Tree').click();
+        await row(page, 'Project 2').click();
+        await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid(2)}/descendants/plan$`));
+        await expect(list(page).getByText('Step of project 2').first()).toBeVisible();
+        await expect(range).toHaveText(moved);
+        await expect(list(page).getByRole('textbox', { name: 'Add a task under Project 2', exact: true })).toHaveValue('Half typed');
     });
 
     test('opens the tasks in the mode they were last shown in', async ({ context, page }) => {

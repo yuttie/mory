@@ -313,10 +313,12 @@
                 >
                     {{ problem }}
                 </v-alert>
-                <!-- Taken out while a phone shows the tree in its place, as a view drawn into no
-                     room would measure none. -->
+                <!-- Hidden while a phone shows the tree in its place, as the tree is while the list
+                     is shown, rather than taken out: a task chosen in the tree next is listed in the
+                     view as it was left, at the week it was moved to and with a task half typed in
+                     it, as it is beside the tree, and without reading the plans again. -->
                 <div
-                    v-if="listShown"
+                    v-show="listShown"
                     class="view-container flex-grow-1"
                 >
                     <!-- Plan view -->
