@@ -162,15 +162,13 @@
         ></v-calendar>
         <!-- A menu below its activator is otherwise at least as wide as it, which would make the
              popup as wide as the event it opens from: a day cell in the month view, the whole day
-             in the day view. A width of its own keeps it the same in every view; the menu still
-             narrows it to fit a phone. -->
-        <v-menu
+             in the day view. A width of its own keeps it the same in every view. On a phone a menu
+             that wide covers nearly all of the screen, wherever its event is, and leaves little
+             outside it to tap, so there the popup is a sheet rising from the bottom edge. -->
+        <component
+            v-bind:is="$vuetify.display.xs ? VBottomSheet : VMenu"
             v-model="selectedOpen"
-            v-bind:close-on-content-click="false"
-            v-bind:activator="selectedElement"
-            location="bottom"
-            min-width="0"
-            width="30em"
+            v-bind="$vuetify.display.xs ? eventSheetProps : eventMenuProps"
         >
             <v-card v-if="selectedEvent" flat class="event-card">
                 <v-toolbar
@@ -179,7 +177,9 @@
                     flat
                     class="event-card-toolbar"
                 >
-                    <v-toolbar-title>{{ selectedEvent.name }}</v-toolbar-title>
+                    <v-toolbar-title id="event-card-title">
+                        {{ selectedEvent.name }}
+                    </v-toolbar-title>
                     <v-spacer></v-spacer>
                     <v-chip
                         v-if="selectedEvent.source === 'ical'"
@@ -202,7 +202,16 @@
                     >
                         {{ selectedEvent.categoryId }}
                     </v-chip>
-                    <v-icon v-if="selectedEvent.finished" class="mr-4 flex-shrink-0">{{ mdiCheck }}</v-icon>
+                    <v-icon v-if="selectedEvent.finished" class="mr-2 flex-shrink-0">{{ mdiCheck }}</v-icon>
+                    <!-- A phone leaves next to nothing outside the popup to tap. -->
+                    <v-icon-btn
+                        v-bind:icon="mdiClose"
+                        variant="text"
+                        class="mr-2 flex-shrink-0"
+                        title="Close"
+                        aria-label="Close"
+                        v-on:click="selectedOpen = false"
+                    />
                 </v-toolbar>
                 <v-card-text>
                     <v-list>
@@ -256,7 +265,7 @@
                     </v-btn>
                 </v-card-actions>
             </v-card>
-        </v-menu>
+        </component>
         <v-snackbar v-model="error" color="error" location="top" timeout="5000">{{ errorText }}</v-snackbar>
         <v-alert type="error" v-if="eventErrors.length > 0 || calendars.errors.length > 0">
             <ul>
@@ -278,6 +287,10 @@
 <script lang="ts" setup>
 import { withCreatedAt } from '@/time';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+// Each from its own module: the dev server serves `vuetify/components` as one module importing
+// every component Vuetify has, stylesheets and all, where a build would have shaken them out.
+import { VBottomSheet } from 'vuetify/components/VBottomSheet';
+import { VMenu } from 'vuetify/components/VMenu';
 
 import { useRoute, useRouter } from 'vue-router';
 
@@ -292,6 +305,7 @@ import {
     mdiChevronRight,
     mdiClockEnd,
     mdiClockStart,
+    mdiClose,
     mdiFileDocumentOutline,
     mdiLinkVariant,
     mdiMapMarkerOutline,
@@ -360,6 +374,17 @@ const isConverting = ref(false);
 const selectedEventRenderedNote = ref<string | null>(null);
 const selectedElement = ref<Element | undefined>(undefined);
 const selectedOpen = ref(false);
+// What the popup takes as a menu, which a sheet has no use for.
+const eventMenuProps = computed(() => ({
+    closeOnContentClick: false,
+    activator: selectedElement.value,
+    location: 'bottom' as const,
+    minWidth: 0,
+    width: '30em',
+}));
+// A sheet is a modal dialog, which a screen reader announces by its name, and it has none of its
+// own: the event's is the one it shows.
+const eventSheetProps = { 'aria-labelledby': 'event-card-title' };
 // Which imported calendars this browser is not drawing. A view preference, not repository data:
 // the `enabled` flag in the settings decides what is fetched at all and is shared through
 // `.mory/calendars.yaml`, while this only stops what arrived from being drawn here. Ids of
@@ -809,8 +834,19 @@ watch([eventWindow, () => calendars.subscriptionRevision], ([window]) => {
     }
 }
 
+// The toolbar, with the button that closes the popup, stays in sight while a long note scrolls
+// under it.
 .event-card {
     user-select: text;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+
+    > .v-card-text {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+    }
 }
 
 // The popup is where an event's whole name is read, but a toolbar fixes its height inline and cuts
