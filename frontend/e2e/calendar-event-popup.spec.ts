@@ -50,6 +50,8 @@ test.describe('on a phone', () => {
         await openPopup(context, page);
         const card = page.locator('.v-bottom-sheet .event-card');
         await expect(card).toBeVisible();
+        // A modal dialog, named for a screen reader as the event is.
+        await expect(page.getByRole('dialog', { name: 'Review' })).toBeVisible();
         // Once the sheet has risen: its bottom edge is the screen's.
         await expect.poll(async () => {
             const box = await card.boundingBox();
