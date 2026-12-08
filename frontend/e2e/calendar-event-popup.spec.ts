@@ -60,15 +60,26 @@ test.describe('on a phone', () => {
         // Some of the calendar stays in sight above it, to say what the sheet is over.
         expect(box.y).toBeGreaterThan(0);
     });
-
-    test('the button closing the popup stays in sight while a long note scrolls', async ({ context, page }) => {
-        await openPopup(context, page);
-        const card = page.locator('.event-card');
-        await card.getByText('Item 60').scrollIntoViewIfNeeded();
-        await expect(card.getByText('Item 60')).toBeInViewport();
-        const close = card.getByRole('button', { name: 'Close' });
-        await expect(close).toBeInViewport();
-        await close.click();
-        await expect(card).toBeHidden();
-    });
 });
+
+// A menu and a sheet each scroll a card too long for them whole, toolbar and all, unless the card
+// scrolls its note alone.
+for (const { popup, viewport } of [
+    { popup: '.v-menu', viewport: { width: 1280, height: 720 } },
+    { popup: '.v-bottom-sheet', viewport: { width: 360, height: 640 } },
+]) {
+    test.describe(`${viewport.width}px wide`, () => {
+        test.use({ viewport });
+
+        test('the button closing the popup stays in sight while a long note scrolls', async ({ context, page }) => {
+            await openPopup(context, page);
+            const card = page.locator(`${popup} .event-card`);
+            await card.getByText('Item 60').scrollIntoViewIfNeeded();
+            await expect(card.getByText('Item 60')).toBeInViewport();
+            const close = card.getByRole('button', { name: 'Close' });
+            await expect(close).toBeInViewport();
+            await close.click();
+            await expect(card).toBeHidden();
+        });
+    });
+}
