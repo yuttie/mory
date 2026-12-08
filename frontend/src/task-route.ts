@@ -94,9 +94,11 @@ export const LAST_VIEW_MODE_KEY = 'tasks-last-view-mode';
 export const LAST_LIST_VIEW_MODE_KEY = 'tasks-last-list-view-mode';
 
 // Whether the window is as narrow as a phone's, as Vuetify's `xs` says, for where no component is
-// there to ask it.
+// there to ask it: by `innerWidth`, as Vuetify reads it, rounded to a whole pixel. A media query
+// reads the width as it is, and a window a fraction of a pixel under 600px wide would open on the
+// tree drawn beside the list.
 function isPhone(): boolean {
-    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 599.98px)').matches;
+    return typeof window !== 'undefined' && window.innerWidth < 600;
 }
 
 function stored(key: string): unknown {
