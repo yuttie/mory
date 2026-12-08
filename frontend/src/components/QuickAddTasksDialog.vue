@@ -241,7 +241,7 @@ import { STATUS_LABEL, type UUID } from '@/task';
 import { type OutlineTask, type TaskWrite, countTasks, parseOutline, writesOf } from '@/task-outline';
 import { statusColor } from '@/status-color';
 import { statusIcon } from '@/status-icon';
-import { taskRoute, tasksRoute } from '@/task-route';
+import { isTasksRoute, taskRoute, tasksRoute, treeViewOf } from '@/task-route';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
@@ -431,10 +431,13 @@ async function add(): Promise<void> {
         return;
     }
     // Every task landed. A sync that failed after them only leaves the tree behind until the next.
-    const viewMode = route.name === 'TasksNextWithParams' ? String(route.params.viewMode) : undefined;
+    // In the view the task view lists them in, as the saved search its sidebar lists, which keeps it
+    // where it lists them.
+    const viewMode = isTasksRoute(route) ? String(route.params.viewMode) : undefined;
+    const view = treeViewOf(route);
     createdRoute.value = placedUnder.value === null
-        ? taskRoute(writes[0].uuid)
-        : tasksRoute(placedUnder.value, viewMode);
+        ? taskRoute(writes[0].uuid, undefined, view)
+        : tasksRoute(placedUnder.value, viewMode, { view });
     successText.value = writes.length === 1 ? `Added "${writes[0].title}".` : `Added ${writes.length} tasks.`;
     successMessage.value = true;
     pending.value = null;

@@ -511,8 +511,10 @@
                 v-on:click="mobileDrawer = !mobileDrawer"
                 class="ml-2"
             />
+            <!-- The route's name less what tells its addresses apart: TasksNextWithParams and
+                 TasksNextInView are both the tasks. -->
             <v-toolbar-title v-if="appStore.appBarClaims === 0">
-                {{ $route.name?.replace(/With.*$/, '') ?? '' }}
+                {{ $route.name?.replace(/(?:With|In)[A-Z].*$/, '') ?? '' }}
             </v-toolbar-title>
             <!-- Where a view puts its own controls, through <AppBarContent>. It draws no box of its
                  own, so what lands here is laid out as the toolbar's own children are. Only

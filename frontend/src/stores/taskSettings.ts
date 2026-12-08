@@ -18,7 +18,7 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
     // As the file writes them; `resolvedStatusColors` is what to draw.
     const statusColors = ref<StatusColors>({});
     const resolvedStatusColors = computed(() => resolveStatusColors(statusColors.value));
-    // The searches of the task tree listed above it.
+    // The searches of the task tree, each a view of the tasks to choose for its sidebar.
     const savedSearches = ref<SavedSearch[]>([]);
     const problems = ref<string[]>([]);
     // The commit the last read began at, or `null` when it reached no file to read, failing for
@@ -126,6 +126,12 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
                 }
                 throw error;
             }
+            // The write leaves the listing behind it, and the settings are read as of the listing's
+            // commit, so until it is synced `readAt` says nothing is read: what waits for the searches
+            // to be read, as the task view does to say a search is no longer saved, would wait for
+            // the next sync. So the listing is brought up to the write, as the tasks store brings it
+            // after each of its own. One that fails leaves it to the next sync, the file written.
+            await files.refresh().catch(() => undefined);
         }
         return edited;
     }
