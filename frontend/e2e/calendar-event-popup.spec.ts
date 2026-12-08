@@ -57,7 +57,8 @@ test.describe('on a phone', () => {
         }).toBe(640);
         const box = (await card.boundingBox())!;
         expect(box.width).toBe(360);
-        // Some of the calendar stays in sight above it, to say what the sheet is over.
+        // Its top stops short of the screen's, to say what the sheet is over. With a note this long,
+        // that leaves the app bar alone in sight: the sheet covers the whole of the calendar.
         expect(box.y).toBeGreaterThan(0);
     });
 });
