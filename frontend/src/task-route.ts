@@ -1,5 +1,18 @@
 import type { RouteLocationRaw } from 'vue-router';
 
+// A saved search chosen where a task would be: the view lists the tasks it finds and what is under
+// them, as it lists a task's descendants. Its name follows the prefix, which no UUID starts with.
+const SEARCH_PREFIX = 'search:';
+
+export function searchSelection(name: string): string {
+    return SEARCH_PREFIX + name;
+}
+
+// The name of the saved search an address chooses, if it chooses one.
+export function searchNameOf(selectedNodeId: unknown): string | undefined {
+    return typeof selectedNodeId === 'string' && selectedNodeId.startsWith(SEARCH_PREFIX) ? selectedNodeId.slice(SEARCH_PREFIX.length) : undefined;
+}
+
 // The task view's address: the node selected in its tree (`_` for none), whose descendants it lists,
 // the view it lists them in, and the task open in the editor over the list, if any. An address
 // rather than a navigation, so a link can point where a click would go and still be opened in a new
