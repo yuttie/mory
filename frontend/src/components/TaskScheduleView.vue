@@ -68,7 +68,7 @@
                 </template>
                 <!-- Above the list, not in its header slot: Sortable would make it draggable. -->
                 <div
-                    v-if="terms.length > 0 && shownCandidates.length === 0"
+                    v-if="searching && shownCandidates.length === 0"
                     class="text-medium-emphasis pa-2"
                 >
                     No candidates match.
@@ -297,7 +297,7 @@ const draggedFrom = ref<string | null>(null);
 const interruptionDate = ref<string | null>(null);
 const interruptionTask = ref<string | null>(null);
 const taskOf = (uuid: string) => tasks.allTasks.find((task) => task.uuid.toLowerCase() === uuid.toLowerCase());
-const { searched, terms, shown: shownCandidates, lenders } = usePlanCandidates(() => props.candidates, () => props.listRoot);
+const { searched, terms, searching, shown: shownCandidates, lenders } = usePlanCandidates(() => props.candidates, () => props.listRoot);
 const cloneTask = (task: TaskNode): PlanEntry => ({ task: task.uuid.toLowerCase(), origin: 'planned' });
 interface DraggedPlanEntry extends PlanEntry {
     sourceDate?: string;

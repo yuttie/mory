@@ -33,7 +33,7 @@
             <span
                 v-else
                 v-bind:title="item.title ?? undefined"
-                v-bind:class="{ 'text-disabled': !tasks.ownUrgency(item.uuid).actionable }"
+                v-bind:class="emphasisOf(item)"
                 v-bind:style="{ textDecorationLine: item.metadata?.task?.status?.kind === 'canceled' ? 'line-through' : 'none' }"
             >
                 <HighlightedText
@@ -119,7 +119,9 @@ const props = defineProps<{
     // `move`, as `showAddChild` is.
     movable?: boolean;
     // Search terms to mark in the titles of the rows `found` holds, so a row shown for its own
-    // title stands apart from one shown for what is under it.
+    // title stands apart from one shown for what is under it. A row `found` does not hold, while
+    // it holds any, is shown only for what is under it, and is drawn dimmed: a search for a tag
+    // marks no title, and would otherwise draw the tasks it found as it draws their parents.
     highlight?: string[];
     found?: ReadonlySet<string>;
     // Whether the closed tasks among each list of siblings are drawn as one row until it is
@@ -173,6 +175,18 @@ watch(() => props.active, (_active, last) => {
 });
 
 // Methods
+// A task that cannot be started yet is drawn as disabled, whatever found it; one kept only for what
+// is under it, dimmed.
+function emphasisOf(item: TaskTreeRow): string | undefined {
+    if (!tasks.ownUrgency(item.uuid).actionable) {
+        return 'text-disabled';
+    }
+    if (props.found !== undefined && props.found.size > 0 && !props.found.has(item.uuid)) {
+        return 'text-medium-emphasis';
+    }
+    return undefined;
+}
+
 // Draws the task `id` if the tree holds it behind a fold, as it holds the items it was last given:
 // the fold draws as many more as reach it.
 function reveal(id: string) {

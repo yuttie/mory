@@ -271,6 +271,35 @@ test('finds a candidate by its title or the titles above it, and plans the one f
     await expect(titles).toHaveText(['Budget', 'Outline', 'Budget review', '会議の準備']);
 });
 
+// A tag is mostly on a project rather than on its steps, which are the candidates: each is found by
+// its own tags and by those of every task above it, the list's own included.
+test('finds candidates by their tags and those of the tasks above them', async ({ context, page }) => {
+    await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
+    await mockBackend(context, {
+        [`.tasks/${uuid(1)}.md`]: rated('Report', 'high').replace('tags: [work]', 'tags: [work, paper]'),
+        [`.tasks/${uuid(1)}/${uuid(2)}.md`]: unrated('Budget'),
+        [`.tasks/${uuid(1)}/${uuid(3)}.md`]: unrated('Outline'),
+        [`.tasks/${uuid(4)}.md`]: rated('Budget review', 'low').replace('tags: [work]', 'tags: [home]'),
+    });
+    await page.goto('/tasks-next/_/descendants/schedule');
+    const planner = page.locator('.planning-view');
+    const titles = planner.locator('.candidates .candidate .title-text');
+    await expect(titles).toHaveText(['Budget', 'Outline', 'Budget review']);
+    const search = planner.getByRole('textbox', { name: 'Search candidates' });
+    await search.fill('#paper');
+    await expect(titles).toHaveText(['Budget', 'Outline']);
+    await expect(planner.locator('.candidates mark')).toHaveCount(0);
+    await search.fill('budget #HOME');
+    await expect(titles).toHaveText(['Budget review']);
+    await search.fill('#nothing');
+    await expect(planner.locator('.candidates')).toContainText('No candidates match.');
+
+    await page.goto(`/tasks-next/${uuid(1)}/descendants/schedule`);
+    await expect(titles).toHaveText(['Budget', 'Outline']);
+    await planner.getByRole('textbox', { name: 'Search candidates' }).fill('#paper');
+    await expect(titles).toHaveText(['Budget', 'Outline']);
+});
+
 // Under the list's root, a row leaves the root out of the titles it draws, and so the search out of
 // those it matches: every candidate would be found by it.
 test('finds no candidate by the title of the task the list is under', async ({ context, page }) => {

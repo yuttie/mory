@@ -2,9 +2,10 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { mockBackend, uuid } from './backend';
 
-function note(title: string, { status = 'todo' }: { status?: string } = {}): string {
+function note(title: string, { status = 'todo', tags }: { status?: string; tags?: string[] } = {}): string {
     return [
         '---',
+        ...(tags === undefined ? [] : [`tags: [${tags.join(', ')}]`]),
         'task:',
         '  status:',
         `    kind: ${status}`,
@@ -129,6 +130,32 @@ test('finds tasks by title and opens the tasks above them', async ({ context, pa
     await expect(tree(page)).toContainText('No tasks match.');
 });
 
+// A tag is found on the task carrying it, by a part of it in any case, and marks nothing: the tasks
+// above it are drawn dimmed, as they are there only for it.
+test('finds tasks by a tag, and dims the tasks kept for them', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        [`.tasks/${LAUNCH}/${SHIP}.md`]: note('Ship', { tags: ['project'] }),
+        [`.tasks/${uuid(7)}.md`]: note('Plan the release party', { tags: ['Party', 'project:fun'] }),
+    });
+    await page.goto('/tasks-next');
+    await expect(rows(page)).toHaveText(['Launch', 'Water the plants', 'Plan the release party']);
+
+    await search(page).fill('#PROJ');
+    await expect(rows(page)).toHaveText(['Launch', 'Ship', 'Plan the release party']);
+    await expect(tree(page).locator('mark')).toHaveCount(0);
+    await expect(row(page, 'Launch').locator('.v-list-item-title span').first()).toHaveClass(/text-medium-emphasis/);
+    await expect(row(page, 'Ship').locator('.v-list-item-title span').first()).not.toHaveClass(/text-medium-emphasis/);
+
+    // A word and a tag both, the word marked; and the full-width ＃ an input method types.
+    await search(page).fill('release ＃party');
+    await expect(rows(page)).toHaveText(['Plan the release party']);
+    await expect(tree(page).locator('mark')).toHaveText(['release']);
+
+    await search(page).fill('#nothing');
+    await expect(tree(page)).toContainText('No tasks match.');
+});
+
 // Each search draws the tree anew, so it waits for typing to pause; clearing is one press. Time
 // stands still from the first search on, so nothing happens that the test does not let happen, and
 // from a search finding nothing, so no branch is left closing when it is cleared.
@@ -176,6 +203,32 @@ test('marks the titles of the tasks found alone', async ({ context, page }) => {
     for (const name of ['Release plan', 'Release notes']) {
         await expect(marks(name)).toHaveCount(0);
     }
+});
+
+// The statuses shown keep a task for the tasks under it as a search does, and it is dimmed as it is
+// for a search; with every status shown, none is kept so. A status that folds, as Done does, would
+// hide the task behind its fold.
+test('dims a task the statuses shown keep only for the tasks under it', async ({ context, page }) => {
+    await mockBackend(context, {
+        [`.tasks/${uuid(11)}.md`]: note('Someday project', { status: 'backlog' }),
+        [`.tasks/${uuid(11)}/${uuid(12)}.md`]: note('Sort the papers'),
+        [`.tasks/${uuid(13)}.md`]: note('Water the plants'),
+    });
+    await page.addInitScript(() => {
+        localStorage.setItem('task-tree-hidden-statuses', JSON.stringify(['backlog']));
+    });
+    await page.goto('/tasks-next');
+    const someday = row(page, 'Someday project').locator('.v-list-item-title span').first();
+    await expect(rows(page)).toHaveText(['Water the plants', 'Someday project']);
+    await expect(someday).toHaveClass(/text-medium-emphasis/);
+    await expect(row(page, 'Water the plants').locator('.v-list-item-title span').first()).not.toHaveClass(/text-medium-emphasis/);
+
+    await statuses(page).click();
+    await status(page, 'Show all').click();
+    await expect(hiddenCount(page)).toBeHidden();
+    // Drawn still, as a row gone would pass for one not dimmed.
+    await expect(someday).toBeVisible();
+    await expect(someday).not.toHaveClass(/text-medium-emphasis/);
 });
 
 // A reading and its candidates are not what is searched for, however long one is dwelt on.
