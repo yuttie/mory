@@ -1555,11 +1555,6 @@ async function load(primed = false) {
     background: rgba(0, 0, 0, 0.32);
 }
 
-.task-tree {
-    width: 300px;
-    overflow: hidden auto;
-}
-
 /* Not Vuetify's `d-flex`, which is `!important` and would keep the tree drawn while `v-show` hides
    it. */
 .task-tree-container {
@@ -1605,10 +1600,6 @@ async function load(primed = false) {
     }
 
     .task-tree-container {
-        width: 100%;
-    }
-
-    .task-tree {
         width: 100%;
     }
 }
