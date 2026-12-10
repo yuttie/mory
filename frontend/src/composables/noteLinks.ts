@@ -1,5 +1,5 @@
 import { computed, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, type Router } from 'vue-router';
 
 import { routeForMime } from '@/file-route';
 import { linkedFile } from '@/note-links';
@@ -7,8 +7,9 @@ import { useFilesStore } from '@/stores/files';
 
 // The links of a rendered note, which name the other files of the repository rather than the
 // app's pages for them (`linkedFile`): `linkHref` gives each the address of the page that shows its
-// file, for `renderMarkdown`. A note drawn before the listing arrives, as one opened by its address
-// is, has its links given addresses again once it does, through `relink`.
+// file, for `renderMarkdown`, and `followLink` follows a click on one within the app. A note drawn
+// before the listing arrives, as one opened by its address is, has its links given addresses again
+// once it does, through `relink`.
 export function useNoteLinks(notePath: () => string | undefined, relink?: () => void) {
     const router = useRouter();
     const files = useFilesStore();
@@ -36,5 +37,43 @@ export function useNoteLinks(notePath: () => string | undefined, relink?: () => 
         return router.resolve(routeForMime(target.path, mimeType)).href + target.rest;
     }
 
-    return { linkHref };
+    function followLink(event: MouseEvent): void {
+        followInApp(event, router);
+    }
+
+    return { linkHref, followLink };
+}
+
+// Follows a plain click on a link to one of the app's own pages as the app follows its own links,
+// rather than loading the app afresh, which would also pass over the note page's question about
+// leaving unsaved changes. A click that asks for another tab or window is the browser's, and so is
+// a link within the page, which stays as it was.
+function followInApp(event: MouseEvent, router: Router): void {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+    }
+    const anchor = event.target instanceof Element ? event.target.closest('a') : null;
+    if (!(anchor instanceof HTMLAnchorElement) || !anchor.hasAttribute('href') || anchor.hasAttribute('download')) {
+        return;
+    }
+    if (anchor.target !== '' && anchor.target !== '_self') {
+        return;
+    }
+    const url = new URL(anchor.href);
+    if (url.origin !== window.location.origin) {
+        return;
+    }
+    if (url.pathname === window.location.pathname && url.search === window.location.search) {
+        return;
+    }
+    const base = router.options.history.base;
+    if (!url.pathname.startsWith(`${base}/`)) {
+        return;
+    }
+    const to = url.pathname.slice(base.length) + url.search + url.hash;
+    if (router.resolve(to).matched.length === 0) {
+        return;
+    }
+    event.preventDefault();
+    void router.push(to);
 }

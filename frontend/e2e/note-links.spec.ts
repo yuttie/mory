@@ -80,4 +80,20 @@ test.describe('a link in a note', () => {
         await expect(link(page, 'the index')).toHaveAttribute('href', '/note/index.md');
         await expect(link(page, 'a photo')).toHaveAttribute('href', '/media/photos/desk.png');
     });
+
+    test('opens the note within the app', async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.goto('/note/linux/notifications.md');
+        await expect(link(page, 'D-Bus')).toBeVisible();
+        // Gone if the page is loaded again.
+        await page.evaluate(() => {
+            (window as unknown as { loadedOnce: boolean }).loadedOnce = true;
+        });
+
+        await link(page, 'D-Bus').click();
+
+        await expect.poll(() => pageLocation(page)).toEqual({ path: '/note/linux/d-bus.md', search: '', hash: '' });
+        await expect(page.locator('.viewer-pane').getByRole('heading', { name: 'D-Bus' })).toBeVisible();
+        expect(await page.evaluate(() => (window as unknown as { loadedOnce?: boolean }).loadedOnce)).toBe(true);
+    });
 });
