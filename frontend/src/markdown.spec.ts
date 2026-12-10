@@ -64,4 +64,21 @@ describe('renderMarkdown', () => {
         const html = String(await renderMarkdown('<span style="color: red">red</span>'));
         expect(html).toContain('<span style="color: red">red</span>');
     });
+
+    it('gives each link the address the caller makes of it', async () => {
+        const linkHref = (href: string) => href.startsWith('/') ? `/app/note${href}` : undefined;
+        const html = String(await renderMarkdown(
+            '[Markdown](/a.md) <a href="/b.md">raw</a> [away](https://example.com/c.md) ![image](/d.png)',
+            { linkHref },
+        ));
+        expect(html).toContain('<a href="/app/note/a.md">Markdown</a>');
+        expect(html).toContain('<a href="/app/note/b.md">raw</a>');
+        expect(html).toContain('<a href="https://example.com/c.md">away</a>');
+        expect(html).toContain('src="/d.png"');
+    });
+
+    it('leaves the links as written for a caller that makes no address of them', async () => {
+        const html = String(await renderMarkdown('[Markdown](/a.md)'));
+        expect(html).toContain('<a href="/a.md">Markdown</a>');
+    });
 });

@@ -554,6 +554,7 @@
                     </div>
                     <EditableViewer
                         v-model="form.note"
+                        v-bind:path="taskPath"
                         v-bind:editor-visible="notePanes !== 'viewer'"
                         v-bind:viewer-visible="notePanes !== 'editor'"
                         v-bind:lock-scroll="lockScroll"
