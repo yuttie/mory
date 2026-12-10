@@ -1,7 +1,7 @@
-// A link in a note to another file of the repository, read as GitHub and most editors read one:
-// from the repository's root when it starts with `/`, and from the directory of the note it is in
-// otherwise. Either way it says nothing of where the app is served from, so a note links alike
-// wherever it is read, under any root path or none.
+// A link in a note to another file of the repository, or an image's address, read as GitHub and
+// most editors read one: from the repository's root when it starts with `/`, and from the directory
+// of the note it is in otherwise. Either way it says nothing of where the app is served from, so a
+// note links alike wherever it is read, under any root path or none.
 
 export interface LinkedFile {
     // The file's path in the repository.

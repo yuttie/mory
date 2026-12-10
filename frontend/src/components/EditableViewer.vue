@@ -145,7 +145,7 @@ const emit = defineEmits<{
 // Composables
 const appStore = useAppStore();
 const files = useFilesStore();
-const { linkHref, followLink } = useNoteLinks(() => props.path, renderAfresh);
+const { linkHref, embedSrc, followLink } = useNoteLinks(() => props.path, renderAfresh);
 
 // Reactive states
 const useSimpleEditor = useConfigValue('use-simple-editor', false);
@@ -555,7 +555,7 @@ async function updateRenderedChunked() {
             let chunkHtml: string;
             if (chunkChanged) {
                 // Render changed chunk
-                const renderedFile = await renderMarkdown(markdownChunkInfo.content, { linkHref });
+                const renderedFile = await renderMarkdown(markdownChunkInfo.content, { linkHref, embedSrc });
                 chunkHtml = String(renderedFile);
             } else {
                 // Reuse cached HTML (before line adjustment)

@@ -1,15 +1,18 @@
 import { computed, watch } from 'vue';
 import { useRouter, type Router } from 'vue-router';
 
+import { apiFilesUrl } from '@/api-url';
+import { encodePath } from '@/encode-path';
 import { routeForMime } from '@/file-route';
 import { linkedFile } from '@/note-links';
 import { useFilesStore } from '@/stores/files';
 
-// The links of a rendered note, which name the other files of the repository rather than the
-// app's pages for them (`linkedFile`): `linkHref` gives each the address of the page that shows its
-// file, for `renderMarkdown`, and `followLink` follows a click on one within the app. A note drawn
-// before the listing arrives, as one opened by its address is, has its links given addresses again
-// once it does, through `relink`.
+// The links and images of a rendered note, which name the other files of the repository rather than
+// the app's addresses for them (`linkedFile`). For `renderMarkdown`, `linkHref` gives a link the
+// address of the page that shows its file, and `embedSrc` an image, a frame or the like the address
+// the files API serves its file at; `followLink` follows a click on a link within the app. A note
+// drawn before the listing arrives, as one opened by its address is, has its links given addresses
+// again once it does, through `relink`.
 export function useNoteLinks(notePath: () => string | undefined, relink?: () => void) {
     const router = useRouter();
     const files = useFilesStore();
@@ -37,11 +40,16 @@ export function useNoteLinks(notePath: () => string | undefined, relink?: () => 
         return router.resolve(routeForMime(target.path, mimeType)).href + target.rest;
     }
 
+    function embedSrc(src: string): string | undefined {
+        const target = linkedFile(src, notePath());
+        return target === null ? undefined : apiFilesUrl + encodePath(target.path) + target.rest;
+    }
+
     function followLink(event: MouseEvent): void {
         followInApp(event, router);
     }
 
-    return { linkHref, followLink };
+    return { linkHref, embedSrc, followLink };
 }
 
 // Follows a plain click on a link to one of the app's own pages as the app follows its own links,

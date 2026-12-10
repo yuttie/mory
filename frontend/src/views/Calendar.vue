@@ -375,7 +375,7 @@ const errorText = ref('');
 const calendarType = ref<CalendarType>('month');
 const calendarCursor = ref(dayjs().format('YYYY-MM-DD'));
 const selectedEvent = ref<CalendarEvent | null>(null);
-const { linkHref, followLink } = useNoteLinks(() => selectedEvent.value?.notePath);
+const { linkHref, embedSrc, followLink } = useNoteLinks(() => selectedEvent.value?.notePath);
 const isConverting = ref(false);
 const selectedEventRenderedNote = ref<string | null>(null);
 const selectedElement = ref<Element | undefined>(undefined);
@@ -799,8 +799,8 @@ watch(selectedEvent, async (newValue) => {
     }
     else {
         const untrusted = isFromFeed(newValue);
-        // A feed's links are someone else's, and name no file of this repository.
-        const renderedFile = await renderMarkdown(newValue.note, { untrusted, linkHref: untrusted ? undefined : linkHref });
+        // A feed's links and images are someone else's, and name no file of this repository.
+        const renderedFile = await renderMarkdown(newValue.note, untrusted ? { untrusted } : { linkHref, embedSrc });
         const renderedHtml = String(renderedFile);
         selectedEventRenderedNote.value = renderedHtml;
     }

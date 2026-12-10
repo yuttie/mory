@@ -81,4 +81,27 @@ describe('renderMarkdown', () => {
         const html = String(await renderMarkdown('[Markdown](/a.md)'));
         expect(html).toContain('<a href="/a.md">Markdown</a>');
     });
+
+    it('gives each file the page loads into itself the address the caller makes of it', async () => {
+        const embedSrc = (src: string) => src.startsWith('/') ? `/app/files${src}` : undefined;
+        const html = String(await renderMarkdown([
+            '![Markdown](/a.png) <img src="/b.png"> ![away](https://example.com/c.png) [link](/d.png)',
+            '',
+            '<iframe src="/e.html"></iframe>',
+            '<video poster="/f.png"><source src="/g.mp4"></video>',
+            '<object data="/h.pdf"></object>',
+        ].join('\n'), { embedSrc }));
+        expect(html).toContain('src="/app/files/a.png"');
+        expect(html).toContain('src="/app/files/b.png"');
+        expect(html).toContain('src="https://example.com/c.png"');
+        expect(html).toContain('<a href="/d.png">link</a>');
+        expect(html).toContain('<iframe src="/app/files/e.html">');
+        expect(html).toContain('<video poster="/app/files/f.png"><source src="/app/files/g.mp4"></video>');
+        expect(html).toContain('<object data="/app/files/h.pdf">');
+    });
+
+    it('leaves the images as written for a caller that makes no address of them', async () => {
+        const html = String(await renderMarkdown('![photo](a.png)'));
+        expect(html).toContain('src="a.png"');
+    });
 });
