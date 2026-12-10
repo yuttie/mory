@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { mockBackend } from './backend';
+import { API_URL, mockBackend } from './backend';
 
 // A path with the characters that end a URL's path early when they are not encoded: a fragment, a
 // query and a percent sign.
@@ -60,7 +60,10 @@ test.describe('a link in a note', () => {
             'See [D-Bus](/linux/d-bus.md), [the kernel](kernel.md#h-zen), [the index](../index.md)',
             'and [a photo](/photos/desk.png).',
             '',
+            '![a diagram](diagram.png) <img src="/photos/desk.png" alt="the desk">',
+            '',
         ].join('\n'),
+        'linux/diagram.png': 'not really a picture',
         'linux/d-bus.md': '# D-Bus\n',
         'linux/kernel.md': '# Kernel\n\n## Zen\n',
         'index.md': '# Index\n',
@@ -79,6 +82,15 @@ test.describe('a link in a note', () => {
         await expect(link(page, 'the kernel')).toHaveAttribute('href', '/note/linux/kernel.md#h-zen');
         await expect(link(page, 'the index')).toHaveAttribute('href', '/note/index.md');
         await expect(link(page, 'a photo')).toHaveAttribute('href', '/media/photos/desk.png');
+    });
+
+    test('loads an image from the root or from the note', async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.goto('/note/linux/notifications.md');
+
+        const viewer = page.locator('.viewer-pane');
+        await expect(viewer.getByRole('img', { name: 'a diagram' })).toHaveAttribute('src', `${API_URL}files/linux/diagram.png`);
+        await expect(viewer.getByRole('img', { name: 'the desk' })).toHaveAttribute('src', `${API_URL}files/photos/desk.png`);
     });
 
     test('opens the note within the app', async ({ context, page }) => {
