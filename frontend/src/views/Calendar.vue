@@ -250,7 +250,11 @@
                     </v-list>
                     <template v-if="selectedEvent.note">
                         <v-divider></v-divider>
-                        <div class="mt-3" v-html="selectedEventRenderedNote"></div>
+                        <div
+                            class="mt-3"
+                            v-on:click="followLink"
+                            v-html="selectedEventRenderedNote"
+                        ></div>
                     </template>
                 </v-card-text>
                 <v-card-actions v-if="selectedEvent.source === 'ical'">
@@ -371,7 +375,7 @@ const errorText = ref('');
 const calendarType = ref<CalendarType>('month');
 const calendarCursor = ref(dayjs().format('YYYY-MM-DD'));
 const selectedEvent = ref<CalendarEvent | null>(null);
-const { linkHref } = useNoteLinks(() => selectedEvent.value?.notePath);
+const { linkHref, followLink } = useNoteLinks(() => selectedEvent.value?.notePath);
 const isConverting = ref(false);
 const selectedEventRenderedNote = ref<string | null>(null);
 const selectedElement = ref<Element | undefined>(undefined);

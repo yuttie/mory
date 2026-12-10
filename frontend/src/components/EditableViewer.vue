@@ -145,7 +145,7 @@ const emit = defineEmits<{
 // Composables
 const appStore = useAppStore();
 const files = useFilesStore();
-const { linkHref } = useNoteLinks(() => props.path, renderAfresh);
+const { linkHref, followLink } = useNoteLinks(() => props.path, renderAfresh);
 
 // Reactive states
 const useSimpleEditor = useConfigValue('use-simple-editor', false);
@@ -217,8 +217,10 @@ onMounted(async () => {
 
     // Created before the styles below are awaited: the owner may hand over a text to render while
     // they load. Each style is inserted ahead of it, in the order they arrive.
-    renderedContentDiv.value = document.createElement('div');
-    renderedContentDiv.value.setAttribute('class', 'rendered-content flex-grow-1');
+    const renderedContent = document.createElement('div');
+    renderedContent.setAttribute('class', 'rendered-content flex-grow-1');
+    renderedContent.addEventListener('click', followLink);
+    renderedContentDiv.value = renderedContent;
     shadowRoot.value.appendChild(renderedContentDiv.value);
 
     updateRendered();
