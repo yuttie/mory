@@ -49,3 +49,35 @@ test('redirects to the path a note is renamed to, whatever its name', async ({ c
 
     await expect.poll(() => pageLocation(page)).toEqual({ path: `/note/${ODD_PATH}`, search: '', hash: '' });
 });
+
+// A note names the file it links rather than the app's page for it, and the link leads to that page
+// wherever the app is served.
+test.describe('a link in a note', () => {
+    const NOTES = {
+        'linux/notifications.md': [
+            '# Notifications',
+            '',
+            'See [D-Bus](/linux/d-bus.md), [the kernel](kernel.md#h-zen), [the index](../index.md)',
+            'and [a photo](/photos/desk.png).',
+            '',
+        ].join('\n'),
+        'linux/d-bus.md': '# D-Bus\n',
+        'linux/kernel.md': '# Kernel\n\n## Zen\n',
+        'index.md': '# Index\n',
+        'photos/desk.png': 'not really a picture',
+    };
+
+    function link(page: Page, name: string) {
+        return page.locator('.viewer-pane').getByRole('link', { name });
+    }
+
+    test('names the page that shows the file, from the root or from the note', async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.goto('/note/linux/notifications.md');
+
+        await expect(link(page, 'D-Bus')).toHaveAttribute('href', '/note/linux/d-bus.md');
+        await expect(link(page, 'the kernel')).toHaveAttribute('href', '/note/linux/kernel.md#h-zen');
+        await expect(link(page, 'the index')).toHaveAttribute('href', '/note/index.md');
+        await expect(link(page, 'a photo')).toHaveAttribute('href', '/media/photos/desk.png');
+    });
+});

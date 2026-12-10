@@ -218,6 +218,7 @@
             </v-dialog>
             <EditableViewer
                 v-model="text"
+                v-bind:path="notePath"
                 v-bind:language="editorMode"
                 v-bind:editor-visible="editorIsVisible"
                 v-bind:viewer-visible="viewerIsVisible"
