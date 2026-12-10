@@ -751,6 +751,10 @@ named as it is without `.md`: `ideas.md` is the parent of `ideas/draft.md`.
 ends with a UUIDv4, optionally after a readable prefix (`report-<uuid>.md`), and a subtask lives \
 in a directory named by its parent's bare UUID (`.tasks/<uuid>/`). A task named any other way is \
 not in the task tree.
+- A note links another by its path, as GitHub reads one: from the repository's root after a \
+leading slash (`[Draft](/ideas/draft.md)`), and from the linking note's directory without one. \
+Never link the web app's address for a note (`/note/...` or a URL), which depends on where it is \
+served.
 
 Tasks and calendar entries are YAML frontmatter on an ordinary note -- a `task:` block or an \
 `events:` map -- never separate records. Change them with the task tools (create_task, \
