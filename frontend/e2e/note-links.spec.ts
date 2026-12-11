@@ -157,6 +157,61 @@ test.describe('a link in a note', () => {
         await expect(link(page, 'D-Bus')).toHaveAttribute('href', '/note/linux/d-bus.md');
     });
 
+    // A render the listing's arrival replaces may still be waiting for a grammar to load, at its last
+    // chunk. What it then made has the links of before the listing, and the render that replaced it
+    // would take that for its own of every chunk it had yet to reach.
+    test('leads to the view that shows the file from a note still being drawn as the listing arrives', async ({ context, page }) => {
+        const sections = Array.from({ length: 20 }, (_, index) => `## Section ${index}\n\nText.\n`);
+        await mockBackend(context, {
+            'linux/notifications.md': [
+                '# Notifications',
+                '',
+                '[An early photo](/photos/desk.png)',
+                '',
+                ...sections,
+                '## Photos',
+                '',
+                '[A late photo](/photos/desk.png)',
+                '',
+                '## Code',
+                '',
+                '```rust',
+                'fn main() {}',
+                '```',
+                '',
+            ].join('\n'),
+            'photos/desk.png': 'not really a picture',
+        });
+        let list = () => {};
+        const listed = new Promise<void>((resolve) => {
+            list = resolve;
+        });
+        let load = () => {};
+        const loaded = new Promise<void>((resolve) => {
+            load = resolve;
+        });
+        await page.route(`${API_URL}v2/entries**`, async (route) => {
+            await listed;
+            await route.fallback();
+        });
+        // The grammar, as the dev server serves it and as a build names its chunk.
+        await page.route(/\/rust(-[\w-]+)?\.js(\?.*)?$/, async (route) => {
+            await loaded;
+            await route.fallback();
+        });
+        await page.goto('/note/linux/notifications.md');
+        // Drawn down to the last chunk, which waits for its grammar.
+        await expect(link(page, 'A late photo')).toHaveAttribute('href', '/note/photos/desk.png');
+
+        list();
+        // The render that replaces it has started, and has the sections between yet to draw.
+        await expect(link(page, 'An early photo')).toHaveAttribute('href', '/media/photos/desk.png');
+        load();
+
+        await expect(page.locator('.viewer-pane .hljs-keyword').first()).toBeVisible();
+        await expect(link(page, 'A late photo')).toHaveAttribute('href', '/media/photos/desk.png');
+    });
+
     test('leaves a click that asks for another tab, and a link to another site, to the browser', async ({ context, page }) => {
         await mockBackend(context, {
             ...NOTES,
