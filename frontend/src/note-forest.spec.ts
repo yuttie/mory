@@ -10,7 +10,9 @@ import {
     isDirectory,
     isHiddenPath,
     noteBreadcrumbs,
+    noteMoves,
     noteRouteFor,
+    parentNoteOf,
 } from '@/note-forest';
 import type { NoteNode, NoteTreeItem } from '@/note-forest';
 
@@ -324,5 +326,111 @@ describe('canHaveChildNote', () => {
         const child = childNotePath(parent, 'x');
         const forest = buildNoteForest([entry(parent, { mime_type: 'text/plain' }), entry(child)]);
         expect(forest.byId.get(child)?.parent).not.toBe(parent);
+    });
+});
+
+describe('the note above a note', () => {
+    const entries = [
+        entry('projects.md'),
+        entry('projects/plan.md'),
+        entry('loose/draft.md'),
+        entry('photo.jpg', { mime_type: 'image/jpeg' }),
+        entry('photo/caption.md'),
+    ];
+
+    it('is the note covering its directory', () => {
+        expect(parentNoteOf(entries, 'projects/plan.md')).toBe('projects.md');
+    });
+
+    it('is none at the top level, or in a directory no note covers', () => {
+        expect(parentNoteOf(entries, 'projects.md')).toBeNull();
+        expect(parentNoteOf(entries, 'loose/draft.md')).toBeNull();
+        expect(parentNoteOf(entries, 'photo/caption.md')).toBeNull();
+    });
+});
+
+describe('moving a note', () => {
+    const entries = [
+        entry('projects.md'),
+        entry('projects/plan.md'),
+        entry('projects/plan/step.md'),
+        entry('projects/plan/step/detail.md'),
+        entry('projects/plan/figure.png', { mime_type: 'image/png' }),
+        entry('projects/planning.md'),
+        entry('ideas.md'),
+        entry('archive.md'),
+        entry('archive/ideas.md'),
+        entry('stray/note.md'),
+    ];
+
+    it('takes everything under the note along, the note first', () => {
+        expect(noteMoves(entries, 'projects/plan.md', 'ideas.md')).toEqual({
+            moves: [
+                ['projects/plan.md', 'ideas/plan.md'],
+                ['projects/plan/step.md', 'ideas/plan/step.md'],
+                ['projects/plan/step/detail.md', 'ideas/plan/step/detail.md'],
+                ['projects/plan/figure.png', 'ideas/plan/figure.png'],
+            ],
+        });
+    });
+
+    it('moves a note to the top level', () => {
+        expect(noteMoves(entries, 'projects/plan/step.md', null)).toEqual({
+            moves: [
+                ['projects/plan/step.md', 'step.md'],
+                ['projects/plan/step/detail.md', 'step/detail.md'],
+            ],
+        });
+    });
+
+    it('leaves a note with a like name where it is', () => {
+        expect(noteMoves(entries, 'projects/plan.md', null)).toEqual({
+            moves: [
+                ['projects/plan.md', 'plan.md'],
+                ['projects/plan/step.md', 'plan/step.md'],
+                ['projects/plan/step/detail.md', 'plan/step/detail.md'],
+                ['projects/plan/figure.png', 'plan/figure.png'],
+            ],
+        });
+    });
+
+    it('changes nothing for a note already there', () => {
+        expect(noteMoves(entries, 'projects/plan.md', 'projects.md')).toEqual({ moves: [] });
+        expect(noteMoves(entries, 'ideas.md', null)).toEqual({ moves: [] });
+    });
+
+    it('refuses a move under the note itself', () => {
+        expect(noteMoves(entries, 'projects/plan.md', 'projects/plan.md')).toHaveProperty('refusal');
+        expect(noteMoves(entries, 'projects/plan.md', 'projects/plan/step/detail.md')).toHaveProperty('refusal');
+    });
+
+    it('refuses a path already taken', () => {
+        expect(noteMoves(entries, 'ideas.md', 'archive.md')).toEqual({
+            refusal: 'There is already a file at archive/ideas.md.',
+        });
+    });
+
+    it("refuses a directory already where the note's own would go", () => {
+        expect(noteMoves([...entries, entry('deep/stray.md')], 'deep/stray.md', null)).toEqual({
+            refusal: 'There is already a directory at stray.',
+        });
+    });
+
+    it('moves under a note that has no directory yet', () => {
+        expect(noteMoves(entries, 'archive/ideas.md', 'stray/note.md')).toEqual({
+            moves: [['archive/ideas.md', 'stray/note/ideas.md']],
+        });
+    });
+
+    it('refuses a parent that can have no note under it', () => {
+        expect(noteMoves(entries, 'ideas.md', '.mory/tasks.yaml')).toHaveProperty('refusal');
+        expect(noteMoves(entries, 'ideas.md', 'projects/plan/figure.png')).toHaveProperty('refusal');
+    });
+
+    it('moves a file that covers nothing alone', () => {
+        const withImage = [...entries, entry('ideas/plan.png', { mime_type: 'image/png' }), entry('ideas/plan/x.md')];
+        expect(noteMoves(withImage, 'ideas/plan.png', 'archive.md')).toEqual({
+            moves: [['ideas/plan.png', 'archive/plan.png']],
+        });
     });
 });

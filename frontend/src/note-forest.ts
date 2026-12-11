@@ -102,6 +102,70 @@ export function childNotePath(parentPath: string, id: string): string {
     return `${stripExtension(parentPath)}/${id}.md`;
 }
 
+// The note `path` is a child of, as `notePolicy` parents it: the Markdown file covering the
+// directory it is in. `null` for a note at the top level, and for one in a directory no note
+// covers, which has no note above it either.
+export function parentNoteOf(entries: readonly ListEntry2[], path: string): string | null {
+    const cut = path.lastIndexOf('/');
+    if (cut === -1) {
+        return null;
+    }
+    const directory = path.slice(0, cut);
+    const parent = entries.find((entry) => notePolicy.coverOf(entry) === directory);
+    return parent?.path ?? null;
+}
+
+// The renames that make the note at `path` a child of the note at `parent`, or a top-level note
+// for `null`: its own first, then one for each file in the directory it covers, as the children
+// of a note go where it goes. The note keeps its file name. Empty for a note already there.
+//
+// A move that cannot be made says why instead. One onto a path already taken is refused by
+// moried too, but only at the rename that meets it, with the note already half moved. A
+// directory already where the note's own would go is refused as well: nothing would be
+// overwritten, but the note would take the files in it for children, and moving it back would
+// carry them off with it.
+export function noteMoves(
+    entries: readonly ListEntry2[],
+    path: string,
+    parent: string | null,
+): { moves: [string, string][] } | { refusal: string } {
+    const name = nameOf(path);
+    const newPath = parent === null ? name : `${stripExtension(parent)}/${name}`;
+    if (newPath === path) {
+        return { moves: [] };
+    }
+    if (parent !== null && !canHaveChildNote(parent)) {
+        return { refusal: `${parent} cannot have a note under it.` };
+    }
+
+    const own = entries.find((entry) => entry.path === path);
+    // What the note covers, for one that covers anything: an image's directory is not its own.
+    const oldDirectory = own === undefined ? null : notePolicy.coverOf(own);
+    if (parent !== null && (
+        parent === path
+        || (oldDirectory !== null && parent.startsWith(`${oldDirectory}/`))
+    )) {
+        return { refusal: 'A note cannot be moved under itself or a note under it.' };
+    }
+
+    const moves: [string, string][] = [[path, newPath]];
+    if (oldDirectory !== null) {
+        const newDirectory = stripExtension(newPath);
+        if (entries.some((entry) => entry.path.startsWith(`${newDirectory}/`))) {
+            return { refusal: `There is already a directory at ${newDirectory}.` };
+        }
+        for (const entry of entries) {
+            if (entry.path.startsWith(`${oldDirectory}/`)) {
+                moves.push([entry.path, newDirectory + entry.path.slice(oldDirectory.length)]);
+            }
+        }
+    }
+    if (entries.some((entry) => entry.path === newPath)) {
+        return { refusal: `There is already a file at ${newPath}.` };
+    }
+    return { moves };
+}
+
 // Newest first, mixing directories and files. Ties break on the path so that the tree cannot
 // reorder itself between renders.
 export function compareByLatestDesc(a: NoteNode, b: NoteNode): number {
