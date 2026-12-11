@@ -250,7 +250,11 @@
                     </v-list>
                     <template v-if="selectedEvent.note">
                         <v-divider></v-divider>
-                        <div class="mt-3" v-html="selectedEventRenderedNote"></div>
+                        <div
+                            class="mt-3"
+                            v-on:click="followLink"
+                            v-html="selectedEventRenderedNote"
+                        ></div>
                     </template>
                 </v-card-text>
                 <v-card-actions v-if="selectedEvent.source === 'ical'">
@@ -335,6 +339,7 @@ import {
 } from '@/stores/calendars';
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useLocalStorage } from '@/composables/localStorage';
+import { useNoteLinks } from '@/composables/noteLinks';
 import Color from 'color';
 import { parseEventColor } from '@/event-color';
 import dayjs from 'dayjs';
@@ -370,6 +375,7 @@ const errorText = ref('');
 const calendarType = ref<CalendarType>('month');
 const calendarCursor = ref(dayjs().format('YYYY-MM-DD'));
 const selectedEvent = ref<CalendarEvent | null>(null);
+const { linkHref, embedSrc, followLink } = useNoteLinks(() => selectedEvent.value?.notePath);
 const isConverting = ref(false);
 const selectedEventRenderedNote = ref<string | null>(null);
 const selectedElement = ref<Element | undefined>(undefined);
@@ -792,7 +798,9 @@ watch(selectedEvent, async (newValue) => {
         selectedEventRenderedNote.value = null;
     }
     else {
-        const renderedFile = await renderMarkdown(newValue.note, { untrusted: isFromFeed(newValue) });
+        const untrusted = isFromFeed(newValue);
+        // A feed's links and images are someone else's, and name no file of this repository.
+        const renderedFile = await renderMarkdown(newValue.note, untrusted ? { untrusted } : { linkHref, embedSrc });
         const renderedHtml = String(renderedFile);
         selectedEventRenderedNote.value = renderedHtml;
     }

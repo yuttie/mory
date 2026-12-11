@@ -109,6 +109,7 @@ import AiActionMenu from './AiActionMenu.vue';
 import Editor from './Editor.vue';
 import { runAiAction as runAiActionRequest } from '@/api';
 import { useFilesStore } from '@/stores/files';
+import { useNoteLinks } from '@/composables/noteLinks';
 import { fillPrompt, hasInputPlaceholder, loadAiActions, updateAiActions } from '@/ai-actions';
 import type { AiAction } from '@/ai-actions';
 import { useConfigValue } from '@/config';
@@ -120,11 +121,14 @@ import { renderMarkdown } from '@/markdown';
 // Props
 const props = withDefaults(defineProps<{
     modelValue: string;
+    // The repository path of the note the text is, which its links to other files are read from.
+    path?: string;
     language?: string;
     editorVisible: boolean;
     viewerVisible: boolean;
     lockScroll?: boolean;
 }>(), {
+    path: undefined,
     language: 'markdown',
     lockScroll: false,
 });
@@ -141,6 +145,7 @@ const emit = defineEmits<{
 // Composables
 const appStore = useAppStore();
 const files = useFilesStore();
+const { linkHref, embedSrc, followLink } = useNoteLinks(() => props.path, renderAfresh);
 
 // Reactive states
 const useSimpleEditor = useConfigValue('use-simple-editor', false);
@@ -212,8 +217,10 @@ onMounted(async () => {
 
     // Created before the styles below are awaited: the owner may hand over a text to render while
     // they load. Each style is inserted ahead of it, in the order they arrive.
-    renderedContentDiv.value = document.createElement('div');
-    renderedContentDiv.value.setAttribute('class', 'rendered-content flex-grow-1');
+    const renderedContent = document.createElement('div');
+    renderedContent.setAttribute('class', 'rendered-content flex-grow-1');
+    renderedContent.addEventListener('click', followLink);
+    renderedContentDiv.value = renderedContent;
     shadowRoot.value.appendChild(renderedContentDiv.value);
 
     updateRendered();
@@ -489,6 +496,12 @@ async function runAdHocAiAction(prompt: string, preset: { id: string, name: stri
     await executeAiAction({ name: preset?.name, prompt: prompt }, selection);
 }
 
+// Renders the whole text again, the chunks it keeps included, for what they hold to read anew.
+function renderAfresh() {
+    markdownChunks = [];
+    void updateRendered();
+}
+
 function updateRendered(): Promise<void> {
     // Cancel any ongoing chunked rendering
     if (chunkRenderController) {
@@ -542,7 +555,13 @@ async function updateRenderedChunked() {
             let chunkHtml: string;
             if (chunkChanged) {
                 // Render changed chunk
-                const renderedFile = await renderMarkdown(markdownChunkInfo.content);
+                const renderedFile = await renderMarkdown(markdownChunkInfo.content, { linkHref, embedSrc });
+                // Replaced while this chunk rendered, which loading a grammar makes long. What the
+                // chunks keep is then the newer render's: written here, the HTML of a path or a
+                // listing that no longer holds would be taken for that of an unchanged chunk.
+                if (controller.signal.aborted) {
+                    return;
+                }
                 chunkHtml = String(renderedFile);
             } else {
                 // Reuse cached HTML (before line adjustment)
@@ -927,6 +946,9 @@ watch(() => props.modelValue, (value: string) => {
     }
     updateRendered();
 });
+
+// A link is read from the note's directory, so a chunk the text keeps no longer reads as it did.
+watch(() => props.path, renderAfresh);
 
 watch(() => props.viewerVisible, async (newValue: boolean, oldValue: boolean) => {
     if (!oldValue && newValue) {

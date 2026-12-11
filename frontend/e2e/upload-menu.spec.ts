@@ -66,7 +66,8 @@ test('keeps the reason for a refused upload on a phone screen', async ({ context
 });
 
 // A refused file's name is that of another file already there, which a note linking it would show.
-test('copies the name only of a file that was uploaded', async ({ context, page }) => {
+// An uploaded one is at the root, which a note in a directory reaches only after a slash.
+test('copies the path only of a file that was uploaded, from the root', async ({ context, page }) => {
     await mockBackend(context, {});
     await page.addInitScript(() => {
         const copied: string[] = [];
@@ -92,7 +93,7 @@ test('copies the name only of a file that was uploaded', async ({ context, page 
     await uploaded(page, 'new.png').click();
 
     await expect.poll(() => page.evaluate(() => (window as unknown as { copied: string[] }).copied))
-        .toEqual(['new.png']);
+        .toEqual(['/new.png']);
 });
 
 // "Request failed with status code 413" reads as a failure of the app, not of the file.

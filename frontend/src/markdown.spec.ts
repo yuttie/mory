@@ -64,4 +64,44 @@ describe('renderMarkdown', () => {
         const html = String(await renderMarkdown('<span style="color: red">red</span>'));
         expect(html).toContain('<span style="color: red">red</span>');
     });
+
+    it('gives each link the address the caller makes of it', async () => {
+        const linkHref = (href: string) => href.startsWith('/') ? `/app/note${href}` : undefined;
+        const html = String(await renderMarkdown(
+            '[Markdown](/a.md) <a href="/b.md">raw</a> [away](https://example.com/c.md) ![image](/d.png)',
+            { linkHref },
+        ));
+        expect(html).toContain('<a href="/app/note/a.md">Markdown</a>');
+        expect(html).toContain('<a href="/app/note/b.md">raw</a>');
+        expect(html).toContain('<a href="https://example.com/c.md">away</a>');
+        expect(html).toContain('src="/d.png"');
+    });
+
+    it('leaves the links as written for a caller that makes no address of them', async () => {
+        const html = String(await renderMarkdown('[Markdown](/a.md)'));
+        expect(html).toContain('<a href="/a.md">Markdown</a>');
+    });
+
+    it('gives each file the page loads into itself the address the caller makes of it', async () => {
+        const embedSrc = (src: string) => src.startsWith('/') ? `/app/files${src}` : undefined;
+        const html = String(await renderMarkdown([
+            '![Markdown](/a.png) <img src="/b.png"> ![away](https://example.com/c.png) [link](/d.png)',
+            '',
+            '<iframe src="/e.html"></iframe>',
+            '<video poster="/f.png"><source src="/g.mp4"></video>',
+            '<object data="/h.pdf"></object>',
+        ].join('\n'), { embedSrc }));
+        expect(html).toContain('src="/app/files/a.png"');
+        expect(html).toContain('src="/app/files/b.png"');
+        expect(html).toContain('src="https://example.com/c.png"');
+        expect(html).toContain('<a href="/d.png">link</a>');
+        expect(html).toContain('<iframe src="/app/files/e.html">');
+        expect(html).toContain('<video poster="/app/files/f.png"><source src="/app/files/g.mp4"></video>');
+        expect(html).toContain('<object data="/app/files/h.pdf">');
+    });
+
+    it('leaves the images as written for a caller that makes no address of them', async () => {
+        const html = String(await renderMarkdown('![photo](a.png)'));
+        expect(html).toContain('src="a.png"');
+    });
 });
