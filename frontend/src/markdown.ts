@@ -11,15 +11,14 @@ import rehypeSanitize from 'rehype-sanitize';
 import myRehypeEmbedLineNumbers from '@/rehype-embed-line-numbers';
 import myRehypeLazyLoadImages from '@/rehype-lazy-load-images';
 import myRehypeNoReferrer from '@/rehype-no-referrer';
-import rehypeUrlInspector from '@jsdevtools/rehype-url-inspector';
+import myRehypeNoteLinks from '@/rehype-note-links';
 import rehypeSlug from 'rehype-slug';
 import rehypeAutolinkHeadings from 'rehype-autolink-headings';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeStringify from 'rehype-stringify';
 import type { LanguageFn } from 'highlight.js';
 import { hljsLanguageMap } from '@/hljs-language-map';
-import { apiFilesUrl } from '@/api-url';
-import type { VFile } from 'vfile';
+import { VFile } from 'vfile';
 
 /**
  * Feature flags detected from the markdown source. Expensive renderers
@@ -126,15 +125,7 @@ async function buildProcessor(features: PipelineFeatures, untrusted: boolean): P
     .use(untrusted ? [rehypeSanitize, myRehypeNoReferrer] : [])
     .use(myRehypeEmbedLineNumbers)
     .use(myRehypeLazyLoadImages)
-    .use(rehypeUrlInspector, {
-      inspectEach: ({ url, propertyName, node }) => {
-        if (node.tagName === 'img' && propertyName === 'src' && node.properties) {
-          if (!/^(\/|https?:\/\/)/.test(url)) {
-            node.properties[propertyName] = apiFilesUrl + url;
-          }
-        }
-      },
-    })
+    .use(myRehypeNoteLinks)
     .use(rehypeSlug, {
       prefix: 'h-',
     })
@@ -170,6 +161,12 @@ export interface RenderOptions {
   // rendered as written, scripts and all, because the user wrote it; someone else's would run as
   // mory, with the session token in reach.
   untrusted?: boolean;
+  // What each link's `href` becomes, or `undefined` to leave it as written: how a note's links to
+  // the other files of the repository reach the app's pages for them.
+  linkHref?: (href: string) => string | undefined;
+  // What the `src` of each image, frame and the like becomes, or `undefined` to leave it as
+  // written: how a note's images reach the files API.
+  embedSrc?: (src: string) => string | undefined;
 }
 
 export async function renderMarkdown(markdown: string, options: RenderOptions = {}): Promise<VFile> {
@@ -178,6 +175,12 @@ export async function renderMarkdown(markdown: string, options: RenderOptions = 
   // Mermaid draws its diagram in the live page after the sanitizer has run, so someone else's
   // diagram stays the code block it was written as.
   const processor = await getProcessor(untrusted ? { ...features, mermaid: false } : features, untrusted);
-  const file = await processor.process(markdown);
+  const file = await processor.process(new VFile({
+    value: markdown,
+    data: {
+      ...(options.linkHref === undefined ? {} : { linkHref: options.linkHref }),
+      ...(options.embedSrc === undefined ? {} : { embedSrc: options.embedSrc }),
+    },
+  }));
   return file;
 }
