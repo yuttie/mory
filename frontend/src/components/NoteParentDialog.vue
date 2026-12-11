@@ -1,0 +1,248 @@
+<template>
+    <v-dialog
+        v-bind:model-value="modelValue"
+        max-width="600px"
+        v-on:update:model-value="$emit('update:modelValue', $event)"
+    >
+        <v-card>
+            <v-card-title>
+                <span class="text-h5">Move Note</span>
+            </v-card-title>
+            <!-- A column, so that in a window too short for the dialog the list gives up its height
+                 before the buttons go off the bottom. -->
+            <v-card-text class="d-flex flex-column">
+                <div class="flex-shrink-0">
+                    <p>Select the note to put <strong>{{ title }}</strong> under:</p>
+                    <p class="text-caption text-medium-emphasis">
+                        The note keeps its file name, and the notes under it move with it.
+                    </p>
+                </div>
+                <!-- Made anew on each opening, so that it takes the focus each time. -->
+                <v-text-field
+                    v-bind:key="openings"
+                    v-model="search"
+                    label="Search notes"
+                    placeholder="Title or path"
+                    autocomplete="off"
+                    autofocus
+                    clearable
+                    hide-details
+                    density="compact"
+                    v-bind:prepend-inner-icon="mdiMagnify"
+                    class="mb-2 flex-shrink-0"
+                ></v-text-field>
+                <v-list
+                    aria-label="Parent notes"
+                    density="compact"
+                    border
+                    rounded
+                    class="parent-list"
+                >
+                    <!-- No note, so no search leaves it out. -->
+                    <v-list-item
+                        title="Top level (no parent)"
+                        color="primary"
+                        v-bind:prepend-icon="mdiFolderOutline"
+                        v-bind:active="selected === null"
+                        v-bind:aria-current="selected === null ? 'true' : undefined"
+                        v-on:click="selected = null"
+                    ></v-list-item>
+                    <v-divider></v-divider>
+                    <v-list-item
+                        v-for="candidate of shown"
+                        v-bind:key="candidate.path"
+                        v-bind:title="candidate.title"
+                        v-bind:subtitle="candidate.path"
+                        color="primary"
+                        v-bind:prepend-icon="mdiFileDocumentOutline"
+                        v-bind:active="selected === candidate.path"
+                        v-bind:aria-current="selected === candidate.path ? 'true' : undefined"
+                        v-on:click="selected = candidate.path"
+                    >
+                        <template
+                            v-if="candidate.path === currentParent"
+                            v-slot:append
+                        >
+                            <span class="text-caption text-medium-emphasis">Current</span>
+                        </template>
+                    </v-list-item>
+                    <div
+                        v-if="matched.length === 0"
+                        class="text-medium-emphasis px-4 py-2"
+                    >No notes match.</div>
+                    <div
+                        v-else-if="matched.length > shown.length"
+                        class="text-caption text-medium-emphasis px-4 py-2"
+                    >{{ (matched.length - shown.length).toLocaleString() }} more: search to find one.</div>
+                </v-list>
+                <div
+                    v-if="refusal !== null"
+                    role="alert"
+                    class="text-caption text-error mt-2 flex-shrink-0"
+                >{{ refusal }}</div>
+            </v-card-text>
+            <v-card-actions>
+                <!-- A search may leave the note chosen out of the list, and the button acts on it
+                     all the same. -->
+                <span
+                    v-bind:id="chosenId"
+                    class="chosen-parent text-body-2 text-truncate"
+                    v-bind:title="selected ?? 'Top level'"
+                ><span class="text-medium-emphasis">Under:</span> {{ chosenName }}</span>
+                <v-btn
+                    variant="text"
+                    v-on:click="$emit('update:modelValue', false)"
+                >Cancel</v-btn>
+                <!-- Described by the label, or a screen reader would say only what the button does,
+                     not where. -->
+                <v-btn
+                    color="primary"
+                    v-bind:disabled="moves.length === 0"
+                    v-bind:aria-describedby="chosenId"
+                    v-on:click="confirm"
+                >Move Here</v-btn>
+            </v-card-actions>
+        </v-card>
+    </v-dialog>
+</template>
+
+<script lang="ts" setup>
+// Where a note goes in the note tree: under another note, or at the top level.
+//
+// A list to search rather than the tree itself, which the task picker draws: most notes are at
+// the top level, some 1,600 of them, so a tree of them all is a list that long before anything is
+// typed, and the note looked for is found by its title either way.
+
+import { computed, ref, useId, watch } from 'vue';
+
+import { mdiFileDocumentOutline, mdiFolderOutline, mdiMagnify } from '@mdi/js';
+
+import type { ListEntry2 } from '@/api';
+import { canHaveChildNote, noteMoves, parentNoteOf } from '@/note-forest';
+import { stripExtension } from '@/path-forest';
+import { useFilesStore } from '@/stores/files';
+import { compareInstantsDesc } from '@/utils';
+
+interface Candidate {
+    path: string;
+    title: string;
+    // What a search is matched against: the title and the path, in lower case.
+    text: string;
+}
+
+// As many as a search for a word or two leaves, without a row for each note on every key.
+const SHOWN = 50;
+
+const props = defineProps<{
+    modelValue: boolean;
+    // The note being moved.
+    path: string;
+    title: string;
+}>();
+
+const emit = defineEmits<{
+    (e: 'update:modelValue', value: boolean): void;
+    // The renames that make the move, the note's own first.
+    (e: 'move', moves: [string, string][]): void;
+}>();
+
+const files = useFilesStore();
+
+const selected = ref<string | null>(null);
+const search = ref<string | null>('');
+// How many times the dialog has opened.
+const openings = ref(0);
+// The label's, which describes the button.
+const chosenId = useId();
+
+const currentParent = computed<string | null>(() => parentNoteOf(files.entries, props.path));
+
+// The notes the note can go under, the latest changed first: not itself, nor a note under it.
+const candidates = computed<Candidate[]>(() => {
+    // Nothing while the dialog is closed, which would otherwise be worked out on every sync.
+    if (!props.modelValue) {
+        return [];
+    }
+    const own = `${stripExtension(props.path)}/`;
+    return files.entries
+        .filter((entry: ListEntry2) => entry.mime_type === 'text/markdown'
+            && canHaveChildNote(entry.path)
+            && entry.path !== props.path
+            && !entry.path.startsWith(own))
+        // The note it is under now comes first, so the dialog opens with it in sight.
+        .sort((a, b) => Number(b.path === currentParent.value) - Number(a.path === currentParent.value)
+            || compareInstantsDesc(a.time, b.time)
+            || a.path.localeCompare(b.path))
+        .map((entry) => {
+            const title = entry.title ?? entry.path.slice(entry.path.lastIndexOf('/') + 1);
+            return { path: entry.path, title, text: `${title}\n${entry.path}`.toLowerCase() };
+        });
+});
+
+const matched = computed<Candidate[]>(() => {
+    const terms = (search.value ?? '').toLowerCase().split(/\s+/).filter((term) => term !== '');
+    return candidates.value.filter((candidate) => terms.every((term) => candidate.text.includes(term)));
+});
+
+const shown = computed<Candidate[]>(() => matched.value.slice(0, SHOWN));
+
+const chosenName = computed<string>(() => {
+    if (selected.value === null) {
+        return 'Top level';
+    }
+    return candidates.value.find((candidate) => candidate.path === selected.value)?.title ?? selected.value;
+});
+
+const planned = computed(() => noteMoves(files.entries, props.path, selected.value));
+
+// Empty where the note already is, which the dialog opens on, and for a move that cannot be made.
+const moves = computed<[string, string][]>(() => 'moves' in planned.value ? planned.value.moves : []);
+
+const refusal = computed<string | null>(() => 'refusal' in planned.value ? planned.value.refusal : null);
+
+function confirm(): void {
+    if (moves.value.length > 0) {
+        emit('move', moves.value);
+        emit('update:modelValue', false);
+    }
+}
+
+// A parent chosen that leaves the listing while the dialog is open, as a sync may take one, gives
+// way to the top level, so the label and the button say what choosing does.
+watch(candidates, (now) => {
+    if (props.modelValue && selected.value !== null && !now.some((candidate) => candidate.path === selected.value)) {
+        selected.value = null;
+    }
+});
+
+// Start from where the note is now.
+watch(() => props.modelValue, (isOpen) => {
+    if (isOpen) {
+        selected.value = currentParent.value;
+        search.value = '';
+        openings.value += 1;
+    }
+});
+</script>
+
+<style scoped>
+/* Scrolls, rather than push the buttons off a window too short even for the list's least height. */
+.v-card-text {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* Of one height, however few rows a search leaves, or the dialog, centred, would move the field
+   being typed into. Less in a window too short for it, down to a few rows. */
+.parent-list {
+    flex: 0 1 400px;
+    min-height: 120px;
+    overflow-y: auto;
+}
+
+/* Taking the room the buttons leave, and cut short rather than push them out of the dialog. */
+.chosen-parent {
+    flex: 1 1 0;
+    padding-inline: 8px;
+}
+</style>
