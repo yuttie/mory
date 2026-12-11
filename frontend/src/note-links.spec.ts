@@ -33,15 +33,43 @@ describe('linkedFile', () => {
         expect(linkedFile('/100%.md', 'a.md')).toEqual({ path: '100%.md', rest: '' });
     });
 
+    it('reads a name that holds what ends a path only where it is encoded', () => {
+        expect(linkedFile('/name%23draft%3F100%25.md', 'a.md')).toEqual({ path: 'name#draft?100%.md', rest: '' });
+        expect(linkedFile('my%20photo.png#top', 'linux/notifications.md')).toEqual({ path: 'linux/my photo.png', rest: '#top' });
+    });
+
+    it('climbs by a dot segment however it is written, as the browser does', () => {
+        expect(linkedFile('%2E%2E/ideas.md', 'linux/notifications.md')).toEqual({ path: 'ideas.md', rest: '' });
+        expect(linkedFile('%2e%2e/%2e%2e/outside.md', 'linux/notifications.md')).toBeNull();
+    });
+
+    it('names a directory with or without the slash that ends it', () => {
+        expect(linkedFile('/linux/', 'a.md')).toEqual({ path: 'linux', rest: '' });
+        expect(linkedFile('./', 'linux/notifications.md')).toEqual({ path: 'linux', rest: '' });
+        // The root itself is no file.
+        expect(linkedFile('./', 'a.md')).toBeNull();
+    });
+
+    it('takes a backslash for part of a name', () => {
+        // The browser reads one as a slash, so `/\example.com` left as written leads to another
+        // site: as a name it stays in the repository.
+        expect(linkedFile('/\\example.com', 'a.md')).toEqual({ path: '\\example.com', rest: '' });
+        expect(linkedFile('img\\desk.png', 'linux/notifications.md')).toEqual({ path: 'linux/img\\desk.png', rest: '' });
+    });
+
     it.each([
         'https://example.com/a.md',
+        'HTTPS://EXAMPLE.COM/a.md',
         'mailto:someone@example.com',
+        'javascript:alert(1)',
+        'data:image/png;base64,AAAA',
         '//example.com/a.md',
         '#h-section',
         '?mode=edit',
         '',
         '/',
         '../../outside.md',
+        '/../outside.md',
         // A scheme, to the browser as much as to this.
         'post-2022-09-05T11:56.png',
     ])('names no file of the repository by %s', (href) => {
