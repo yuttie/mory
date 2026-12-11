@@ -556,6 +556,12 @@ async function updateRenderedChunked() {
             if (chunkChanged) {
                 // Render changed chunk
                 const renderedFile = await renderMarkdown(markdownChunkInfo.content, { linkHref, embedSrc });
+                // Replaced while this chunk rendered, which loading a grammar makes long. What the
+                // chunks keep is then the newer render's: written here, the HTML of a path or a
+                // listing that no longer holds would be taken for that of an unchanged chunk.
+                if (controller.signal.aborted) {
+                    return;
+                }
                 chunkHtml = String(renderedFile);
             } else {
                 // Reuse cached HTML (before line adjustment)
