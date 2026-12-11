@@ -90,9 +90,15 @@
                     <v-icon-btn
                         v-bind:icon="mdiRenameBox"
                         title="Rename"
-                        class="mr-2"
                         v-bind:disabled="!noteHasUpstream"
                         v-on:click="renameDialogIsVisible = true"
+                    ></v-icon-btn>
+                    <v-icon-btn
+                        v-bind:icon="mdiFileMove"
+                        title="Move"
+                        class="mr-2"
+                        v-bind:disabled="!canMove"
+                        v-on:click="moveDialogIsVisible = true"
                     ></v-icon-btn>
                 </template>
                 <v-menu v-else location="bottom end">
@@ -126,6 +132,12 @@
                             v-bind:prepend-icon="mdiRenameBox"
                             v-bind:disabled="!noteHasUpstream"
                             v-on:click="renameDialogIsVisible = true"
+                        ></v-list-item>
+                        <v-list-item
+                            title="Move"
+                            v-bind:prepend-icon="mdiFileMove"
+                            v-bind:disabled="!canMove"
+                            v-on:click="moveDialogIsVisible = true"
                         ></v-list-item>
                     </v-list>
                 </v-menu>
@@ -166,6 +178,12 @@
                     </v-card-actions>
                 </v-card>
             </v-dialog>
+            <NoteParentDialog
+                v-model="moveDialogIsVisible"
+                v-bind:path="notePath"
+                v-bind:title="title"
+                v-on:move="renameAll"
+            />
             <v-dialog
                 v-model="showConfirmationDialog"
                 max-width="25em"
@@ -415,6 +433,7 @@ import {
     mdiDotsVertical,
     mdiFileDocument,
     mdiFileDocumentEdit,
+    mdiFileMove,
     mdiLock,
     mdiLockOpen,
     mdiPageLayoutSidebarRight,
@@ -429,14 +448,16 @@ import type { RouteLocationNormalized } from 'vue-router';
 import metadataSchema from '@/metadata-schema.json';
 
 import Ajv from 'ajv';
+import axios from 'axios';
 import type { DefinedError } from 'ajv';
 import AppBarContent from '@/components/AppBarContent.vue';
 import EditableViewer from '@/components/EditableViewer.vue';
+import NoteParentDialog from '@/components/NoteParentDialog.vue';
 import { refusalOf } from '@/api';
 import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboard';
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
-import { noteBreadcrumbs } from '@/note-forest';
+import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
 
 const ajv = new Ajv();
 const validateMetadata = ajv.compile(metadataSchema);
@@ -476,6 +497,7 @@ const viewerIsVisible = ref(true);
 const sidebarIsVisible = ref(false);
 const sidebarPanelState = ref(["toc"]);
 const renameDialogIsVisible = ref(false);
+const moveDialogIsVisible = ref(false);
 const newPath = ref(null as null | string);
 const newPathConflicting = ref(true);
 const isLoading = ref(false);
@@ -563,6 +585,10 @@ const renderedTitle = computed(() => {
 });
 
 const title = computed(() => renderedTitle.value ?? notePath.value);
+
+// Only a note the note tree draws has a place in it to change: the application's own directories
+// are laid out as their readers need, the task tree's by the tasks' UUIDs.
+const canMove = computed(() => noteHasUpstream.value && !isHiddenPath(notePath.value));
 
 const breadcrumbs = computed(() => noteBreadcrumbs(
     files.entries,
@@ -1351,47 +1377,53 @@ function onNewPathInput(path: string) {
 
 function rename() {
     const oldPath = notePath.value;
-
     const renamedTo = newPath.value;
     if (renamedTo !== null && renamedTo !== oldPath) {
-        isRenaming.value = true;
-        files.rename(
-            oldPath,
-            renamedTo,
-        ).then(() => {
+        renameAll([[oldPath, renamedTo]]);
+    }
+}
+
+// Renames the note, the first of `renames`, and then the files that go where it goes, as the
+// notes under one moved do. The view follows the note as soon as it is renamed, so a rename
+// after it that fails leaves the view on the note where it now is. `follow` is off for the rest of
+// a move whose note is renamed already.
+async function renameAll(renames: [string, string][], follow = true) {
+    isRenaming.value = true;
+    let done = 0;
+    try {
+        for (const [from, to] of renames) {
+            await files.rename(from, to);
+            done += 1;
+            if (follow && done === 1) {
                 skipNextPathWatch = true;
                 ownNavigation = true;
                 // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
                 void router.replace({
                     name: 'Note',
-                    params: { path: renamedTo.split('/') },
+                    params: { path: to.split('/') },
                 }).finally(() => {
                     ownNavigation = false;
                 });
-                isRenaming.value = false;
-            }).catch(err => {
-                if (err.response) {
-                    if (err.response.status === 401) {
-                        // Unauthorized
-                        emit('tokenExpired', () => {
-                            rename();
-                            focusOrBlurEditor();
-                        });
-                    }
-                    else {
-                        error.value = true;
-                        errorText.value = refusalOf(err) ?? err.toString();
-                        isRenaming.value = false;
-                        throw err;
-                    }
-                }
-                else {
-                    error.value = true;
-                    errorText.value = err.toString();
-                    isRenaming.value = false;
-                    throw err;
-                }
+            }
+        }
+    }
+    catch (err) {
+        if (axios.isAxiosError(err) && err.response?.status === 401) {
+            // Unauthorized: the renames left are made once the reader has logged in again.
+            emit('tokenExpired', () => {
+                void renameAll(renames.slice(done), follow && done === 0);
+                focusOrBlurEditor();
             });
+            return;
+        }
+        error.value = true;
+        const reason = refusalOf(err) ?? String(err);
+        errorText.value = done === 0
+            ? reason
+            : `Moved ${done} of ${renames.length} files, then: ${reason}`;
+    }
+    finally {
+        isRenaming.value = false;
     }
 }
 

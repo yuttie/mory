@@ -1,0 +1,85 @@
+import { expect, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { mockBackend } from './backend';
+
+const NOTES = {
+    'projects.md': '# Projects\n',
+    'projects/plan.md': '# Plan\n',
+    'projects/plan/step.md': '# Step\n',
+    'projects/plan/figure.png': '',
+    'ideas.md': '# Ideas\n',
+    'archive.md': '# Archive\n',
+    'archive/ideas.md': '# Old ideas\n',
+    '.mory/tasks.yaml': '{}\n',
+};
+
+function dialog(page: Page): Locator {
+    return page.getByRole('dialog').filter({ hasText: 'Move Note' });
+}
+
+function parents(page: Page): Locator {
+    return dialog(page).getByRole('list', { name: 'Parent notes' });
+}
+
+async function openMove(page: Page, path: string): Promise<void> {
+    await page.goto(`/note/${path}`);
+    await page.getByRole('button', { name: 'Move', exact: true }).click();
+    await expect(dialog(page)).toBeVisible();
+}
+
+test('moves a note under another, with the files under it', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+
+    // Where the note is now, which moving to would change nothing.
+    await expect(dialog(page).getByText('Under: Projects')).toBeVisible();
+    await expect(dialog(page).getByRole('button', { name: 'Move Here' })).toBeDisabled();
+    // Neither itself nor a note under it, nor a file that is no note.
+    await expect(parents(page).getByText('Plan', { exact: true })).toHaveCount(0);
+    await expect(parents(page).getByText('Step', { exact: true })).toHaveCount(0);
+    await expect(parents(page).getByText('.mory/tasks.yaml')).toHaveCount(0);
+
+    await dialog(page).getByRole('textbox', { name: 'Search notes' }).fill('ideas.md');
+    await parents(page).getByText('Ideas', { exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Move Here' }).click();
+
+    await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
+    await expect.poll(() => repository.renames).toEqual([
+        { from: 'projects/plan.md', to: 'ideas/plan.md' },
+        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
+        { from: 'projects/plan/figure.png', to: 'ideas/plan/figure.png' },
+    ]);
+    await expect(page.getByRole('heading', { name: 'Plan', level: 1 })).toBeVisible();
+});
+
+test('moves a note to the top level', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan/step.md');
+
+    await parents(page).getByText('Top level (no parent)').click();
+    await dialog(page).getByRole('button', { name: 'Move Here' }).click();
+
+    await expect(page).toHaveURL(/\/note\/step\.md$/);
+    await expect.poll(() => repository.renames).toEqual([
+        { from: 'projects/plan/step.md', to: 'step.md' },
+    ]);
+});
+
+test('refuses a move onto a file already there', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await openMove(page, 'ideas.md');
+
+    await parents(page).getByText('Archive', { exact: true }).click();
+
+    await expect(dialog(page).getByRole('alert')).toHaveText('There is already a file at archive/ideas.md.');
+    await expect(dialog(page).getByRole('button', { name: 'Move Here' })).toBeDisabled();
+    expect(repository.renames).toEqual([]);
+});
+
+test('offers no move for a file of the application', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/.mory/tasks.yaml');
+
+    await expect(page.getByRole('button', { name: 'Rename' })).not.toHaveClass(/v-icon-btn--disabled/);
+    await expect(page.getByRole('button', { name: 'Move', exact: true })).toHaveClass(/v-icon-btn--disabled/);
+});
