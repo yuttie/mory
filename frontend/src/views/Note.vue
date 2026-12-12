@@ -90,7 +90,7 @@
                     <v-icon-btn
                         v-bind:icon="mdiRenameBox"
                         title="Rename"
-                        v-bind:disabled="!noteHasUpstream"
+                        v-bind:disabled="!canRename"
                         v-on:click="renameDialogIsVisible = true"
                     ></v-icon-btn>
                     <v-icon-btn
@@ -130,7 +130,7 @@
                         <v-list-item
                             title="Rename"
                             v-bind:prepend-icon="mdiRenameBox"
-                            v-bind:disabled="!noteHasUpstream"
+                            v-bind:disabled="!canRename"
                             v-on:click="renameDialogIsVisible = true"
                         ></v-list-item>
                         <v-list-item
@@ -586,9 +586,14 @@ const renderedTitle = computed(() => {
 
 const title = computed(() => renderedTitle.value ?? notePath.value);
 
+// Not while renames are under way: the note may be at its new path already, and the files that go
+// with it not yet, so a move or rename now would leave them to follow into a directory it no
+// longer covers.
+const canRename = computed(() => noteHasUpstream.value && !isRenaming.value);
+
 // Only a note the note tree draws has a place in it to change: the application's own directories
 // are laid out as their readers need, the task tree's by the tasks' UUIDs.
-const canMove = computed(() => noteHasUpstream.value && !isHiddenPath(notePath.value));
+const canMove = computed(() => canRename.value && !isHiddenPath(notePath.value));
 
 const breadcrumbs = computed(() => noteBreadcrumbs(
     files.entries,
