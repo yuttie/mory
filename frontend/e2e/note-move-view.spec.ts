@@ -1,0 +1,70 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { API_URL, mockBackend } from './backend';
+
+// The Note view's side of a move: where it goes once the note is renamed.
+
+const NOTES = {
+    'projects.md': '# Projects\n',
+    'projects/plan.md': '# Plan\n',
+    'projects/plan/step.md': '# Step\n',
+    'ideas.md': '# Ideas\n',
+};
+
+// Holds the rename to `to` until the function it resolves to is called.
+async function holdRename(page: Page, to: string): Promise<() => void> {
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}notes/${to}`, async (route) => {
+        if (route.request().method() === 'PUT') {
+            await released;
+        }
+        await route.fallback();
+    });
+    return release;
+}
+
+async function moveUnder(page: Page, title: string): Promise<void> {
+    await page.getByRole('button', { name: 'Move', exact: true }).click();
+    const dialog = page.getByRole('dialog').filter({ hasText: 'Move Note' });
+    await dialog.getByRole('list', { name: 'Parent notes' }).getByText(title, { exact: true }).click();
+    await dialog.getByRole('button', { name: 'Move Here' }).click();
+}
+
+test('stays on the note the reader went on to before the note was renamed', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    const release = await holdRename(page, 'ideas/plan.md');
+    await page.goto('/note/projects/plan.md');
+    await expect(page.getByRole('heading', { name: 'Plan', level: 1 })).toBeVisible();
+    await moveUnder(page, 'Ideas');
+
+    await page.getByRole('navigation', { name: 'Note breadcrumbs' }).getByRole('link', { name: 'Projects' }).click();
+    await expect(page).toHaveURL(/\/note\/projects\.md$/);
+    await expect(page.getByRole('heading', { name: 'Projects', level: 1 })).toBeVisible();
+    release();
+
+    await expect.poll(() => repository.renames).toEqual([
+        { from: 'projects/plan.md', to: 'ideas/plan.md' },
+        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
+    ]);
+    // Taken to the moved note, the view would have shown the text of this one at its address.
+    await expect(page).toHaveURL(/\/note\/projects\.md$/);
+    await expect(page.getByRole('heading', { name: 'Projects', level: 1 })).toBeVisible();
+});
+
+test('stays on the page the reader left the note for before it was renamed', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    const release = await holdRename(page, 'ideas/plan.md');
+    await page.goto('/note/projects/plan.md');
+    await expect(page.getByRole('heading', { name: 'Plan', level: 1 })).toBeVisible();
+    await moveUnder(page, 'Ideas');
+
+    await page.getByRole('link', { name: 'Calendar' }).click();
+    await expect(page).toHaveURL(/\/calendar(\/|$)/);
+    release();
+
+    await expect.poll(() => repository.renames.length).toBe(2);
+    await expect(page).toHaveURL(/\/calendar(\/|$)/);
+});
