@@ -18,7 +18,7 @@ function dialog(page: Page): Locator {
 }
 
 function parents(page: Page): Locator {
-    return dialog(page).getByRole('list', { name: 'Parent notes' });
+    return dialog(page).getByRole('listbox', { name: 'Parent notes' });
 }
 
 // What the button beside it moves the note under.
@@ -98,7 +98,7 @@ test('starts from the note it is under once the listing comes', async ({ context
 
     release();
     await expect(chosen(page)).toHaveText('Under: Projects');
-    await expect(dialog(page).locator('.v-list-item--active')).toContainText('projects.md');
+    await expect(parents(page).getByRole('option', { selected: true })).toContainText('projects.md');
     await expect(moveHere(page)).toBeDisabled();
 });
 
@@ -108,7 +108,7 @@ test('moves nothing until the listing has come', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     const release = await holdListing(context);
     await openMove(page, 'projects/plan.md');
-    await expect(parents(page)).toContainText('Listing the notes…');
+    await expect(dialog(page).getByRole('status')).toHaveText('Listing the notes…');
     await parents(page).getByText('Top level (no parent)').click();
     await expect(chosen(page)).toHaveText('Under: Top level');
     await expect(moveHere(page)).toBeDisabled();
@@ -151,7 +151,7 @@ test('moves a note in a directory no note covers only once a parent is chosen', 
     await expect(parents(page).getByText('ideas.md', { exact: true })).toBeVisible();
     await expect(chosen(page)).toHaveText('Under: loose');
     await expect(chosen(page)).toHaveAttribute('title', 'loose/');
-    await expect(dialog(page).locator('.v-list-item--active')).toHaveCount(0);
+    await expect(parents(page).getByRole('option', { selected: true })).toHaveCount(0);
     await expect(moveHere(page)).toBeDisabled();
 
     await parents(page).getByText('Top level (no parent)').click();
@@ -166,13 +166,54 @@ test('marks where the note is, at the top level too', async ({ context, page }) 
     await mockBackend(context, NOTES);
     await openMove(page, 'projects/plan.md');
     await expect(parents(page).getByText('Current')).toHaveCount(1);
-    await expect(parents(page).locator('.v-list-item').filter({ hasText: 'Current' })).toContainText('projects.md');
+    await expect(parents(page).getByRole('option').filter({ hasText: 'Current' })).toContainText('projects.md');
 
     await dialog(page).getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog(page)).toBeHidden();
     await openMove(page, 'ideas.md');
     await expect(parents(page).getByText('Current')).toHaveCount(1);
-    await expect(parents(page).locator('.v-list-item').filter({ hasText: 'Current' })).toContainText('Top level (no parent)');
+    await expect(parents(page).getByRole('option').filter({ hasText: 'Current' })).toContainText('Top level (no parent)');
+});
+
+// One to choose, as a screen reader says it.
+test('offers the parents as options, the one chosen selected', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+    const options = parents(page).getByRole('option');
+    const selected = parents(page).getByRole('option', { selected: true });
+    await expect(options).toHaveCount(5);
+    await expect(selected).toHaveAccessibleName(/^Projects/);
+
+    await parents(page).getByRole('option', { name: /^Ideas / }).click();
+    await expect(selected).toHaveCount(1);
+    await expect(selected).toHaveAccessibleName(/^Ideas/);
+    await dialog(page).getByRole('textbox', { name: 'Search notes' }).fill('nothing like it');
+    await expect(dialog(page).getByRole('status')).toHaveText('No notes match.');
+    await expect(options).toHaveText(['Top level (no parent)']);
+});
+
+test('moves a note with the keyboard alone', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+    await expect(dialog(page).getByRole('textbox', { name: 'Search notes' })).toBeFocused();
+    await expect(chosen(page)).toHaveText('Under: Projects');
+
+    await page.keyboard.press('Tab');
+    await expect(parents(page).getByRole('option', { name: 'Top level (no parent)' })).toBeFocused();
+    // Past the note it is under, which is listed first, to the first of the rest.
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(chosen(page)).toHaveText('Under: Archive');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(moveHere(page)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => repository.renames).toEqual([
+        { from: 'projects/plan.md', to: 'archive/plan.md' },
+        { from: 'projects/plan/step.md', to: 'archive/plan/step.md' },
+        { from: 'projects/plan/figure.png', to: 'archive/plan/figure.png' },
+    ]);
 });
 
 test('refuses a move onto a file already there', async ({ context, page }) => {
