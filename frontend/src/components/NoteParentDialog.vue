@@ -32,57 +32,68 @@
                     class="flex-shrink-0"
                 ></v-text-field>
                 <FilesSyncProgress class="mb-2 flex-shrink-0" />
-                <v-list
-                    aria-label="Parent notes"
-                    density="compact"
-                    border
-                    rounded
-                    class="parent-list"
-                >
-                    <!-- No note, so no search leaves it out. -->
-                    <v-list-item
-                        title="Top level (no parent)"
-                        color="primary"
-                        v-bind:prepend-icon="mdiFolderOutline"
-                        v-bind:active="selected === null"
-                        v-bind:aria-current="selected === null ? 'true' : undefined"
-                        v-on:click="chosen = null"
+                <!-- Bordered and scrolled as one with what is said below the options, which the
+                     listbox holds none of. -->
+                <div class="parent-box border rounded">
+                    <!-- One to choose, as a screen reader says it: each row an option, and the
+                         one the button moves the note under selected. -->
+                    <v-list
+                        role="listbox"
+                        aria-label="Parent notes"
+                        density="compact"
                     >
-                        <template
-                            v-if="here === null"
-                            v-slot:append
+                        <!-- No note, so no search leaves it out. -->
+                        <v-list-item
+                            title="Top level (no parent)"
+                            role="option"
+                            v-bind:aria-selected="selected === null"
+                            color="primary"
+                            v-bind:prepend-icon="mdiFolderOutline"
+                            v-bind:active="selected === null"
+                            v-on:click="chosen = null"
                         >
-                            <span class="text-caption text-medium-emphasis">Current</span>
-                        </template>
-                    </v-list-item>
-                    <v-divider></v-divider>
-                    <v-list-item
-                        v-for="candidate of shown"
-                        v-bind:key="candidate.path"
-                        v-bind:title="candidate.title"
-                        v-bind:subtitle="candidate.path"
-                        color="primary"
-                        v-bind:prepend-icon="mdiFileDocumentOutline"
-                        v-bind:active="selected === candidate.path"
-                        v-bind:aria-current="selected === candidate.path ? 'true' : undefined"
-                        v-on:click="chosen = candidate.path"
-                    >
-                        <template
-                            v-if="candidate.path === here"
-                            v-slot:append
+                            <template
+                                v-if="here === null"
+                                v-slot:append
+                            >
+                                <span class="text-caption text-medium-emphasis">Current</span>
+                            </template>
+                        </v-list-item>
+                        <!-- Drawn alone: a listbox holds nothing but options. -->
+                        <v-divider aria-hidden="true"></v-divider>
+                        <v-list-item
+                            v-for="candidate of shown"
+                            v-bind:key="candidate.path"
+                            v-bind:title="candidate.title"
+                            v-bind:subtitle="candidate.path"
+                            role="option"
+                            v-bind:aria-selected="selected === candidate.path"
+                            color="primary"
+                            v-bind:prepend-icon="mdiFileDocumentOutline"
+                            v-bind:active="selected === candidate.path"
+                            v-on:click="chosen = candidate.path"
                         >
-                            <span class="text-caption text-medium-emphasis">Current</span>
-                        </template>
-                    </v-list-item>
-                    <div
-                        v-if="matched.length === 0"
-                        class="text-medium-emphasis px-4 py-2"
-                    >{{ isListing && candidates.length === 0 ? 'Listing the notes…' : 'No notes match.' }}</div>
-                    <div
-                        v-else-if="matched.length > shown.length"
-                        class="text-caption text-medium-emphasis px-4 py-2"
-                    >{{ (matched.length - shown.length).toLocaleString() }} more: search to find one.</div>
-                </v-list>
+                            <template
+                                v-if="candidate.path === here"
+                                v-slot:append
+                            >
+                                <span class="text-caption text-medium-emphasis">Current</span>
+                            </template>
+                        </v-list-item>
+                    </v-list>
+                    <!-- Outside the listbox, and there before anything is said in it, for a
+                         screen reader to say it when it is. -->
+                    <div role="status">
+                        <div
+                            v-if="matched.length === 0"
+                            class="text-medium-emphasis px-4 pb-2"
+                        >{{ isListing && candidates.length === 0 ? 'Listing the notes…' : 'No notes match.' }}</div>
+                        <div
+                            v-else-if="matched.length > shown.length"
+                            class="text-caption text-medium-emphasis px-4 pb-2"
+                        >{{ (matched.length - shown.length).toLocaleString() }} more: search to find one.</div>
+                    </div>
+                </div>
                 <div
                     v-if="(listingError ?? refusal) !== null"
                     role="alert"
@@ -310,7 +321,7 @@ watch(() => props.modelValue, (isOpen) => {
 
 /* Of one height, however few rows a search leaves, or the dialog, centred, would move the field
    being typed into. Less in a window too short for it, down to a few rows. */
-.parent-list {
+.parent-box {
     flex: 0 1 400px;
     min-height: 120px;
     overflow-y: auto;
