@@ -326,6 +326,26 @@ test('finds a parent by its title or its path', async ({ context, page }) => {
     await expect(paths).toHaveCount(50);
 });
 
+// A search may leave the row of the parent chosen out, and the button moves the note there all the
+// same.
+test('names the parent chosen beside the button, though a search leaves its row out', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+    await parents(page).getByRole('option', { name: /^Ideas / }).click();
+    await dialog(page).getByRole('textbox', { name: 'Search notes' }).fill('archive');
+    await expect(parents(page).getByRole('option', { name: /^Ideas / })).toHaveCount(0);
+    await expect(chosen(page)).toHaveText('Under: Ideas');
+    await expect(chosen(page)).toHaveAttribute('title', 'ideas.md');
+    await expect(moveHere(page)).toHaveAccessibleDescription('Under: Ideas');
+
+    await moveHere(page).click();
+    await expect.poll(() => repository.renames.map(({ to }) => to)).toEqual([
+        'ideas/plan.md',
+        'ideas/plan/step.md',
+        'ideas/plan/figure.png',
+    ]);
+});
+
 test('starts each opening anew, and moves nothing on Cancel', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await openMove(page, 'projects/plan.md');
