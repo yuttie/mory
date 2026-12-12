@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { API_URL, mockBackend } from './backend';
 
-// The Note view's side of a move: where it goes once the note is renamed.
+// The Note view's side of a move: where it goes once the note is renamed, and what it offers while
+// the rest of the renames are under way.
 
 const NOTES = {
     'projects.md': '# Projects\n',
@@ -31,6 +32,11 @@ async function moveUnder(page: Page, title: string): Promise<void> {
     const dialog = page.getByRole('dialog').filter({ hasText: 'Move Note' });
     await dialog.getByRole('list', { name: 'Parent notes' }).getByText(title, { exact: true }).click();
     await dialog.getByRole('button', { name: 'Move Here' }).click();
+}
+
+function isDisabled(button: Locator): Promise<void> {
+    // A disabled `v-icon-btn` says so by its class alone.
+    return expect(button).toHaveClass(/v-icon-btn--disabled/);
 }
 
 test('stays on the note the reader went on to before the note was renamed', async ({ context, page }) => {
@@ -67,4 +73,22 @@ test('stays on the page the reader left the note for before it was renamed', asy
 
     await expect.poll(() => repository.renames.length).toBe(2);
     await expect(page).toHaveURL(/\/calendar(\/|$)/);
+});
+
+test('offers no other move or rename while a move is under way', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    const release = await holdRename(page, 'ideas/plan/step.md');
+    await page.goto('/note/projects/plan.md');
+    await moveUnder(page, 'Ideas');
+
+    // The note is renamed, and the files under it are not yet: moved again now, it would leave
+    // them to come after it into a directory it no longer covers.
+    await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
+    await isDisabled(page.getByRole('button', { name: 'Move', exact: true }));
+    await isDisabled(page.getByRole('button', { name: 'Rename' }));
+    release();
+
+    await expect.poll(() => repository.renames.length).toBe(2);
+    await expect(page.getByRole('button', { name: 'Move', exact: true })).not.toHaveClass(/v-icon-btn--disabled/);
+    await expect(page.getByRole('button', { name: 'Rename' })).not.toHaveClass(/v-icon-btn--disabled/);
 });
