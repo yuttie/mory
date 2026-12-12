@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import type { Locator, Page } from '@playwright/test';
-import { mockBackend } from './backend';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
+import { API_URL, mockBackend } from './backend';
 
 const NOTES = {
     'projects.md': '# Projects\n',
@@ -21,10 +21,32 @@ function parents(page: Page): Locator {
     return dialog(page).getByRole('list', { name: 'Parent notes' });
 }
 
+// What the button beside it moves the note under.
+function chosen(page: Page): Locator {
+    return dialog(page).locator('.chosen-parent');
+}
+
+function moveHere(page: Page): Locator {
+    return dialog(page).getByRole('button', { name: 'Move Here' });
+}
+
 async function openMove(page: Page, path: string): Promise<void> {
     await page.goto(`/note/${path}`);
     await page.getByRole('button', { name: 'Move', exact: true }).click();
     await expect(dialog(page)).toBeVisible();
+}
+
+// Holds every listing until the returned function is called, as a slow network would.
+async function holdListing(context: BrowserContext): Promise<() => void> {
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await context.route(`${API_URL}v2/entries**`, async (route) => {
+        await released;
+        await route.fallback();
+    });
+    return release;
 }
 
 test('moves a note under another, with the files under it', async ({ context, page }) => {
@@ -62,6 +84,40 @@ test('moves a note to the top level', async ({ context, page }) => {
     await expect(page).toHaveURL(/\/note\/step\.md$/);
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan/step.md', to: 'step.md' },
+    ]);
+});
+
+// Opened before the listing has come, as it can be just after the page loads, the dialog knows of
+// no note above the note yet, and must not take it for one at the top level.
+test('starts from the note it is under once the listing comes', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    const release = await holdListing(context);
+    await openMove(page, 'projects/plan.md');
+    await expect(chosen(page)).toHaveText('Under: projects');
+    await expect(moveHere(page)).toBeDisabled();
+
+    release();
+    await expect(chosen(page)).toHaveText('Under: Projects');
+    await expect(dialog(page).locator('.v-list-item--active')).toContainText('projects.md');
+    await expect(moveHere(page)).toBeDisabled();
+});
+
+// The tree draws such a note under its directory, which no row stands for: the top level is
+// somewhere else, for the reader to choose.
+test('moves a note in a directory no note covers only once a parent is chosen', async ({ context, page }) => {
+    const repository = await mockBackend(context, { ...NOTES, 'loose/orphan.md': '# Orphan\n' });
+    await openMove(page, 'loose/orphan.md');
+    await expect(parents(page).getByText('ideas.md', { exact: true })).toBeVisible();
+    await expect(chosen(page)).toHaveText('Under: loose');
+    await expect(chosen(page)).toHaveAttribute('title', 'loose/');
+    await expect(dialog(page).locator('.v-list-item--active')).toHaveCount(0);
+    await expect(moveHere(page)).toBeDisabled();
+
+    await parents(page).getByText('Top level (no parent)').click();
+    await moveHere(page).click();
+    await expect(page).toHaveURL(/\/note\/orphan\.md$/);
+    await expect.poll(() => repository.renames).toEqual([
+        { from: 'loose/orphan.md', to: 'orphan.md' },
     ]);
 });
 
