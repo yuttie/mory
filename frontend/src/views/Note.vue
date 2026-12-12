@@ -1425,9 +1425,11 @@ async function renameAll(renames: [string, string][], follow = true) {
         }
         error.value = true;
         const reason = refusalOf(err) ?? String(err);
+        // Where it stopped, for the reader to move the rest by hand: they are left in a directory
+        // the note no longer covers, which the tree draws apart from it.
         errorText.value = done === 0
             ? reason
-            : `Moved ${done} of ${renames.length} files, then: ${reason}`;
+            : `Moved ${done} of ${renames.length} files, then stopped at ${renames[done][0]}: ${reason}`;
     }
     finally {
         isRenaming.value = false;
