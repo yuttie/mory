@@ -264,8 +264,10 @@ const refusal = computed<string | null>(() => 'refusal' in planned.value ? plann
 // note, as none does before the first sync after a page loads, would move it without them.
 const canMove = computed<boolean>(() => !isListing.value && listingError.value === null && moves.value.length > 0);
 
+// Once, while the dialog is open: Enter pressed again on the button as it closes would start the
+// same renames over, which moried refuses once the first have moved the files.
 function confirm(): void {
-    if (canMove.value) {
+    if (props.modelValue && canMove.value) {
         emit('move', moves.value);
         emit('update:modelValue', false);
     }
