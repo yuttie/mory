@@ -102,6 +102,47 @@ test('starts from the note it is under once the listing comes', async ({ context
     await expect(moveHere(page)).toBeDisabled();
 });
 
+// The renames are worked out from the listing: before it has come, the dialog knows of none of the
+// files under the note, and would move it without them.
+test('moves nothing until the listing has come', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    const release = await holdListing(context);
+    await openMove(page, 'projects/plan.md');
+    await expect(parents(page)).toContainText('Listing the notes…');
+    await parents(page).getByText('Top level (no parent)').click();
+    await expect(chosen(page)).toHaveText('Under: Top level');
+    await expect(moveHere(page)).toBeDisabled();
+
+    release();
+    await moveHere(page).click();
+    await expect.poll(() => repository.renames).toEqual([
+        { from: 'projects/plan.md', to: 'plan.md' },
+        { from: 'projects/plan/step.md', to: 'plan/step.md' },
+        { from: 'projects/plan/figure.png', to: 'plan/figure.png' },
+    ]);
+});
+
+// The page lists the files once as it loads, and the dialog again as it opens.
+test('takes along a note added under it since the page was listed', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/projects/plan.md');
+    await expect(page.getByRole('navigation', { name: 'Note breadcrumbs' }).getByRole('link', { name: 'Projects' })).toBeVisible();
+    // Written as from another device.
+    await page.evaluate(async (url) => {
+        await fetch(url, { method: 'PUT', body: JSON.stringify({ Save: { content: '# Later\n' } }) });
+    }, `${API_URL}notes/projects/plan/later.md`);
+
+    await page.getByRole('button', { name: 'Move', exact: true }).click();
+    await parents(page).getByText('ideas.md', { exact: true }).click();
+    await moveHere(page).click();
+    await expect.poll(() => repository.renames).toEqual([
+        { from: 'projects/plan.md', to: 'ideas/plan.md' },
+        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
+        { from: 'projects/plan/figure.png', to: 'ideas/plan/figure.png' },
+        { from: 'projects/plan/later.md', to: 'ideas/plan/later.md' },
+    ]);
+});
+
 // The tree draws such a note under its directory, which no row stands for: the top level is
 // somewhere else, for the reader to choose.
 test('moves a note in a directory no note covers only once a parent is chosen', async ({ context, page }) => {

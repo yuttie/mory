@@ -29,8 +29,9 @@
                     hide-details
                     density="compact"
                     v-bind:prepend-inner-icon="mdiMagnify"
-                    class="mb-2 flex-shrink-0"
+                    class="flex-shrink-0"
                 ></v-text-field>
+                <FilesSyncProgress class="mb-2 flex-shrink-0" />
                 <v-list
                     aria-label="Parent notes"
                     density="compact"
@@ -69,17 +70,17 @@
                     <div
                         v-if="matched.length === 0"
                         class="text-medium-emphasis px-4 py-2"
-                    >No notes match.</div>
+                    >{{ isListing && candidates.length === 0 ? 'Listing the notes…' : 'No notes match.' }}</div>
                     <div
                         v-else-if="matched.length > shown.length"
                         class="text-caption text-medium-emphasis px-4 py-2"
                     >{{ (matched.length - shown.length).toLocaleString() }} more: search to find one.</div>
                 </v-list>
                 <div
-                    v-if="refusal !== null"
+                    v-if="(listingError ?? refusal) !== null"
                     role="alert"
                     class="text-caption text-error mt-2 flex-shrink-0"
-                >{{ refusal }}</div>
+                >{{ listingError ?? refusal }}</div>
             </v-card-text>
             <v-card-actions>
                 <!-- A search may leave the note chosen out of the list, and the button acts on it
@@ -97,7 +98,7 @@
                      not where. -->
                 <v-btn
                     color="primary"
-                    v-bind:disabled="moves.length === 0"
+                    v-bind:disabled="!canMove"
                     v-bind:aria-describedby="chosenId"
                     v-on:click="confirm"
                 >Move Here</v-btn>
@@ -116,10 +117,13 @@
 import { computed, ref, useId, watch } from 'vue';
 
 import { mdiFileDocumentOutline, mdiFolderOutline, mdiMagnify } from '@mdi/js';
+import axios from 'axios';
 
 import type { ListEntry2 } from '@/api';
+import FilesSyncProgress from '@/components/FilesSyncProgress.vue';
 import { canHaveChildNote, noteMoves, parentNoteOf } from '@/note-forest';
 import { stripExtension } from '@/path-forest';
+import { useAppStore } from '@/stores/app';
 import { useFilesStore } from '@/stores/files';
 import { compareInstantsDesc } from '@/utils';
 
@@ -146,6 +150,7 @@ const emit = defineEmits<{
     (e: 'move', moves: [string, string][]): void;
 }>();
 
+const appStore = useAppStore();
 const files = useFilesStore();
 
 // The parent the reader has chosen: `null` for the top level, and `undefined` until they choose
@@ -158,6 +163,9 @@ const search = ref<string | null>('');
 const openings = ref(0);
 // The label's, which describes the button.
 const chosenId = useId();
+// Whether the listing synced as the dialog opened is still to come, and why it did not.
+const isListing = ref(false);
+const listingError = ref<string | null>(null);
 
 // Where the note is, as a row of the list stands for it: the note it is under, `null` for the top
 // level, and `undefined` for a directory no note covers, which the tree draws it under and no row
@@ -230,11 +238,39 @@ const moves = computed<[string, string][]>(() => 'moves' in planned.value ? plan
 
 const refusal = computed<string | null>(() => 'refusal' in planned.value ? planned.value.refusal : null);
 
+// Only once the listing synced as the dialog opened has come, and not once that sync has failed:
+// the renames are worked out from the listing, and one that does not hold the notes under the
+// note, as none does before the first sync after a page loads, would move it without them.
+const canMove = computed<boolean>(() => !isListing.value && listingError.value === null && moves.value.length > 0);
+
 function confirm(): void {
-    if (moves.value.length > 0) {
+    if (canMove.value) {
         emit('move', moves.value);
         emit('update:modelValue', false);
     }
+}
+
+// As the search palette is synced as it opens, so a note added under this one elsewhere goes with
+// it. A sync that finds nothing changed keeps the listing, so the list has nothing to work out
+// again. Only the latest opening's answer counts.
+function listFiles(opening: number): void {
+    isListing.value = true;
+    listingError.value = null;
+    files.refresh().then(() => {
+        if (opening === openings.value) {
+            isListing.value = false;
+        }
+    }).catch((error) => {
+        if (opening !== openings.value) {
+            return;
+        }
+        if (axios.isAxiosError(error) && error.response?.status === 401) {
+            appStore.invalidateToken(() => listFiles(opening));
+            return;
+        }
+        isListing.value = false;
+        listingError.value = `Could not list the notes: ${error instanceof Error ? error.message : String(error)}`;
+    });
 }
 
 // A parent chosen that leaves the listing while the dialog is open, as a sync may take one, gives
@@ -253,6 +289,7 @@ watch(() => props.modelValue, (isOpen) => {
         chosen.value = undefined;
         search.value = '';
         openings.value += 1;
+        listFiles(openings.value);
     }
 });
 </script>
