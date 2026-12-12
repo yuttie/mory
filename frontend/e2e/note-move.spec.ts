@@ -162,6 +162,19 @@ test('moves a note in a directory no note covers only once a parent is chosen', 
     ]);
 });
 
+test('marks where the note is, at the top level too', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+    await expect(parents(page).getByText('Current')).toHaveCount(1);
+    await expect(parents(page).locator('.v-list-item').filter({ hasText: 'Current' })).toContainText('projects.md');
+
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toBeHidden();
+    await openMove(page, 'ideas.md');
+    await expect(parents(page).getByText('Current')).toHaveCount(1);
+    await expect(parents(page).locator('.v-list-item').filter({ hasText: 'Current' })).toContainText('Top level (no parent)');
+});
+
 test('refuses a move onto a file already there', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await openMove(page, 'ideas.md');
