@@ -12,7 +12,7 @@
                  before the buttons go off the bottom. -->
             <v-card-text class="d-flex flex-column">
                 <div class="flex-shrink-0">
-                    <p>Select the note to put <strong>{{ title }}</strong> under:</p>
+                    <p>Select the note to put <strong>{{ name }}</strong> under:</p>
                     <p class="text-caption text-medium-emphasis">
                         The note keeps its file name, and the notes under it move with it.
                     </p>
@@ -170,6 +170,9 @@ const emit = defineEmits<{
 
 const appStore = useAppStore();
 const files = useFilesStore();
+
+// By its file name where its heading is empty, as the rows name such a note.
+const name = computed<string>(() => props.title || props.path.slice(props.path.lastIndexOf('/') + 1));
 
 // The parent the reader has chosen: `null` for the top level, and `undefined` until they choose
 // one, for the dialog to stand on where the note is. That follows the listing, which may come only
