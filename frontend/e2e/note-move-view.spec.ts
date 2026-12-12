@@ -92,3 +92,16 @@ test('offers no other move or rename while a move is under way', async ({ contex
     await expect(page.getByRole('button', { name: 'Move', exact: true })).not.toHaveClass(/v-icon-btn--disabled/);
     await expect(page.getByRole('button', { name: 'Rename' })).not.toHaveClass(/v-icon-btn--disabled/);
 });
+
+test('says where a move it could not finish stopped', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.route(`${API_URL}notes/ideas/plan/step.md`, async (route) => {
+        await (route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+    });
+    await page.goto('/note/projects/plan.md');
+    await moveUnder(page, 'Ideas');
+
+    await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
+    await expect(page.getByText('Moved 1 of 2 files, then stopped at projects/plan/step.md:')).toBeVisible();
+    expect(repository.renames).toEqual([{ from: 'projects/plan.md', to: 'ideas/plan.md' }]);
+});
