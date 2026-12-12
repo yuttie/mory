@@ -30,7 +30,7 @@ async function holdRename(page: Page, to: string): Promise<() => void> {
 async function moveUnder(page: Page, title: string): Promise<void> {
     await page.getByRole('button', { name: 'Move', exact: true }).click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Move Note' });
-    await dialog.getByRole('list', { name: 'Parent notes' }).getByText(title, { exact: true }).click();
+    await dialog.getByRole('listbox', { name: 'Parent notes' }).getByText(title, { exact: true }).click();
     await dialog.getByRole('button', { name: 'Move Here' }).click();
 }
 
