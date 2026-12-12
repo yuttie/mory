@@ -234,6 +234,11 @@ test('names a note whose heading is empty by its file name', async ({ context, p
     await expect(blank.locator('.v-list-item-title')).toHaveText('blank.md');
     await blank.click();
     await expect(chosen(page)).toHaveText('Under: blank.md');
+
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toBeHidden();
+    await openMove(page, 'blank.md');
+    await expect(dialog(page).getByText('Select the note to put blank.md under:')).toBeVisible();
 });
 
 // Escape gives up a reading being composed, and leaves the dialog open.
