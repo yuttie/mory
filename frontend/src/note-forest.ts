@@ -140,8 +140,12 @@ export function noteMoves(
     }
 
     const own = entries.find((entry) => entry.path === path);
-    // What the note covers, for one that covers anything: an image's directory is not its own.
-    const oldDirectory = own === undefined ? null : notePolicy.coverOf(own);
+    // What the note covers, for one that covers anything: an image's directory is not its own. For
+    // one the listing does not hold yet, as it does not after a first save until it is synced, told
+    // by the extension as `canHaveChildNote` tells it, rather than leave its notes behind.
+    const oldDirectory = own !== undefined ? notePolicy.coverOf(own)
+        : canHaveChildNote(path) ? stripExtension(path)
+        : null;
     if (parent !== null && (
         parent === path
         || (oldDirectory !== null && parent.startsWith(`${oldDirectory}/`))

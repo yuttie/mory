@@ -480,6 +480,15 @@ describe('moving a note', () => {
         expect(noteMoves(entries, 'ideas.md', 'projects/plan/figure.png')).toHaveProperty('refusal');
     });
 
+    // As a note is until the listing is synced after its first save.
+    it('takes along the notes under a note not listed yet', () => {
+        const unlisted = entries.filter((entry) => entry.path !== 'projects/plan.md');
+        expect(noteMoves(unlisted, 'projects/plan.md', 'ideas.md')).toEqual(noteMoves(entries, 'projects/plan.md', 'ideas.md'));
+        expect(noteMoves(unlisted, 'projects/plan.txt', 'ideas.md')).toEqual({
+            moves: [['projects/plan.txt', 'ideas/plan.txt']],
+        });
+    });
+
     it('moves a file that covers nothing alone', () => {
         const withImage = [...entries, entry('ideas/plan.png', { mime_type: 'image/png' }), entry('ideas/plan/x.md')];
         expect(noteMoves(withImage, 'ideas/plan.png', 'archive.md')).toEqual({
