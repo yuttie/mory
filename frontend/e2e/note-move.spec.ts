@@ -251,6 +251,26 @@ test('leaves Escape to an input method while it composes', async ({ context, pag
     await expect(dialog(page)).toBeHidden();
 });
 
+// The button keeps the focus while the dialog closes.
+test('moves once for Enter pressed twice', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    const asked: string[] = [];
+    page.on('request', (request) => {
+        if (request.method() === 'PUT' && request.postData()?.includes('"Rename"')) {
+            asked.push(request.url());
+        }
+    });
+    await openMove(page, 'projects/plan.md');
+    await parents(page).getByRole('option', { name: /^Ideas / }).click();
+    await moveHere(page).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+
+    await expect.poll(() => repository.renames).toHaveLength(3);
+    expect(asked).toHaveLength(3);
+    await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
+});
+
 test('refuses a move onto a file already there', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await openMove(page, 'ideas.md');
