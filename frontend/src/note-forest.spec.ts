@@ -434,6 +434,28 @@ describe('moving a note', () => {
         });
     });
 
+    // Two notes covering one directory, as `a.md` and `a.markdown` do, have its files drawn under
+    // the one listed first.
+    it('takes along only the notes the tree draws under it', () => {
+        const twins = [entry('a.markdown'), entry('a.md'), entry('a/c.md'), entry('p.md')];
+        expect(noteMoves(twins, 'a.md', 'p.md')).toEqual({ moves: [['a.md', 'p/a.md']] });
+        expect(noteMoves(twins, 'a.markdown', 'p.md')).toEqual({
+            moves: [
+                ['a.markdown', 'p/a.markdown'],
+                ['a/c.md', 'p/a/c.md'],
+            ],
+        });
+    });
+
+    it('refuses to bring notes where another note would have them', () => {
+        expect(noteMoves([entry('a.markdown'), entry('x/a.md'), entry('x/a/c.md')], 'x/a.md', null)).toEqual({
+            refusal: 'a.markdown already has a for its notes.',
+        });
+        expect(noteMoves([entry('a.markdown'), entry('x/a.md')], 'x/a.md', null)).toEqual({
+            moves: [['x/a.md', 'a.md']],
+        });
+    });
+
     it('moves a note up out of a directory holding nothing but itself', () => {
         const nested = [entry('t/t.md'), entry('t/t/step.md')];
         expect(noteMoves(nested, 't/t.md', null)).toEqual({
