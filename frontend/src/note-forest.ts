@@ -119,11 +119,11 @@ export function parentNoteOf(entries: readonly ListEntry2[], path: string): stri
 // for `null`: its own first, then one for each file in the directory it covers, as the children
 // of a note go where it goes. The note keeps its file name. Empty for a note already there.
 //
-// A move that cannot be made says why instead. One onto a path already taken is refused by
-// moried too, but only at the rename that meets it, with the note already half moved. A
-// directory already where the note's own would go is refused as well: nothing would be
-// overwritten, but the note would take the files in it for children, and moving it back would
-// carry them off with it.
+// A move that cannot be made says why instead. moried refuses a rename onto a file, onto a
+// directory, or under a file, but only at the rename that meets one, with the note already half
+// moved, so each rename is tried here first against what the ones before it leave. A directory
+// already where the note's own would go is refused as well: nothing would be overwritten, but the
+// note would take the files in it for children, and moving it back would carry them off with it.
 export function noteMoves(
     entries: readonly ListEntry2[],
     path: string,
@@ -149,21 +149,69 @@ export function noteMoves(
     }
 
     const moves: [string, string][] = [[path, newPath]];
-    if (oldDirectory !== null) {
-        const newDirectory = stripExtension(newPath);
-        if (entries.some((entry) => entry.path.startsWith(`${newDirectory}/`))) {
-            return { refusal: `There is already a directory at ${newDirectory}.` };
-        }
+    const newDirectory = oldDirectory === null ? null : stripExtension(newPath);
+    if (oldDirectory !== null && newDirectory !== null) {
         for (const entry of entries) {
             if (entry.path.startsWith(`${oldDirectory}/`)) {
                 moves.push([entry.path, newDirectory + entry.path.slice(oldDirectory.length)]);
             }
         }
     }
-    if (entries.some((entry) => entry.path === newPath)) {
-        return { refusal: `There is already a file at ${newPath}.` };
+    const refusal = refusalOfRenames(entries, moves);
+    if (refusal !== null) {
+        return { refusal };
+    }
+    if (newDirectory !== null) {
+        // What is there already, less what the move takes away: a note moved up out of a directory
+        // holding nothing but itself leaves it to the files it brings.
+        const moving = new Set(moves.map(([from]) => from));
+        if (entries.some((entry) => !moving.has(entry.path) && entry.path.startsWith(`${newDirectory}/`))) {
+            return { refusal: `There is already a directory at ${newDirectory}.` };
+        }
     }
     return { moves };
+}
+
+// Why moried would refuse one of `moves`, made one after another over `entries`, or `null` when it
+// would make them all: as `path_taken` in `backend/src/main.rs`, a file at the path, files under
+// it, or a file at a directory above it. A Git tree cannot hold a file and a directory of one name.
+function refusalOfRenames(entries: readonly ListEntry2[], moves: readonly [string, string][]): string | null {
+    const files = new Set(entries.map((entry) => entry.path));
+    // How many of `files` each directory holds, at any depth.
+    const held = new Map<string, number>();
+    const count = (file: string, by: number): void => {
+        for (const directory of directoriesAbove(file)) {
+            held.set(directory, (held.get(directory) ?? 0) + by);
+        }
+    };
+    files.forEach((file) => count(file, 1));
+    for (const [from, to] of moves) {
+        if (files.delete(from)) {
+            count(from, -1);
+        }
+        if (files.has(to)) {
+            return `There is already a file at ${to}.`;
+        }
+        if ((held.get(to) ?? 0) > 0) {
+            return `There is already a directory at ${to}.`;
+        }
+        const above = directoriesAbove(to).find((directory) => files.has(directory));
+        if (above !== undefined) {
+            return `There is already a file at ${above}, where ${to} needs a directory.`;
+        }
+        files.add(to);
+        count(to, 1);
+    }
+    return null;
+}
+
+// `a/b/c` -> `['a', 'a/b']`.
+function directoriesAbove(path: string): string[] {
+    const directories: string[] = [];
+    for (let cut = path.indexOf('/'); cut !== -1; cut = path.indexOf('/', cut + 1)) {
+        directories.push(path.slice(0, cut));
+    }
+    return directories;
 }
 
 // Newest first, mixing directories and files. Ties break on the path so that the tree cannot

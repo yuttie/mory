@@ -416,6 +416,37 @@ describe('moving a note', () => {
         });
     });
 
+    // A Git tree cannot hold a file and a directory of one name, and moried refuses such a rename
+    // only when it comes to it, with the files before it moved already.
+    it('refuses a file where a directory the move needs would go', () => {
+        const blob = { mime_type: 'application/octet-stream' };
+        expect(noteMoves([...entries, entry('ideas/plan', blob)], 'projects/plan.md', 'ideas.md')).toEqual({
+            refusal: 'There is already a file at ideas/plan, where ideas/plan/step.md needs a directory.',
+        });
+        expect(noteMoves([...entries, entry('ideas', blob)], 'archive/ideas.md', 'ideas.md')).toEqual({
+            refusal: 'There is already a file at ideas, where ideas/ideas.md needs a directory.',
+        });
+    });
+
+    it('refuses a directory where a file the move brings would go', () => {
+        expect(noteMoves([...entries, entry('ideas/plan/figure.png/x.md')], 'projects/plan.md', 'ideas.md')).toEqual({
+            refusal: 'There is already a directory at ideas/plan/figure.png.',
+        });
+    });
+
+    it('moves a note up out of a directory holding nothing but itself', () => {
+        const nested = [entry('t/t.md'), entry('t/t/step.md')];
+        expect(noteMoves(nested, 't/t.md', null)).toEqual({
+            moves: [
+                ['t/t.md', 't.md'],
+                ['t/t/step.md', 't/step.md'],
+            ],
+        });
+        expect(noteMoves([...nested, entry('t/other.md')], 't/t.md', null)).toEqual({
+            refusal: 'There is already a directory at t.',
+        });
+    });
+
     it('moves under a note that has no directory yet', () => {
         expect(noteMoves(entries, 'archive/ideas.md', 'stray/note.md')).toEqual({
             moves: [['archive/ideas.md', 'stray/note/ideas.md']],
