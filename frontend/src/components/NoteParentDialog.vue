@@ -144,7 +144,6 @@ import { canHaveChildNote, noteMoves, parentNoteOf } from '@/note-forest';
 import { stripExtension } from '@/path-forest';
 import { useAppStore } from '@/stores/app';
 import { useFilesStore } from '@/stores/files';
-import { compareInstantsDesc } from '@/utils';
 
 interface Candidate {
     path: string;
@@ -204,16 +203,22 @@ const candidates = computed<Candidate[]>(() => {
         return [];
     }
     const own = `${stripExtension(props.path)}/`;
+    // Read once, as each time is below, rather than at every comparison the sort makes: over 2,900
+    // notes that held the dialog's opening for some 100 ms more at a sixth of a desktop's speed.
+    const parent = here.value;
     return files.entries
         .filter((entry: ListEntry2) => entry.mime_type === 'text/markdown'
             && canHaveChildNote(entry.path)
             && entry.path !== props.path
             && !entry.path.startsWith(own))
-        // The note it is under now comes first, so the dialog opens with it in sight.
-        .sort((a, b) => Number(b.path === here.value) - Number(a.path === here.value)
-            || compareInstantsDesc(a.time, b.time)
-            || a.path.localeCompare(b.path))
-        .map((entry) => {
+        .map((entry) => ({ entry, time: Date.parse(entry.time) }))
+        // The note it is under now comes first, so the dialog opens with it in sight. A time that
+        // does not read goes last, as `compareInstantsDesc` puts it.
+        .sort((a, b) => Number(b.entry.path === parent) - Number(a.entry.path === parent)
+            || Number(Number.isNaN(a.time)) - Number(Number.isNaN(b.time))
+            || (Number.isNaN(a.time) ? 0 : b.time - a.time)
+            || a.entry.path.localeCompare(b.entry.path))
+        .map(({ entry }) => {
             // By its file name where its heading is empty, as `# ` alone leaves it, or the row would
             // have no title and the label would name nothing.
             const title = entry.title || entry.path.slice(entry.path.lastIndexOf('/') + 1);
