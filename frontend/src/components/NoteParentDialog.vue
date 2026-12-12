@@ -213,7 +213,9 @@ const candidates = computed<Candidate[]>(() => {
             || compareInstantsDesc(a.time, b.time)
             || a.path.localeCompare(b.path))
         .map((entry) => {
-            const title = entry.title ?? entry.path.slice(entry.path.lastIndexOf('/') + 1);
+            // By its file name where its heading is empty, as `# ` alone leaves it, or the row would
+            // have no title and the label would name nothing.
+            const title = entry.title || entry.path.slice(entry.path.lastIndexOf('/') + 1);
             return { path: entry.path, title, text: `${title}\n${entry.path}`.toLowerCase() };
         });
 });

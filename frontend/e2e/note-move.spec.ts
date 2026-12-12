@@ -216,6 +216,15 @@ test('moves a note with the keyboard alone', async ({ context, page }) => {
     ]);
 });
 
+test('names a note whose heading is empty by its file name', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'blank.md': '# \n' });
+    await openMove(page, 'projects/plan.md');
+    const blank = parents(page).getByRole('option').filter({ hasText: 'blank.md' });
+    await expect(blank.locator('.v-list-item-title')).toHaveText('blank.md');
+    await blank.click();
+    await expect(chosen(page)).toHaveText('Under: blank.md');
+});
+
 test('refuses a move onto a file already there', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await openMove(page, 'ideas.md');
