@@ -36,6 +36,12 @@ async function openMove(page: Page, path: string): Promise<void> {
     await expect(dialog(page)).toBeVisible();
 }
 
+// Done opening: Vuetify leaves an Escape pressed while its dialog scales in unanswered.
+async function settled(page: Page): Promise<void> {
+    const content = dialog(page).locator('.v-overlay__content');
+    await expect.poll(() => content.evaluate((element) => element.getAnimations().length)).toBe(0);
+}
+
 // Holds every listing until the returned function is called, as a slow network would.
 async function holdListing(context: BrowserContext): Promise<() => void> {
     let release = (): void => undefined;
@@ -223,6 +229,26 @@ test('names a note whose heading is empty by its file name', async ({ context, p
     await expect(blank.locator('.v-list-item-title')).toHaveText('blank.md');
     await blank.click();
     await expect(chosen(page)).toHaveText('Under: blank.md');
+});
+
+// Escape gives up a reading being composed, and leaves the dialog open.
+test('leaves Escape to an input method while it composes', async ({ context, page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Composes through the DevTools protocol, which only Chromium speaks.');
+    await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+    const search = dialog(page).getByRole('textbox', { name: 'Search notes' });
+    await expect(search).toBeFocused();
+    await settled(page);
+    const devtools = await context.newCDPSession(page);
+    await devtools.send('Input.imeSetComposition', { text: 'あい', selectionStart: 2, selectionEnd: 2 });
+    await expect(search).toHaveValue('あい');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.v-overlay--active[role="dialog"]')).toHaveCount(1);
+    await expect(search).toBeFocused();
+
+    await devtools.send('Input.insertText', { text: 'ideas' });
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toBeHidden();
 });
 
 test('refuses a move onto a file already there', async ({ context, page }) => {

@@ -30,6 +30,7 @@
                     density="compact"
                     v-bind:prepend-inner-icon="mdiMagnify"
                     class="flex-shrink-0"
+                    v-on:keydown="onSearchKeydown"
                 ></v-text-field>
                 <FilesSyncProgress class="mb-2 flex-shrink-0" />
                 <!-- Bordered and scrolled as one with what is said below the options, which the
@@ -267,6 +268,14 @@ function confirm(): void {
     if (canMove.value) {
         emit('move', moves.value);
         emit('update:modelValue', false);
+    }
+}
+
+// Escape gives up a word an input method composes, and is kept from Vuetify, which would close the
+// dialog with it, and the search with it.
+function onSearchKeydown(event: KeyboardEvent): void {
+    if (event.isComposing && event.key === 'Escape') {
+        event.stopPropagation();
     }
 }
 
