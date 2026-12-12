@@ -47,7 +47,14 @@
                         v-bind:active="selected === null"
                         v-bind:aria-current="selected === null ? 'true' : undefined"
                         v-on:click="chosen = null"
-                    ></v-list-item>
+                    >
+                        <template
+                            v-if="here === null"
+                            v-slot:append
+                        >
+                            <span class="text-caption text-medium-emphasis">Current</span>
+                        </template>
+                    </v-list-item>
                     <v-divider></v-divider>
                     <v-list-item
                         v-for="candidate of shown"
