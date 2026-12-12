@@ -1394,7 +1394,9 @@ async function renameAll(renames: [string, string][], follow = true) {
         for (const [from, to] of renames) {
             await files.rename(from, to);
             done += 1;
-            if (follow && done === 1) {
+            // Only from the note itself: a reader who has gone on to another while the rename was
+            // under way has its text in the view now, which would be shown as the renamed note's.
+            if (follow && done === 1 && notePath.value === from) {
                 skipNextPathWatch = true;
                 ownNavigation = true;
                 // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
