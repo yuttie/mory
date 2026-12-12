@@ -271,6 +271,25 @@ test('moves once for Enter pressed twice', async ({ context, page }) => {
     await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
 });
 
+// The view opens the dialog without making the button its activator, which Vuetify would give the
+// focus back to.
+test('gives the focus back to the button it was opened with', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+    const move = page.getByRole('button', { name: 'Move', exact: true });
+    await expect(dialog(page).getByRole('textbox', { name: 'Search notes' })).toBeFocused();
+    await settled(page);
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toBeHidden();
+    await expect(move).toBeFocused();
+
+    await move.press('Enter');
+    await expect(dialog(page).getByRole('textbox', { name: 'Search notes' })).toBeFocused();
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(move).toBeFocused();
+});
+
 test('refuses a move onto a file already there', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await openMove(page, 'ideas.md');
