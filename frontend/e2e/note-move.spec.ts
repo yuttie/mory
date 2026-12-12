@@ -60,16 +60,21 @@ test('moves a note under another, with the files under it', async ({ context, pa
     await openMove(page, 'projects/plan.md');
 
     // Where the note is now, which moving to would change nothing.
-    await expect(dialog(page).getByText('Under: Projects')).toBeVisible();
-    await expect(dialog(page).getByRole('button', { name: 'Move Here' })).toBeDisabled();
-    // Neither itself nor a note under it, nor a file that is no note.
-    await expect(parents(page).getByText('Plan', { exact: true })).toHaveCount(0);
-    await expect(parents(page).getByText('Step', { exact: true })).toHaveCount(0);
-    await expect(parents(page).getByText('.mory/tasks.yaml')).toHaveCount(0);
+    await expect(chosen(page)).toHaveText('Under: Projects');
+    await expect(moveHere(page)).toBeDisabled();
+    // Neither itself nor a note under it, nor a file that is no note, nor one of the application's:
+    // the note it is under first, and the rest as they come.
+    await expect(parents(page).getByRole('option')).toHaveText([
+        'Top level (no parent)',
+        /^Projects\s*projects\.md\s*Current$/,
+        /^Archive\s*archive\.md$/,
+        /^Old ideas\s*archive\/ideas\.md$/,
+        /^Ideas\s*ideas\.md$/,
+    ]);
 
     await dialog(page).getByRole('textbox', { name: 'Search notes' }).fill('ideas.md');
     await parents(page).getByText('Ideas', { exact: true }).click();
-    await dialog(page).getByRole('button', { name: 'Move Here' }).click();
+    await moveHere(page).click();
 
     await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
     await expect.poll(() => repository.renames).toEqual([
@@ -85,7 +90,7 @@ test('moves a note to the top level', async ({ context, page }) => {
     await openMove(page, 'projects/plan/step.md');
 
     await parents(page).getByText('Top level (no parent)').click();
-    await dialog(page).getByRole('button', { name: 'Move Here' }).click();
+    await moveHere(page).click();
 
     await expect(page).toHaveURL(/\/note\/step\.md$/);
     await expect.poll(() => repository.renames).toEqual([
@@ -290,6 +295,48 @@ test('gives the focus back to the button it was opened with', async ({ context, 
     await expect(move).toBeFocused();
 });
 
+// The latest changed first, found by the words of its title or its path, and no more of them drawn
+// than a search for a word or two leaves.
+test('finds a parent by its title or its path', async ({ context, page }) => {
+    const many = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`many/${i}.md`, `# Many ${i}\n`]));
+    const times = Object.fromEntries(Array.from(
+        { length: 60 },
+        (_, i) => [`many/${i}.md`, `2026-10-01T09:${String(59 - i).padStart(2, '0')}:00+00:00`],
+    ));
+    await mockBackend(context, { ...NOTES, ...many }, { times });
+    await openMove(page, 'ideas.md');
+    const paths = parents(page).getByRole('option').locator('.v-list-item-subtitle');
+    await expect(paths).toHaveCount(50);
+    await expect(paths.first()).toHaveText('many/0.md');
+    await expect(paths.last()).toHaveText('many/49.md');
+    await expect(dialog(page).getByRole('status')).toHaveText('15 more: search to find one.');
+
+    const search = dialog(page).getByRole('textbox', { name: 'Search notes' });
+    await search.fill('many 7');
+    await expect(paths).toHaveText(['many/7.md', 'many/17.md', 'many/27.md', 'many/37.md', 'many/47.md', 'many/57.md']);
+    await expect(dialog(page).getByRole('status')).toHaveText('');
+    await search.fill('archive/');
+    await expect(paths).toHaveText(['archive/ideas.md']);
+    await dialog(page).getByRole('button', { name: 'Clear Search notes' }).click();
+    await expect(paths).toHaveCount(50);
+});
+
+test('starts each opening anew, and moves nothing on Cancel', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+    await dialog(page).getByRole('textbox', { name: 'Search notes' }).fill('ideas');
+    await parents(page).getByRole('option', { name: /^Ideas / }).click();
+    await expect(chosen(page)).toHaveText('Under: Ideas');
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toBeHidden();
+
+    await page.getByRole('button', { name: 'Move', exact: true }).click();
+    await expect(dialog(page).getByRole('textbox', { name: 'Search notes' })).toHaveValue('');
+    await expect(chosen(page)).toHaveText('Under: Projects');
+    await expect(moveHere(page)).toBeDisabled();
+    expect(repository.renames).toEqual([]);
+});
+
 test('refuses a move onto a file already there', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await openMove(page, 'ideas.md');
@@ -297,7 +344,8 @@ test('refuses a move onto a file already there', async ({ context, page }) => {
     await parents(page).getByText('Archive', { exact: true }).click();
 
     await expect(dialog(page).getByRole('alert')).toHaveText('There is already a file at archive/ideas.md.');
-    await expect(dialog(page).getByRole('button', { name: 'Move Here' })).toBeDisabled();
+    await expect(chosen(page)).toHaveText('Under: Archive');
+    await expect(moveHere(page)).toBeDisabled();
     expect(repository.renames).toEqual([]);
 });
 
