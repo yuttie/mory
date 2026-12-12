@@ -133,7 +133,7 @@
 // the top level, some 1,600 of them, so a tree of them all is a list that long before anything is
 // typed, and the note looked for is found by its title either way.
 
-import { computed, ref, useId, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 
 import { mdiFileDocumentOutline, mdiFolderOutline, mdiMagnify } from '@mdi/js';
 import axios from 'axios';
@@ -314,14 +314,29 @@ watch(candidates, (now) => {
     }
 });
 
+// Where the focus was as the dialog opened, to give back as it closes, as Vuetify gives it back to
+// an activator: the view opens this one from a button or a menu without making either one, and
+// the focus would otherwise go to the page, from where Tab starts again at its top.
+let returnFocusTo: HTMLElement | null = null;
+
 // Start from where the note is now.
-watch(() => props.modelValue, (isOpen) => {
+watch(() => props.modelValue, async (isOpen) => {
     if (isOpen) {
+        returnFocusTo = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? document.activeElement
+            : null;
         chosen.value = undefined;
         search.value = '';
         openings.value += 1;
         listFiles(openings.value);
+        return;
     }
+    // Once the dialog has let the focus go. Not to a menu item, which has gone with its menu.
+    await nextTick();
+    if (returnFocusTo?.isConnected) {
+        returnFocusTo.focus({ preventScroll: true });
+    }
+    returnFocusTo = null;
 });
 </script>
 
