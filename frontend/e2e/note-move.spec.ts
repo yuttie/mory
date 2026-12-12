@@ -342,6 +342,31 @@ test('starts each opening anew, and moves nothing on Cancel', async ({ context, 
     expect(repository.renames).toEqual([]);
 });
 
+// What the dialog draws at each frame from Cancel until it has gone: its rows, and the label.
+test('scales out with the rows it had', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await openMove(page, 'projects/plan.md');
+    await expect(chosen(page)).toHaveText('Under: Projects');
+    await settled(page);
+    await page.evaluate(() => {
+        const drawn: string[] = [];
+        (window as unknown as { drawn: string[] }).drawn = drawn;
+        const record = (): void => {
+            const options = [...document.querySelectorAll('[role="listbox"][aria-label="Parent notes"] [role="option"]')];
+            const label = document.querySelector('.chosen-parent')?.textContent ?? '';
+            drawn.push(options.length === 0 ? 'gone' : `${options.length} options, ${label}`);
+            if (options.length > 0) {
+                requestAnimationFrame(record);
+            }
+        };
+        requestAnimationFrame(record);
+    });
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page)).toBeHidden();
+    const drawn = await page.evaluate(() => (window as unknown as { drawn: string[] }).drawn);
+    expect([...new Set(drawn)]).toEqual(['5 options, Under: Projects', 'gone']);
+});
+
 test('refuses a move onto a file already there', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await openMove(page, 'ideas.md');

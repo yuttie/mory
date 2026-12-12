@@ -3,6 +3,7 @@
         v-bind:model-value="modelValue"
         max-width="600px"
         v-on:update:model-value="$emit('update:modelValue', $event)"
+        v-on:after-leave="isDrawn = false"
     >
         <v-card>
             <v-card-title>
@@ -184,6 +185,9 @@ const search = ref<string | null>('');
 const openings = ref(0);
 // The label's, which describes the button.
 const chosenId = useId();
+// Whether the dialog is drawn: from its opening until it has finished scaling out, which it does
+// with the rows it had rather than with none.
+const isDrawn = ref(false);
 // Whether the listing synced as the dialog opened is still to come, and why it did not.
 const isListing = ref(false);
 const listingError = ref<string | null>(null);
@@ -201,8 +205,8 @@ const selected = computed<string | null | undefined>(() => (chosen.value === und
 
 // The notes the note can go under, the latest changed first: not itself, nor a note under it.
 const candidates = computed<Candidate[]>(() => {
-    // Nothing while the dialog is closed, which would otherwise be worked out on every sync.
-    if (!props.modelValue) {
+    // Nothing while the dialog is not drawn, which would otherwise be worked out on every sync.
+    if (!isDrawn.value) {
         return [];
     }
     const own = `${stripExtension(props.path)}/`;
@@ -333,6 +337,7 @@ watch(() => props.modelValue, async (isOpen) => {
         returnFocusTo = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
             ? document.activeElement
             : null;
+        isDrawn.value = true;
         chosen.value = undefined;
         search.value = '';
         openings.value += 1;
