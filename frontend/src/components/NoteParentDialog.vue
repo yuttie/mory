@@ -45,7 +45,7 @@
                         v-bind:prepend-icon="mdiFolderOutline"
                         v-bind:active="selected === null"
                         v-bind:aria-current="selected === null ? 'true' : undefined"
-                        v-on:click="selected = null"
+                        v-on:click="chosen = null"
                     ></v-list-item>
                     <v-divider></v-divider>
                     <v-list-item
@@ -57,10 +57,10 @@
                         v-bind:prepend-icon="mdiFileDocumentOutline"
                         v-bind:active="selected === candidate.path"
                         v-bind:aria-current="selected === candidate.path ? 'true' : undefined"
-                        v-on:click="selected = candidate.path"
+                        v-on:click="chosen = candidate.path"
                     >
                         <template
-                            v-if="candidate.path === currentParent"
+                            v-if="candidate.path === here"
                             v-slot:append
                         >
                             <span class="text-caption text-medium-emphasis">Current</span>
@@ -87,7 +87,7 @@
                 <span
                     v-bind:id="chosenId"
                     class="chosen-parent text-body-2 text-truncate"
-                    v-bind:title="selected ?? 'Top level'"
+                    v-bind:title="chosenPlace"
                 ><span class="text-medium-emphasis">Under:</span> {{ chosenName }}</span>
                 <v-btn
                     variant="text"
@@ -148,14 +148,27 @@ const emit = defineEmits<{
 
 const files = useFilesStore();
 
-const selected = ref<string | null>(null);
+// The parent the reader has chosen: `null` for the top level, and `undefined` until they choose
+// one, for the dialog to stand on where the note is. That follows the listing, which may come only
+// after the dialog has opened, as it does just after a page loads: copied as the dialog opened, it
+// would have put every note at the top level, and kept it there with the button enabled.
+const chosen = ref<string | null | undefined>(undefined);
 const search = ref<string | null>('');
 // How many times the dialog has opened.
 const openings = ref(0);
 // The label's, which describes the button.
 const chosenId = useId();
 
-const currentParent = computed<string | null>(() => parentNoteOf(files.entries, props.path));
+// Where the note is, as a row of the list stands for it: the note it is under, `null` for the top
+// level, and `undefined` for a directory no note covers, which the tree draws it under and no row
+// stands for. Choosing the top level moves it out of there.
+const here = computed<string | null | undefined>(() => {
+    const parent = parentNoteOf(files.entries, props.path);
+    return parent === null && props.path.includes('/') ? undefined : parent;
+});
+
+// The row the dialog stands on, and where Move Here puts the note.
+const selected = computed<string | null | undefined>(() => (chosen.value === undefined ? here.value : chosen.value));
 
 // The notes the note can go under, the latest changed first: not itself, nor a note under it.
 const candidates = computed<Candidate[]>(() => {
@@ -170,7 +183,7 @@ const candidates = computed<Candidate[]>(() => {
             && entry.path !== props.path
             && !entry.path.startsWith(own))
         // The note it is under now comes first, so the dialog opens with it in sight.
-        .sort((a, b) => Number(b.path === currentParent.value) - Number(a.path === currentParent.value)
+        .sort((a, b) => Number(b.path === here.value) - Number(a.path === here.value)
             || compareInstantsDesc(a.time, b.time)
             || a.path.localeCompare(b.path))
         .map((entry) => {
@@ -186,14 +199,31 @@ const matched = computed<Candidate[]>(() => {
 
 const shown = computed<Candidate[]>(() => matched.value.slice(0, SHOWN));
 
+// The directory the note is in, for one no note covers.
+const directory = computed<string>(() => props.path.slice(0, Math.max(props.path.lastIndexOf('/'), 0)));
+
 const chosenName = computed<string>(() => {
+    if (selected.value === undefined) {
+        // As the tree names the directory.
+        return directory.value.slice(directory.value.lastIndexOf('/') + 1);
+    }
     if (selected.value === null) {
         return 'Top level';
     }
     return candidates.value.find((candidate) => candidate.path === selected.value)?.title ?? selected.value;
 });
 
-const planned = computed(() => noteMoves(files.entries, props.path, selected.value));
+// Where it is, as notes in different places may share a title.
+const chosenPlace = computed<string>(() => {
+    if (selected.value === undefined) {
+        return `${directory.value}/`;
+    }
+    return selected.value ?? 'Top level';
+});
+
+const planned = computed<ReturnType<typeof noteMoves>>(() => (
+    selected.value === undefined ? { moves: [] } : noteMoves(files.entries, props.path, selected.value)
+));
 
 // Empty where the note already is, which the dialog opens on, and for a move that cannot be made.
 const moves = computed<[string, string][]>(() => 'moves' in planned.value ? planned.value.moves : []);
@@ -208,17 +238,19 @@ function confirm(): void {
 }
 
 // A parent chosen that leaves the listing while the dialog is open, as a sync may take one, gives
-// way to the top level, so the label and the button say what choosing does.
+// way to where the note is, so the label and the button say what choosing does. Not to the top
+// level, as the task picker gives way to the root: that would move the note where the reader never
+// chose, at the press of a button they had seen enabled.
 watch(candidates, (now) => {
-    if (props.modelValue && selected.value !== null && !now.some((candidate) => candidate.path === selected.value)) {
-        selected.value = null;
+    if (typeof chosen.value === 'string' && !now.some((candidate) => candidate.path === chosen.value)) {
+        chosen.value = undefined;
     }
 });
 
 // Start from where the note is now.
 watch(() => props.modelValue, (isOpen) => {
     if (isOpen) {
-        selected.value = currentParent.value;
+        chosen.value = undefined;
         search.value = '';
         openings.value += 1;
     }
