@@ -103,8 +103,9 @@ export function childNotePath(parentPath: string, id: string): string {
 }
 
 // The note `path` is a child of, as `notePolicy` parents it: the Markdown file covering the
-// directory it is in. `null` for a note at the top level, and for one in a directory no note
-// covers, which has no note above it either.
+// directory it is in, the first listed where two do, as the tree takes it. `null` for a note at
+// the top level, and for one in a directory no note covers, which the tree draws under that
+// directory rather than under a note.
 export function parentNoteOf(entries: readonly ListEntry2[], path: string): string | null {
     const cut = path.lastIndexOf('/');
     if (cut === -1) {
@@ -150,7 +151,11 @@ export function noteMoves(
 
     const moves: [string, string][] = [[path, newPath]];
     const newDirectory = oldDirectory === null ? null : stripExtension(newPath);
-    if (oldDirectory !== null && newDirectory !== null) {
+    // Its notes are the files in its directory, unless another note covers that too and is listed
+    // first, which the tree then draws them under, as `buildPathForest` takes the first.
+    const carries = oldDirectory !== null
+        && entries.find((entry) => notePolicy.coverOf(entry) === oldDirectory) === own;
+    if (carries && oldDirectory !== null && newDirectory !== null) {
         for (const entry of entries) {
             if (entry.path.startsWith(`${oldDirectory}/`)) {
                 moves.push([entry.path, newDirectory + entry.path.slice(oldDirectory.length)]);
@@ -167,6 +172,14 @@ export function noteMoves(
         const moving = new Set(moves.map(([from]) => from));
         if (entries.some((entry) => !moving.has(entry.path) && entry.path.startsWith(`${newDirectory}/`))) {
             return { refusal: `There is already a directory at ${newDirectory}.` };
+        }
+        // Nor to a directory another note covers already: the tree would draw them under whichever
+        // of the two is listed first, which no reader chooses.
+        const rival = moves.length > 1
+            ? entries.find((entry) => notePolicy.coverOf(entry) === newDirectory)
+            : undefined;
+        if (rival !== undefined) {
+            return { refusal: `${rival.path} already has ${newDirectory} for its notes.` };
         }
     }
     return { moves };
