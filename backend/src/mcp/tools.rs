@@ -133,6 +133,10 @@ struct ReadOutput {
     /// limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     truncated_at_bytes: Option<usize>,
+    /// Which version of the note `content` is, for `update_note` to replace that one and no
+    /// other. Left out of a note cut short, which `update_note` does not replace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
 }
 
 pub async fn read_note(state: &AppState, args: ReadArgs) -> Result<CallToolResult, ErrorData> {
@@ -141,7 +145,7 @@ pub async fn read_note(state: &AppState, args: ReadArgs) -> Result<CallToolResul
         return Ok(tool_error("A path is required."));
     }
 
-    let Some((_, bytes)) = crate::find_entry_blob(state, path).await else {
+    let Some((blob, bytes)) = crate::find_entry_blob(state, path).await else {
         return Ok(tool_error(format!(
             "No file at {path:?}. Paths are exact and relative to the repository root; \
              use search_notes to find one.",
@@ -162,6 +166,7 @@ pub async fn read_note(state: &AppState, args: ReadArgs) -> Result<CallToolResul
         path: path.to_owned(),
         content,
         truncated_at_bytes,
+        version: (!truncated).then(|| blob.to_string()),
     })
 }
 
@@ -1151,6 +1156,25 @@ pub fn writable_path(path: &str) -> Result<String, String> {
     Ok(path)
 }
 
+/// What `create_note` and `update_note` answer with: a `WriteOutput`, and the version of the note
+/// they left, for the next `update_note` of it to name without reading it back first.
+#[derive(Debug, Serialize)]
+struct NoteWritten {
+    path: String,
+    commit: String,
+    message: String,
+    version: String,
+}
+
+impl NoteWritten {
+    fn new(path: String, commit: git2::Oid, message: String, content: &[u8]) -> Result<Self, ErrorData> {
+        // The blob's ID, which is what `read_note` gives as a note's version.
+        let version = git2::Oid::hash_object(git2::ObjectType::Blob, content)
+            .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+        Ok(Self { path, commit: commit.to_string(), message, version: version.to_string() })
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct WriteOutput {
     pub path: String,
@@ -1278,11 +1302,7 @@ pub async fn create_note(
     }
 
     match state.save_note_checked(&path, args.content.as_bytes(), &args.message, "absent").await {
-        Ok(Some(commit)) => json_result(&WriteOutput {
-            path,
-            commit: commit.to_string(),
-            message: args.message,
-        }),
+        Ok(Some(commit)) => json_result(&NoteWritten::new(path, commit, args.message, args.content.as_bytes())?),
         Ok(None) => Ok(tool_error(format!(
             "{path:?} was created while this call was being made. Use update_note to replace its \
              content.",
@@ -1301,6 +1321,10 @@ pub struct UpdateNoteArgs {
     /// The full Markdown source that replaces it, frontmatter included. This is not a patch:
     /// read the note first and send back the whole file.
     pub content: String,
+    /// The `version` read_note gave with the content this replaces, or the one create_note or
+    /// update_note gave when it last wrote the note. A note that has changed since is not
+    /// replaced.
+    pub version: String,
     /// The commit message. Say what changed and why.
     pub message: String,
 }
@@ -1335,12 +1359,18 @@ pub async fn update_note(
         };
     }
 
-    match state.save_note(&path, args.content.as_bytes(), &args.message).await {
-        Ok(commit) => json_result(&WriteOutput {
-            path,
-            commit: commit.to_string(),
-            message: args.message,
-        }),
+    // Only over the version the caller read. This replaces the whole file, so over any other it
+    // would take back whatever had been saved since -- in the web app, by another tool -- without
+    // either side being told. The version is the blob's ID, as an ETag spells one.
+    let expected = format!("\"{}\"", args.version.trim().trim_matches('"'));
+    match state.save_note_checked(&path, args.content.as_bytes(), &args.message, &expected).await {
+        Ok(Some(commit)) => json_result(&NoteWritten::new(path, commit, args.message, args.content.as_bytes())?),
+        Ok(None) => Ok(tool_error(format!(
+            "{path:?} is not at that version: it has changed since it was read, or the version \
+             is not one read_note gave for it. Nothing was written. Read it again with read_note, \
+             make the change to what it holds now, and send that with the version read_note \
+             gives.",
+        ))),
         Err(e) => {
             tracing::error!("MCP update_note failed for {}: {:?}", path, e);
             Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
@@ -1551,6 +1581,15 @@ async fn move_in_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The version a write answers with is the one `read_note` would give for what it wrote: the
+    /// blob's ID, which `git hash-object` gives for the same bytes.
+    #[test]
+    fn a_written_note_names_the_version_it_left() {
+        let commit = git2::Oid::ZERO_SHA1;
+        let written = NoteWritten::new("note.md".to_owned(), commit, "Add".to_owned(), b"hello\n").unwrap();
+        assert_eq!(written.version, "ce013625030ba8dba906f756967f9e9ca394464a");
+    }
 
     fn yaml(text: &str) -> serde_yaml::Value {
         serde_yaml::from_str(text).expect("the fixture should be YAML")
