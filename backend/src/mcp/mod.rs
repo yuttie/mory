@@ -546,7 +546,9 @@ impl Mory {
                        and none of them may be blank, as the web app's task editor will not \
                        save one. \
                        `done` and `canceled` default their timestamp to now. Setting the status \
-                       a task already has changes only the keys given and keeps the rest.",
+                       a task already has changes only the keys given and keeps the rest; to \
+                       take an optional one off -- contact, expected_by, follow_up_at, \
+                       review_at, completion_note -- give it empty.",
         annotations(title = "Update a task", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]

@@ -128,7 +128,8 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
         ("follow_up_at", &args.follow_up_at),
         ("review_at", &args.review_at),
     ] {
-        if let Some(value) = value {
+        // Blank removes an optional one, below, and is refused for the two a status requires.
+        if let Some(value) = value.as_deref().filter(|value| !value.trim().is_empty()) {
             validate_task_date(key, value)?;
         }
     }
@@ -155,10 +156,14 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
             return Err(format!("{key} cannot be blank: the web app's task editor will not save a task without it."));
         }
     }
+    // Given blank, an optional field is removed: written, it would be an empty value the schema
+    // refuses, and there would be no other way to take one off a status that keeps its kind.
     let optional = |status: &mut serde_yaml::Mapping, pairs: &[(&str, &Option<String>)]| {
         for (key, value) in pairs {
-            if let Some(value) = value {
-                status.insert((*key).into(), value.as_str().into());
+            match value.as_deref() {
+                Some(value) if value.trim().is_empty() => { status.remove(*key); },
+                Some(value) => { status.insert((*key).into(), value.into()); },
+                None => {},
             }
         }
     };
@@ -196,6 +201,9 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
         },
         "done" => {
             match args.completed_at.clone() {
+                Some(completed_at) if completed_at.trim().is_empty() => {
+                    return Err("completed_at cannot be blank: leave it out for now.".to_owned());
+                },
                 Some(completed_at) => { status.insert("completed_at".into(), completed_at.into()); },
                 None if has(&status, "completed_at") => {},
                 None => { status.insert("completed_at".into(), now_local().into()); },
@@ -207,6 +215,9 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
                 return Err("`canceled` needs cancel_reason: why it was cancelled.".to_owned());
             }
             match args.canceled_at.clone() {
+                Some(canceled_at) if canceled_at.trim().is_empty() => {
+                    return Err("canceled_at cannot be blank: leave it out for now.".to_owned());
+                },
                 Some(canceled_at) => { status.insert("canceled_at".into(), canceled_at.into()); },
                 None if has(&status, "canceled_at") => {},
                 None => { status.insert("canceled_at".into(), now_local().into()); },
@@ -996,6 +1007,41 @@ mod tests {
         let after = frontmatter::apply(before, &date_changes(&args, before).unwrap()).unwrap();
         assert!(!after.contains("start_at"));
         assert!(after.contains("available_from: 2026-10-16"));
+    }
+
+    #[test]
+    fn a_blank_optional_field_of_a_status_is_removed() {
+        let before = "---\ntask:\n    status:\n        kind: waiting\n        waiting_for: a reply\n        contact: the vendor\n        expected_by: 2031-03-01\n---\n\n# T\n";
+        let update = UpdateTaskArgs {
+            status: Some("waiting".to_owned()),
+            contact: Some(" ".to_owned()),
+            expected_by: Some(String::new()),
+            ..empty_update()
+        };
+        let after = changed(before, &update, None, StatusGiven::Merged).unwrap();
+        assert_eq!(frontmatter::value(&after).unwrap()["task"]["status"], yaml("{kind: waiting, waiting_for: a reply}"));
+        // What a status requires is not removed that way.
+        let blank = |update: UpdateTaskArgs| changed(before, &update, None, StatusGiven::Merged).unwrap_err();
+        assert!(blank(UpdateTaskArgs { status: Some("waiting".to_owned()), waiting_for: Some(" ".to_owned()), ..empty_update() }).starts_with("waiting_for cannot be blank"));
+        assert!(blank(UpdateTaskArgs { status: Some("done".to_owned()), completed_at: Some(String::new()), ..empty_update() }).starts_with("completed_at cannot be blank"));
+    }
+
+    #[test]
+    fn a_status_given_whole_keeps_nothing_of_the_one_it_replaces() {
+        let before = "---\ntask:\n    status:\n        kind: waiting\n        waiting_for: a reply\n        contact: the vendor\n---\n\n# T\n";
+        let update = UpdateTaskArgs {
+            status: Some("waiting".to_owned()),
+            waiting_for: Some("the parts".to_owned()),
+            ..empty_update()
+        };
+        let merged = changed(before, &update, None, StatusGiven::Merged).unwrap();
+        assert_eq!(frontmatter::value(&merged).unwrap()["task"]["status"], yaml("{kind: waiting, waiting_for: the parts, contact: the vendor}"));
+        let whole = changed(before, &update, None, StatusGiven::Whole).unwrap();
+        assert_eq!(frontmatter::value(&whole).unwrap()["task"]["status"], yaml("{kind: waiting, waiting_for: the parts}"));
+        // And what its kind requires has to come with it.
+        let bare = UpdateTaskArgs { status: Some("waiting".to_owned()), ..empty_update() };
+        assert!(changed(before, &bare, None, StatusGiven::Merged).is_ok());
+        assert!(changed(before, &bare, None, StatusGiven::Whole).unwrap_err().contains("needs waiting_for"));
     }
 
     #[test]
