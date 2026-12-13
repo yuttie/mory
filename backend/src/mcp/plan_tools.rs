@@ -86,6 +86,9 @@ pub struct PlanArgs {
     pub task: String,
     /// `planned`, or `interruption` for work that came up unplanned, which is recorded as worked.
     pub origin: Origin,
+    /// Where on the day's list to put it, counting from 0. Omit for the end.
+    #[serde(default)]
+    pub position: Option<usize>,
 }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +108,28 @@ pub struct UnplanArgs {
     pub date: String,
     /// The task's UUIDv4, as `plan_task` takes it.
     pub task: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveArgs {
+    /// The day the task is planned on now, `YYYY-MM-DD`.
+    pub from: String,
+    /// The day to move it to, `YYYY-MM-DD`. The same day as `from` moves it within that day's list.
+    pub to: String,
+    /// The task's UUIDv4, as `plan_task` takes it.
+    pub task: String,
+    /// Where on the destination's list to put it, counting from 0 among the entries other than
+    /// the one moved. Omit for the end.
+    #[serde(default)]
+    pub position: Option<usize>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CollectArgs {
+    /// The day to collect onto, `YYYY-MM-DD`. Omit for today in moried's zone.
+    #[serde(default)]
+    pub today: Option<String>,
 }
 
 /// Make one change as the web app makes it (`AppState::change_plans`), and give the commit, or
@@ -149,7 +174,7 @@ async fn edit(state: &AppState, day: &str, task: &str, made: Change) -> Result<C
 }
 
 pub async fn plan_task(state: &AppState, args: PlanArgs) -> Result<CallToolResult, ErrorData> {
-    let made = Change::Plan { date: args.date.clone(), task: args.task.clone(), origin: args.origin, position: None };
+    let made = Change::Plan { date: args.date.clone(), task: args.task.clone(), origin: args.origin, position: args.position };
     edit(state, &args.date, &args.task, made).await
 }
 pub async fn record_result(state: &AppState, args: ResultArgs) -> Result<CallToolResult, ErrorData> {
@@ -159,6 +184,27 @@ pub async fn record_result(state: &AppState, args: ResultArgs) -> Result<CallToo
 pub async fn unplan_task(state: &AppState, args: UnplanArgs) -> Result<CallToolResult, ErrorData> {
     let made = Change::Unplan { date: args.date.clone(), task: args.task.clone() };
     edit(state, &args.date, &args.task, made).await
+}
+pub async fn move_planned_task(state: &AppState, args: MoveArgs) -> Result<CallToolResult, ErrorData> {
+    let made = Change::Move { from: args.from.clone(), to: args.to.clone(), task: args.task.clone(), position: args.position };
+    let changed = match change(state, &made).await { Ok(changed) => changed, Err(refused) => return Ok(refused) };
+    let days: BTreeMap<&str, _> = [args.from.as_str(), args.to.as_str()].into_iter().map(|day| (day, entries_on(&changed, day))).collect();
+    json_result(&serde_json::json!({
+        "commit": changed.commit.map(|commit| commit.to_string()),
+        "days": days,
+        "unknown_task": unknown(state, &args.task).await?,
+    }))
+}
+pub async fn collect_undone(state: &AppState, args: CollectArgs) -> Result<CallToolResult, ErrorData> {
+    let today = args.today.unwrap_or_else(|| chrono::Utc::now().with_timezone(&crate::urgency::local_zone()).format("%Y-%m-%d").to_string());
+    let changed = match change(state, &Change::Collect { today: today.clone() }).await { Ok(changed) => changed, Err(refused) => return Ok(refused) };
+    json_result(&serde_json::json!({
+        "commit": changed.commit.map(|commit| commit.to_string()),
+        "today": today,
+        "entries": entries_on(&changed, &today),
+        "months": changed.months.keys().collect::<Vec<_>>(),
+        "left_out": changed.left_out,
+    }))
 }
 
 #[cfg(test)]
