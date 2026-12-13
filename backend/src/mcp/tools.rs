@@ -1215,21 +1215,6 @@ pub fn edited_note(text: &str, changes: &[Change], path: &str) -> Result<String,
     Ok(edited)
 }
 
-/// Apply `changes` to the note at `path`, whose text is `text` as read from the blob `expected`
-/// names, and commit what comes of it.
-pub async fn commit_edit(
-    state: &AppState,
-    path: &str,
-    (text, expected): &(String, String),
-    changes: &[Change],
-    message: &str,
-) -> Result<CallToolResult, ErrorData> {
-    match edited_note(text, changes, path) {
-        Ok(edited) => write_note(state, path, &edited, message, expected).await,
-        Err(reason) => Ok(tool_error(reason)),
-    }
-}
-
 /// Commit an edited note and report where it landed: only if the note is still the blob
 /// `expected` names (or still `absent`), so that a save the web app made after the tool read the
 /// note is not overwritten by an edit of the version before it.

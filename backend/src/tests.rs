@@ -4214,6 +4214,36 @@ fn commit_plan_changes_says_what_a_day_holds_in_a_month_it_did_not_write() {
     assert_eq!(changed.days.get("2026-11-01"), Some(&vec![Entry { task: task.into(), origin: Origin::Planned, result: None }]));
 }
 
+/// New files made together are one commit, and none is written if one of them cannot be.
+#[test]
+fn commit_new_files_writes_all_or_none() {
+    let fixture = write_fixture();
+    let before = head_of(&fixture);
+    let file = |path: &str, content: &str| (path.to_owned(), content.as_bytes().to_vec());
+
+    for (taken, why) in [
+        (file("note.md", "x"), "note.md already exists"),
+        (file("dir", "x"), "dir is a directory"),
+        (file("note.md/x.md", "x"), "note.md is a file, so note.md/x.md cannot be created under it"),
+        // The same path twice: the second would replace the first.
+        (file("a.md", "x"), "a.md already exists"),
+    ] {
+        let refused = crate::models::commit_new_files(&fixture.repo, &[file("a.md", "a"), taken], "Add")
+            .expect_err("a taken path refuses the whole write");
+        assert_eq!(refused.downcast_ref::<crate::models::PathConflict>().map(ToString::to_string).as_deref(), Some(why));
+        assert_eq!(head_of(&fixture), before, "HEAD must not move");
+    }
+    assert_bad_path(crate::models::commit_new_files(&fixture.repo, &[file("a.md", "a"), file("../b.md", "b")], "Add"));
+
+    let commit = crate::models::commit_new_files(&fixture.repo, &[file("a.md", "a"), file("b/c.md", "c")], "Add two")
+        .expect("both are new");
+    assert_eq!(fixture.blob_at(commit, "a.md").as_deref(), Some("a"));
+    assert_eq!(fixture.blob_at(commit, "b/c.md").as_deref(), Some("c"));
+    assert_eq!(fixture.blob_at(commit, "note.md").as_deref(), Some("first\n"));
+    assert_eq!(fixture.repo.find_commit(commit).unwrap().parent_ids().collect::<Vec<_>>(), [before]);
+    assert_eq!(message_of(&fixture, commit), "Add two");
+}
+
 /// A task is deleted in one commit, and not while a subtask is under it.
 #[test]
 fn commit_task_delete_refuses_a_task_with_subtasks() {

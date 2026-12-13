@@ -4066,6 +4066,28 @@ mod models {
         Ok(PlansChanged { commit, months: written, left_out, days })
     }
 
+    /// Write every one of `files` where nothing is, in one commit, or none of them: what several
+    /// new notes made together, as a task and its subtasks are, come to. A `PathConflict` names
+    /// the first whose path is taken, by a file of HEAD or by one before it in `files`.
+    pub(crate) fn commit_new_files(
+        repo: &Repository,
+        files: &[(String, Vec<u8>)],
+        message: &str,
+    ) -> Result<Oid> {
+        let (mut index, head_commit) = head_index(repo)?;
+        for (path, content) in files {
+            check_path(path.as_bytes())?;
+            if let Some(taken) = path_taken(&index, path.as_bytes()) {
+                return Err(conflict(path.as_bytes(), &taken).into());
+            }
+            let blob_oid = repo.blob(content).context("failed to write the blob")?;
+            index
+                .add(&blob_index_entry(path.as_bytes(), blob_oid))
+                .with_context(|| format!("failed to stage {path}"))?;
+        }
+        commit_index(repo, &mut index, &head_commit, message)
+    }
+
     /// Delete the task at `path`, unless `task_moves::removal` refuses: the one deletion the web
     /// app's task views and the `delete_task` tool both make. `None` when it is not in HEAD.
     ///
@@ -4442,6 +4464,13 @@ mod models {
                 self.nudge_cache().await;
             }
             Ok(changed)
+        }
+
+        /// Write new files together as `commit_new_files` does: all of them, or none.
+        pub async fn save_new_files(&self, files: &[(String, Vec<u8>)], message: &str) -> Result<Oid> {
+            let commit_id = commit_new_files(&self.repo.lock().unwrap(), files, message)?;
+            self.nudge_cache().await;
+            Ok(commit_id)
         }
 
         /// Delete a task as `commit_task_delete` does: only one with nothing under it.
