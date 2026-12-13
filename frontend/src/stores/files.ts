@@ -366,6 +366,13 @@ export const useFilesStore = defineStore('files', () => {
         return deleted;
     }
 
+    // Deletes a task, which moried refuses while anything is under it: its subtasks would be
+    // left with nothing to say what they were part of.
+    async function removeTask(path: string): Promise<void> {
+        await api.deleteTask(path);
+        await patchEntries((entries) => entries.filter((entry) => entry.path !== path));
+    }
+
     // Each file's form field, "success" or "error", and for an error why moried refused it.
     async function upload(formData: FormData): Promise<[string, string, string | null][]> {
         const res = await api.uploadFiles(formData);
@@ -444,6 +451,7 @@ export const useFilesStore = defineStore('files', () => {
         moveNote,
         moveTask,
         changePlans,
+        removeTask,
         remove,
         upload,
         search,

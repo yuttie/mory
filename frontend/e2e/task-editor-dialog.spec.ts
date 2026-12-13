@@ -780,7 +780,7 @@ test('saves no task while it moves', async ({ context, page }) => {
 
 test('keeps the editor open when a delete fails', async ({ context, page }) => {
     await mockBackend(context, NOTES);
-    await page.route(`${API_URL}notes/**`, (route) => route.request().method() === 'DELETE' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+    await page.route(`${API_URL}v2/task-deletions`, (route) => route.fulfill({ status: 500, json: {} }));
     await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
     await listed(page, 'Step').click();
     await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();

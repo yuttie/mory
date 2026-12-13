@@ -10,7 +10,7 @@ const client = vi.hoisted(() => ({
 
 vi.mock('@/axios', () => ({ getAxios: () => client }));
 
-import { addNote, changePlans, deleteNote, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
+import { addNote, changePlans, deleteNote, deleteTask, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
 import { getTask } from '@/api/task';
 
 // A path with the characters that end a URL's path early when they are not encoded.
@@ -74,6 +74,12 @@ describe('the requests for a note', () => {
         const changes = [{ kind: 'move', from: '2026-10-31', to: '2026-11-01', task: 'a', position: 0 }] as const;
         expect(await changePlans(changes)).toEqual(changed);
         expect(client.post).toHaveBeenLastCalledWith('/v2/plan-changes', { changes });
+    });
+
+    it('asks for a task\'s deletion by its path, in the body', async () => {
+        client.post.mockResolvedValueOnce({ data: { commit: 'c' } });
+        await deleteTask('.tasks/a#1.md');
+        expect(client.post).toHaveBeenLastCalledWith('/v2/task-deletions', { path: '.tasks/a#1.md' });
     });
 
     it('deletes a note by its encoded path', async () => {

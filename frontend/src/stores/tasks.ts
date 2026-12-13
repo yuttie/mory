@@ -5,7 +5,7 @@ import { onScopeDispose, ref, computed } from 'vue';
 import { defineStore } from 'pinia';
 import axios from 'axios';
 
-import type { UUID } from '@/api';
+import { refusalOf, type UUID } from '@/api';
 import {
     ancestors,
     childNodes,
@@ -320,22 +320,24 @@ export const useTasksStore = defineStore('tasks', () => {
 
     // Only a task with nothing under it. Its subtasks live in the directory it names, which
     // deleting its file leaves behind: they would be drawn at the top of the tree, with nothing to
-    // say what they were part of. Asked once any move is done, as a move renames the task's file
-    // before its subtasks' and the forest draws them at the top in between, and of the listing as
-    // it is now: a view left open syncs only as it mounts, and a subtask added since, through MCP
-    // or on another device, is not in the listing it holds.
+    // say what they were part of. moried refuses one, as it does for the `delete_task` tool, and
+    // of the repository as it stands: a view left open syncs only as it mounts, and a subtask
+    // added since, through MCP or on another device, is not in the listing it holds. Asked once
+    // any move is done, as a move still under way may be about to change the task's path.
     async function remove(path: string): Promise<boolean> {
         await renaming;
-        await subset.refresh();
-        const id = idByPath(path);
-        if (id !== undefined && childrenOf(id).length > 0) {
-            throw new Error('It has subtasks. Delete them, or move them elsewhere, first.');
+        try {
+            await files.removeTask(path);
         }
-        const deleted = await files.remove(path);
-        if (deleted) {
-            await subset.settle(path, false);
+        catch (error) {
+            const why = refusalOf(error);
+            if (why !== undefined) {
+                throw new Error(why, { cause: error });
+            }
+            throw error;
         }
-        return deleted;
+        await subset.settle(path, false);
+        return true;
     }
 
     // Move a task and everything under it.
