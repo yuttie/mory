@@ -19,6 +19,12 @@ const apiMocks = vi.hoisted(() => ({
         async () => ({ data: null })),
     moveTask: vi.fn<(path: string, parent: string | null) => Promise<[string, string][]>>(async () => []),
     deleteNote: vi.fn<(path: string) => Promise<{ data: boolean }>>(async () => ({ data: true })),
+    deleteTask: vi.fn<(path: string) => Promise<void>>(async () => undefined),
+    // As the real one reads moried's reason from a refusal.
+    refusalOf: (error: unknown) => {
+        const response = (error as { response?: { status?: number; data?: unknown } } | null)?.response;
+        return response?.status === 409 && typeof response.data === 'string' ? response.data : undefined;
+    },
     getNote: vi.fn<(path: string) => Promise<{ data: string }>>(async () => ({ data: '' })),
     getFile: vi.fn<(path: string, etag?: string) => Promise<{ content: string | null; etag: string }>>(
         async () => ({ content: '', etag: '"v0"' })),
@@ -135,6 +141,18 @@ function repository(specs: Spec[]) {
         commit += 1;
         files.delete(path);
         return { data: true };
+    });
+    // As moried deletes a task: not while anything is in the directory named by its UUID.
+    apiMocks.deleteTask.mockImplementation(async (path: string) => {
+        if (!files.has(path)) {
+            throw { isAxiosError: true, response: { status: 404 } };
+        }
+        const directory = `${path.slice(0, path.lastIndexOf('/'))}/${path.replace(/\.md$/, '').slice(-36)}/`;
+        if ([...files.keys()].some((file) => file.startsWith(directory))) {
+            throw { isAxiosError: true, response: { status: 409, data: 'It has subtasks. Delete them, or move them elsewhere, first.' } };
+        }
+        commit += 1;
+        files.delete(path);
     });
 
     return {
@@ -671,18 +689,26 @@ describe('remove', () => {
         expect(store.allTasks.map((t) => t.title)).not.toContain('Alpha');
     });
 
-    it('reports a refusal from the server without touching the forest', async () => {
+    it('says why moried refused, without touching the forest', async () => {
         const { store } = await storeWith(sample);
-        apiMocks.deleteNote.mockResolvedValueOnce({ data: false } as never);
-        await expect(store.remove(`.tasks/${uuid(3)}.md`)).resolves.toBe(false);
+        apiMocks.deleteTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'It has files under it.' } });
+        await expect(store.remove(`.tasks/${uuid(3)}.md`)).rejects.toThrow('It has files under it.');
         expect(store.allTasks.map((t) => t.title)).toContain('Alpha');
     });
 
+    it('leaves a failure that is no refusal as it is', async () => {
+        const { store } = await storeWith(sample);
+        const failure = { isAxiosError: true, response: { status: 401 } };
+        apiMocks.deleteTask.mockRejectedValueOnce(failure);
+        await expect(store.remove(`.tasks/${uuid(3)}.md`)).rejects.toBe(failure);
+    });
+
     // Its subtasks live in the directory it names, which deleting its file leaves behind: they
-    // would be shown at the top of the tree, with nothing to say what they were part of.
-    it('refuses a task that has subtasks', async () => {
+    // would be shown at the top of the tree, with nothing to say what they were part of. moried
+    // is what refuses, for the web app as for `delete_task`.
+    it('deletes no task moried says has subtasks', async () => {
         const { store, repo } = await storeWith(sample);
-        await expect(store.remove(`.tasks/${uuid(1)}.md`)).rejects.toThrow('subtasks');
+        await expect(store.remove(`.tasks/${uuid(1)}.md`)).rejects.toThrow('It has subtasks.');
         expect(apiMocks.deleteNote).not.toHaveBeenCalled();
         expect(repo.paths()).toContain(`.tasks/${uuid(1)}.md`);
         expect(store.childrenOf(uuid(1)).map((t) => t.title)).toEqual(['Child']);
@@ -721,7 +747,8 @@ describe('remove', () => {
         await moving;
 
         await refused;
-        expect(apiMocks.deleteNote).not.toHaveBeenCalled();
+        // Asked of the path the move left the task at, not of one it had not reached yet.
+        expect(apiMocks.deleteTask.mock.calls).toEqual([[moved]]);
     });
 });
 

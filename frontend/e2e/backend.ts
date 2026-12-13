@@ -201,6 +201,25 @@ export async function mockBackend(
             await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
             return;
         }
+        // A task deleted as moried deletes one: not while anything is in the directory named by
+        // its UUID, where its subtasks are.
+        if (path === '/api/v2/task-deletions' && request.method() === 'POST') {
+            const { path: task } = request.postDataJSON() as { path: string };
+            if (!files.has(task)) {
+                await route.fulfill({ status: 404, json: {} });
+                return;
+            }
+            const directory = `${task.slice(0, task.lastIndexOf('/'))}/${task.replace(/\.[^./]+$/, '').slice(-36)}/`;
+            if ([...files.keys()].some((name) => name.startsWith(directory))) {
+                await route.fulfill({ status: 409, body: 'It has subtasks. Delete them, or move them elsewhere, first.', contentType: 'text/plain' });
+                return;
+            }
+            files.delete(task);
+            repository.deletes.push(task);
+            commit += 1;
+            await route.fulfill({ json: { commit: commitId() } });
+            return;
+        }
         // The day plans changed as moried changes them, every change asked for or none, in one
         // commit: each month written is a write, as a save of it would be.
         if (path === '/api/v2/plan-changes' && request.method() === 'POST') {
