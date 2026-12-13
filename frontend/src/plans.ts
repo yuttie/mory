@@ -8,6 +8,29 @@ export interface PlanEntry {
     result?: PlanResult;
 }
 export type MonthPlan = Record<string, PlanEntry[]>;
+
+/// One change to the day plans, as moried takes it at `POST /v2/plan-changes` and makes it
+/// (`plans::Change` in `backend/src/plans.rs`). The web app only reads a plan: what a change comes
+/// to, and what is refused, is moried's to say, as it is for the plan tools.
+export type PlanChange =
+    // Put a task on a day, at `position` among its entries or after them all.
+    | { kind: 'plan'; date: string; task: string; origin: PlanOrigin; position?: number }
+    // Record how an entry went, or with no result, that nothing is recorded yet.
+    | { kind: 'record'; date: string; task: string; result?: PlanResult }
+    | { kind: 'unplan'; date: string; task: string }
+    // Move an entry, as it is, within its day or to another.
+    | { kind: 'move'; from: string; to: string; task: string; position?: number }
+    // Mark what was planned before `today` and left undone as missed, and plan it on `today`.
+    | { kind: 'collect'; today: string };
+
+export interface PlansChanged {
+    /// The commit made, or `null` when the plans already said all of it.
+    commit: string | null;
+    /// The months written, as `YYYY-MM`.
+    months: string[];
+    /// The months before today's that collecting passed over, since they do not read.
+    left_out: string[];
+}
 export const PLAN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /// The month a file under `.mory/plans/` holds the plan of, or `null` for one no plan is read from.
@@ -54,50 +77,4 @@ export function readPlan(text: string, month: string): MonthPlan {
         });
     }
     return result;
-}
-
-// Days in date order and each entry's keys in one order, so that the web app and moried write a
-// month the same way and neither rewrites the whole file after the other has touched it.
-// `fixtures/plans/written.json` holds this to `plans::write` in moried.
-export function writePlan(plan: MonthPlan): string {
-    const ordered: MonthPlan = {};
-    for (const date of Object.keys(plan).sort()) {
-        ordered[date] = plan[date].map(({ task, origin, result }) => ({ task, origin, ...(result !== undefined ? { result } : {}) }));
-    }
-    return YAML.stringify(ordered, { indent: 4 });
-}
-
-export function putPlanEntry(plan: MonthPlan, date: string, task: string, origin: PlanOrigin): void {
-    const entries = plan[date] ??= [];
-    if (!entries.some((entry) => entry.task === task)) {
-        entries.push({ task, origin, ...(origin === 'interruption' ? { result: 'worked' as const } : {}) });
-    }
-}
-
-// Today's additions are computed before past records are marked, so a retry remains idempotent.
-export function collectUndone(plans: Record<string, MonthPlan>, today: string, statusOf: (uuid: string) => string | undefined): Set<string> {
-    const changed = new Set<string>();
-    const currentMonth = today.slice(0, 7);
-    const current = plans[currentMonth] ??= {};
-    for (const [month, plan] of Object.entries(plans).sort(([a], [b]) => a.localeCompare(b))) {
-        for (const [date, entries] of Object.entries(plan).sort(([a], [b]) => a.localeCompare(b))) {
-            if (date >= today) {
-                continue;
-            }
-            for (const entry of entries) {
-                const status = statusOf(entry.task);
-                if (entry.result !== undefined || status === undefined || status === 'done' || status === 'canceled') {
-                    continue;
-                }
-                entry.result = 'missed';
-                changed.add(month);
-                const before = current[today]?.length ?? 0;
-                putPlanEntry(current, today, entry.task, 'planned');
-                if ((current[today]?.length ?? 0) !== before) {
-                    changed.add(currentMonth);
-                }
-            }
-        }
-    }
-    return changed;
 }

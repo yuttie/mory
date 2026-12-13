@@ -3,6 +3,7 @@ import type { ShallowRef } from 'vue';
 import { defineStore } from 'pinia';
 
 import * as api from '@/api';
+import type { PlanChange, PlansChanged } from '@/plans';
 import type {
     ImageSearchReport,
     IndexingResponse,
@@ -336,6 +337,16 @@ export const useFilesStore = defineStore('files', () => {
         return moved(api.moveTask(path, parent));
     }
 
+    // Changes the day plans as moried makes the changes, in one commit. The months it wrote are
+    // not in the listing until the next sync, as after any write.
+    async function changePlans(changes: readonly PlanChange[]): Promise<PlansChanged> {
+        const changed = await api.changePlans(changes);
+        if (changed.commit !== null) {
+            invalidate();
+        }
+        return changed;
+    }
+
     async function moved(moving: Promise<[string, string][]>): Promise<[string, string][]> {
         const renames = await moving;
         const renamed = new Map(renames);
@@ -432,6 +443,7 @@ export const useFilesStore = defineStore('files', () => {
         rename,
         moveNote,
         moveTask,
+        changePlans,
         remove,
         upload,
         search,
