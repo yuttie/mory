@@ -30,12 +30,16 @@ test('says so when a note cannot be renamed', async ({ context, page }) => {
     await expect(page).toHaveURL(/\/note\/notes\/old\.md$/);
 });
 
-// Saving first reads the note again, to see whether it changed elsewhere.
-test('says so when a note cannot be checked before it is saved', async ({ context, page }) => {
-    await mockBackend(context, { 'notes/note.md': '# Note\n' });
+// A save moried refuses, the note being at another version, reads the note again to say how it
+// differs.
+test('says so when a note changed elsewhere cannot be compared', async ({ context, page }) => {
+    const repository = await mockBackend(context, { 'notes/note.md': '# Note\n' });
     let failing = false;
-    await page.route(`${API_URL}notes/notes/note.md`, (route) => failing && route.request().method() === 'GET'
+    await page.route(`${API_URL}v2/files/notes/note.md`, (route) => failing && route.request().method() === 'GET'
         ? route.fulfill({ status: 500, json: {} })
+        : route.fallback());
+    await page.route(`${API_URL}notes/notes/note.md`, (route) => route.request().method() === 'PUT'
+        ? route.fulfill({ status: 412, json: {} })
         : route.fallback());
     await page.goto('/note/notes/note.md');
     await expect(page.getByRole('heading', { name: 'Note' })).toBeVisible();
@@ -47,6 +51,7 @@ test('says so when a note cannot be checked before it is saved', async ({ contex
     await page.getByTitle('Save').click();
 
     await reported(page);
+    expect(repository.writes).toEqual([]);
 });
 
 test('says so when a file cannot be deleted', async ({ context, page }) => {
@@ -65,7 +70,7 @@ test('says so when a file cannot be deleted', async ({ context, page }) => {
 
 test('says so when a note cannot be read', async ({ context, page }) => {
     await mockBackend(context, { 'notes/broken.md': '# Broken\n' });
-    await page.route(`${API_URL}notes/notes/broken.md`, (route) => route.fulfill({ status: 500, json: {} }));
+    await page.route(`${API_URL}v2/files/notes/broken.md`, (route) => route.fulfill({ status: 500, json: {} }));
     await page.goto('/note/notes/broken.md');
 
     await reported(page);
@@ -78,7 +83,7 @@ test('saves nothing over a note that could not be read', async ({ context, page 
         'notes/first.md': '# First\n\nSee [the second](second.md).\n',
         'notes/second.md': '# Second\n',
     });
-    await page.route(`${API_URL}notes/notes/second.md`, (route) => route.request().method() === 'GET'
+    await page.route(`${API_URL}v2/files/notes/second.md`, (route) => route.request().method() === 'GET'
         ? route.fulfill({ status: 500, json: {} })
         : route.fallback());
     await page.goto('/note/notes/first.md');

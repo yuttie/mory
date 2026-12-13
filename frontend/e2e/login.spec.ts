@@ -12,7 +12,7 @@ test('retries a note that failed for want of a token once the user logs in', asy
     await mockBackend(context, NOTES);
     // Registered last, so it answers first: the session expires once, on the note's first request.
     let expired = true;
-    await context.route(`${API_URL}notes/retried.md`, async (route) => {
+    await context.route(`${API_URL}v2/files/retried.md`, async (route) => {
         if (expired) {
             expired = false;
             await route.fulfill({ status: 401, json: {} });
