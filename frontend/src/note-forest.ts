@@ -121,10 +121,11 @@ export function parentNoteOf(entries: readonly ListEntry2[], path: string): stri
 // of a note go where it goes. The note keeps its file name. Empty for a note already there.
 //
 // A move that cannot be made says why instead. moried refuses a rename onto a file, onto a
-// directory, or under a file, but only at the rename that meets one, with the note already half
-// moved, so each rename is tried here first against what the ones before it leave. A directory
-// already where the note's own would go is refused as well: nothing would be overwritten, but the
-// note would take the files in it for children, and moving it back would carry them off with it.
+// directory, or under a file, and makes none of a move then, but only once it is asked, so each
+// rename is tried here first against what the ones before it leave, for the picker to say why
+// before the reader chooses. A directory already where the note's own would go is refused as
+// well: nothing would be overwritten, but the note would take the files in it for children, and
+// moving it back would carry them off with it.
 export function noteMoves(
     entries: readonly ListEntry2[],
     path: string,
