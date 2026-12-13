@@ -327,8 +327,17 @@ export const useFilesStore = defineStore('files', () => {
 
     // Moves a note in the note tree, with the files under it, and gives what moried renamed for
     // it, the note first. They are in the listing at once, as one rename is.
-    async function moveNote(path: string, parent: string | null): Promise<[string, string][]> {
-        const renames = await api.moveNote(path, parent);
+    function moveNote(path: string, parent: string | null): Promise<[string, string][]> {
+        return moved(api.moveNote(path, parent));
+    }
+
+    // Moves a task in the task tree, with its subtasks, as `moveNote` moves a note.
+    function moveTask(path: string, parent: string | null): Promise<[string, string][]> {
+        return moved(api.moveTask(path, parent));
+    }
+
+    async function moved(moving: Promise<[string, string][]>): Promise<[string, string][]> {
+        const renames = await moving;
         const renamed = new Map(renames);
         await patchEntries((entries) => entries.map((entry) => {
             const to = renamed.get(entry.path);
@@ -422,6 +431,7 @@ export const useFilesStore = defineStore('files', () => {
         write,
         rename,
         moveNote,
+        moveTask,
         remove,
         upload,
         search,
