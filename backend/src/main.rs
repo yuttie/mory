@@ -194,6 +194,7 @@ async fn main() -> Result<()> {
         .route("/entries", get(v2::get_entries))
         .route("/note-moves", post(v2::post_note_moves))
         .route("/task-moves", post(v2::post_task_moves))
+        .route("/plan-changes", post(v2::post_plan_changes))
         .route("/tasks", get(v2::get_tasks))
         .route("/events", get(v2::get_events))
         .route("/imported-events", get(v2::get_imported_events))
@@ -2972,6 +2973,48 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         moved_response(&body.path, moved)
     }
 
+    #[derive(Debug, Deserialize)]
+    pub struct PlanChanges {
+        /// The changes, each made to what the one before left, and all in one commit.
+        pub changes: Vec<plans::Change>,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct PlansChanged {
+        /// The commit made, or nothing when the plans already said all of it.
+        pub commit: Option<String>,
+        /// The months written, as `YYYY-MM`.
+        pub months: Vec<String>,
+        /// The months before today's that collecting passed over, since they do not read.
+        pub left_out: Vec<String>,
+    }
+
+    /// Change the day plans: what the Plan and Schedule views ask for, and the same changes the
+    /// plan tools make. 409 says why a change was refused, and none of them is made then.
+    pub async fn post_plan_changes(
+        extract::State(state): extract::State<AppState>,
+        Json(body): Json<PlanChanges>,
+    ) -> Response {
+        tracing::debug!("v2::post_plan_changes");
+        match state.change_plans(&body.changes).await {
+            Ok(changed) => Json(&PlansChanged {
+                commit: changed.commit.map(|commit| commit.to_string()),
+                months: changed.months.into_keys().collect(),
+                left_out: changed.left_out,
+            }).into_response(),
+            Err(e) if e.downcast_ref::<models::PlanRefused>().is_some()
+                || e.downcast_ref::<models::PathConflict>().is_some() =>
+            {
+                tracing::info!("Refused to change the day plans: {:#}", e);
+                (StatusCode::CONFLICT, e.to_string()).into_response()
+            },
+            Err(e) => {
+                tracing::error!("Failed to change the day plans: {:?}", e);
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            },
+        }
+    }
+
     fn moved_response(path: &str, moved: Result<Option<models::NoteMoved>>) -> Response {
         match moved {
             Ok(Some(moved)) => Json(&NoteMoved {
@@ -3872,6 +3915,116 @@ mod models {
         Ok(Some(NoteMoved { renames, commit: Some(commit), message: Some(message) }))
     }
 
+    /// What some changes to the day plans came to.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct PlansChanged {
+        /// The commit made, or nothing when the plans already said all of it.
+        pub commit: Option<Oid>,
+        /// Each month written, as it was left.
+        pub months: std::collections::BTreeMap<String, crate::plans::Month>,
+        /// The months before today's that collecting passed over, since they do not read.
+        pub left_out: Vec<String>,
+    }
+
+    /// A change to the day plans that was not made, and why: a day that is no date, a task not
+    /// planned where it was said to be, a month that does not read.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct PlanRefused(pub String);
+
+    impl std::fmt::Display for PlanRefused {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for PlanRefused {}
+
+    /// Make `changes` to the day plans in one commit, each to what the one before left, or none
+    /// of them: the one way a plan is changed, for the web app and the plan tools alike.
+    ///
+    /// The months are read from HEAD and written under the one lock the caller holds, so nothing
+    /// lands in between, and a change that reaches two months, as a move across a month's end
+    /// does, is made whole or not at all. A month the changes leave saying what it said is not
+    /// written, so one written by hand keeps its comments and layout until something in it changes.
+    pub(crate) fn commit_plan_changes(
+        repo: &Repository,
+        changes: &[crate::plans::Change],
+        status_of: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<PlansChanged> {
+        use crate::plans;
+        let (mut index, head_commit) = head_index(repo)?;
+        let listed = |index: &Index| -> Vec<String> {
+            index
+                .iter()
+                .filter_map(|entry| String::from_utf8(entry.path).ok())
+                .filter_map(|path| plans::month_of(&path).map(str::to_owned))
+                .collect()
+        };
+        let mut wanted = std::collections::BTreeSet::new();
+        for change in changes {
+            for day in change.days() {
+                plans::date(day).map_err(PlanRefused)?;
+                wanted.insert(day[..7].to_owned());
+            }
+            if change.reads_every_month() {
+                wanted.extend(listed(&index));
+            }
+        }
+        let mut months = plans::Months::new();
+        for month in wanted {
+            let read = match find_index_entry(&index, &plans::path_of(&month)) {
+                Some(entry) => {
+                    let blob = repo.find_blob(entry.id).context("a day plan's blob is missing")?;
+                    std::str::from_utf8(blob.content())
+                        .map_err(|error| error.to_string())
+                        .and_then(|text| plans::read(text, &month))
+                },
+                None => Ok(plans::Month::new()),
+            };
+            months.insert(month, read);
+        }
+        let before = months.clone();
+        for change in changes {
+            plans::apply(&mut months, change, status_of).map_err(PlanRefused)?;
+        }
+        let today = changes.iter().find(|change| change.reads_every_month()).and_then(|change| change.days().first().copied());
+        let left_out = months
+            .iter()
+            .filter(|(month, read)| read.is_err() && today.is_some_and(|today| month.as_str() < &today[..7]))
+            .map(|(month, _)| month.clone())
+            .collect();
+        let mut written = std::collections::BTreeMap::new();
+        for (month, plan) in &months {
+            let Ok(plan) = plan else { continue; };
+            // A month `apply` reached for without one being read is new, and empty unless changed.
+            let unchanged = match before.get(month) {
+                Some(read) => read.as_ref() == Ok(plan),
+                None => plan.is_empty(),
+            };
+            if unchanged {
+                continue;
+            }
+            let path = plans::path_of(month);
+            check_path(path.as_bytes())?;
+            match path_taken(&index, path.as_bytes()) {
+                None | Some(Taken::File(_)) => (),
+                Some(taken) => return Err(conflict(path.as_bytes(), &taken).into()),
+            }
+            let blob = repo.blob(plans::write(plan).as_bytes()).context("failed to write the blob")?;
+            index
+                .add(&blob_index_entry(path.as_bytes(), blob))
+                .with_context(|| format!("failed to stage {path}"))?;
+            written.insert(month.clone(), plan.clone());
+        }
+        let commit = if written.is_empty() {
+            None
+        }
+        else {
+            Some(commit_index(repo, &mut index, &head_commit, &plans::message(changes))?)
+        };
+        Ok(PlansChanged { commit, months: written, left_out })
+    }
+
     /// Remove the blob at `path`. `None` when it is not in HEAD.
     pub(crate) fn commit_delete(
         repo: &Repository,
@@ -4182,6 +4335,33 @@ mod models {
                 self.nudge_cache().await;
             }
             Ok(moved)
+        }
+
+        /// Change the day plans as `commit_plan_changes` does: the one change the web app and
+        /// the plan tools both make.
+        pub async fn change_plans(&self, changes: &[crate::plans::Change]) -> Result<PlansChanged> {
+            // Only collecting asks what a task's status is. A task in the tree without one is
+            // drawn as Backlog, and is as open as one that says so.
+            let mut statuses = std::collections::BTreeMap::new();
+            if changes.iter().any(crate::plans::Change::reads_every_month) {
+                let (_, entries) = self.get_entries(Some(".tasks/*")).await?;
+                statuses = crate::tasks::by_uuid(&entries)
+                    .into_iter()
+                    .map(|(uuid, entry)| {
+                        let status = crate::tasks::task_status_of(entry.metadata.as_ref());
+                        (uuid, status.unwrap_or_else(|| "backlog".to_owned()))
+                    })
+                    .collect();
+            }
+            let changed = commit_plan_changes(
+                &self.repo.lock().unwrap(),
+                changes,
+                &|uuid| statuses.get(uuid).cloned(),
+            )?;
+            if changed.commit.is_some() {
+                self.nudge_cache().await;
+            }
+            Ok(changed)
         }
 
         /// Remove the blob at `path`. `None` when it is not in HEAD.

@@ -3,7 +3,7 @@ use rmcp::{model::CallToolResult, ErrorData};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use crate::models::{AppState, ListEntry};
-use crate::plans::{self, Month, Origin, Outcome};
+use crate::plans::{self, Change, Month, Origin, Outcome};
 use super::{json_result, tool_error};
 
 /// A task a plan names, as `list_plan` reports it: enough to read it or act on it without first
@@ -17,29 +17,16 @@ struct PlannedTask {
     status: Option<String>,
 }
 
-/// Every task in the tree, keyed by the UUID its file name ends with. The web app finds a task by
-/// its path alone, so a note there without a `task:` block is still one a plan can name. Of two
-/// files ending with one UUID, the first listed is the task, as the web app's forest and
-/// `TaskHierarchy` take it.
+/// Every task in the tree as `list_plan` reports one, by its UUID (`tasks::by_uuid`).
 fn known_tasks(entries: &[ListEntry]) -> BTreeMap<String, PlannedTask> {
-    let mut known = BTreeMap::new();
-    let tasks = entries.iter().filter_map(|entry| {
-        let path = entry.path.to_string_lossy();
-        if !crate::tasks::in_task_tree(&path) { return None; }
-        let stem = path.strip_suffix(".md")?;
-        let tail = stem.get(stem.len().checked_sub(36)?..)?;
-        let uuid = plans::task_uuid(tail).ok()?;
-        let task = PlannedTask {
-            path: path.into_owned(),
+    crate::tasks::by_uuid(entries)
+        .into_iter()
+        .map(|(uuid, entry)| (uuid, PlannedTask {
+            path: entry.path.to_string_lossy().into_owned(),
             title: entry.title.clone(),
             status: crate::tasks::task_status_of(entry.metadata.as_ref()),
-        };
-        Some((uuid, task))
-    });
-    for (uuid, task) in tasks {
-        known.entry(uuid).or_insert(task);
-    }
-    known
+        }))
+        .collect()
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -120,86 +107,63 @@ pub struct UnplanArgs {
     pub task: String,
 }
 
-async fn edit(state: &AppState, day: &str, task: &str, mutation: impl FnOnce(&mut Month, &str) -> Result<(), String>) -> Result<CallToolResult, ErrorData> {
-    if let Err(error) = plans::date(day) { return Ok(tool_error(error)); }
-    let uuid = match plans::task_uuid(task) { Ok(uuid) => uuid, Err(error) => return Ok(tool_error(error)) };
-    let month = &day[..7];
-    let path = format!(".mory/plans/{month}.yaml");
-    let blob = crate::find_entry_blob(state, &path).await;
-    let expected = blob.as_ref().map(|(oid, _)| format!("\"{oid}\"")).unwrap_or_else(|| "absent".into());
-    let plan = match blob {
-        Some((_, bytes)) => match String::from_utf8(bytes).map_err(|error| error.to_string()).and_then(|text| plans::read(&text, month)) {
-            Ok(plan) => plan,
-            Err(error) => return Ok(tool_error(format!("{path} is invalid; fix it before writing: {error}"))),
+/// Make one change as the web app makes it (`AppState::change_plans`), and give the commit, or
+/// the refusal as the tool's error. A change the plans already hold is one too: Git would take
+/// it as a commit of its own, saying nothing.
+async fn change(state: &AppState, change: &Change) -> Result<crate::models::PlansChanged, CallToolResult> {
+    match state.change_plans(std::slice::from_ref(change)).await {
+        Ok(changed) if changed.commit.is_some() => Ok(changed),
+        Ok(_) => Err(tool_error(match change.days().as_slice() {
+            [day] if !change.reads_every_month() => format!("The plan for {day} already says that, so nothing was committed."),
+            _ if change.reads_every_month() => "Nothing was left undone, so nothing was committed.".to_owned(),
+            _ => "The plans already say that, so nothing was committed.".to_owned(),
+        })),
+        Err(error) if error.downcast_ref::<crate::models::PlanRefused>().is_some() => Err(tool_error(error.to_string())),
+        Err(error) => {
+            tracing::error!("MCP plan change failed: {:?}", error);
+            Err(tool_error(format!("The plan could not be written: {error:#}")))
         },
-        None => Month::new(),
-    };
-    let plan = match edited(plan, day, &uuid, mutation) { Ok(plan) => plan, Err(error) => return Ok(tool_error(error)) };
-    let content = plans::write(&plan);
-    let (_, entries) = state.get_entries(Some(".tasks/*")).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-    let unknown = !known_tasks(&entries).contains_key(&uuid);
-    match state.save_note_checked(&path, content.as_bytes(), &format!("Update plan for {day}"), &expected).await {
-        Ok(Some(commit)) => json_result(&serde_json::json!({ "path": path, "commit": commit.to_string(), "entries": plan.get(day), "unknown_task": unknown })),
-        Ok(None) => Ok(tool_error("The plan changed during this edit; read it again and retry.")),
-        Err(error) => Ok(tool_error(format!("The plan could not be written: {error}"))),
     }
 }
 
-/// The month as `mutation` leaves it, refused when that is the month it was: Git would take the
-/// unchanged file as a commit of its own, and a month with no file would gain one holding `{}`.
-fn edited(mut plan: Month, day: &str, uuid: &str, mutation: impl FnOnce(&mut Month, &str) -> Result<(), String>) -> Result<Month, String> {
-    let before = plan.clone();
-    mutation(&mut plan, uuid)?;
-    if plan == before {
-        return Err(format!("The plan for {day} already says that, so nothing was committed."));
-    }
-    Ok(plan)
+/// What a day holds once a change is committed. Every day a change names is in a month it wrote.
+fn entries_on<'a>(changed: &'a crate::models::PlansChanged, day: &str) -> Option<&'a Vec<plans::Entry>> {
+    changed.months.get(day.get(..7)?)?.get(day)
+}
+
+/// Whether `task` names no task in the tree, which a plan may still hold: said, not refused.
+async fn unknown(state: &AppState, task: &str) -> Result<bool, ErrorData> {
+    let (_, entries) = state.get_entries(Some(".tasks/*")).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+    Ok(!plans::task_uuid(task).is_ok_and(|uuid| crate::tasks::by_uuid(&entries).contains_key(&uuid)))
+}
+
+/// A change to one day, answered with what that day holds now.
+async fn edit(state: &AppState, day: &str, task: &str, made: Change) -> Result<CallToolResult, ErrorData> {
+    let changed = match change(state, &made).await { Ok(changed) => changed, Err(refused) => return Ok(refused) };
+    json_result(&serde_json::json!({
+        "path": plans::path_of(&day[..7]),
+        "commit": changed.commit.map(|commit| commit.to_string()),
+        "entries": entries_on(&changed, day),
+        "unknown_task": unknown(state, task).await?,
+    }))
 }
 
 pub async fn plan_task(state: &AppState, args: PlanArgs) -> Result<CallToolResult, ErrorData> {
-    edit(state, &args.date, &args.task, |plan, uuid| { plan_entry(plan, &args.date, uuid, args.origin); Ok(()) }).await
+    let made = Change::Plan { date: args.date.clone(), task: args.task.clone(), origin: args.origin, position: None };
+    edit(state, &args.date, &args.task, made).await
 }
 pub async fn record_result(state: &AppState, args: ResultArgs) -> Result<CallToolResult, ErrorData> {
-    edit(state, &args.date, &args.task, |plan, uuid| record_entry(plan, &args.date, uuid, args.result)).await
+    let made = Change::Record { date: args.date.clone(), task: args.task.clone(), result: args.result };
+    edit(state, &args.date, &args.task, made).await
 }
 pub async fn unplan_task(state: &AppState, args: UnplanArgs) -> Result<CallToolResult, ErrorData> {
-    edit(state, &args.date, &args.task, |plan, uuid| unplan_entry(plan, &args.date, uuid)).await
-}
-
-fn record_entry(plan: &mut Month, day: &str, uuid: &str, result: Option<Outcome>) -> Result<(), String> {
-    let entry = plan.get_mut(day).and_then(|entries| entries.iter_mut().find(|entry| entry.task == uuid));
-    let Some(entry) = entry else { return Err("This task is not planned on that date.".into()); };
-    // An interruption is work that came up and was done, so the web app offers Missed only for a
-    // planned entry.
-    if entry.origin == Origin::Interruption && result == Some(Outcome::Missed) {
-        return Err("An interruption was worked on by definition; `missed` is for a planned entry. Use unplan_task if it did not happen.".into());
-    }
-    entry.result = result;
-    Ok(())
-}
-
-fn unplan_entry(plan: &mut Month, day: &str, uuid: &str) -> Result<(), String> {
-    let entries = plan.get_mut(day).filter(|entries| entries.iter().any(|entry| entry.task == uuid));
-    let Some(entries) = entries else { return Err("This task is not planned on that date.".into()); };
-    entries.retain(|entry| entry.task != uuid);
-    Ok(())
-}
-
-// Recording an interruption also records work when the day already contains the task.
-fn plan_entry(plan: &mut Month, day: &str, uuid: &str, origin: Origin) {
-    let worked = origin == Origin::Interruption;
-    plans::put(plan, day, uuid, origin);
-    if worked {
-        if let Some(entry) = plan.get_mut(day).and_then(|entries| entries.iter_mut().find(|entry| entry.task == uuid)) {
-            entry.result = Some(Outcome::Worked);
-        }
-    }
+    let made = Change::Unplan { date: args.date.clone(), task: args.task.clone() };
+    edit(state, &args.date, &args.task, made).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plans::Entry;
 
     #[test]
     fn a_planned_task_is_named_by_the_uuid_its_file_name_ends_with() {
@@ -226,57 +190,5 @@ mod tests {
             title: Some("Report".to_owned()),
             status: Some("todo".to_owned()),
         });
-    }
-
-    #[test]
-    fn an_edit_that_changes_nothing_is_refused() {
-        let uuid = "4955857d-3267-4b94-83f2-538a428970d7";
-        let day = "2026-10-05";
-        let mut plan = Month::new();
-        plans::put(&mut plan, day, uuid, Origin::Planned);
-        let unchanged = |result: Result<Month, String>| result.expect_err("nothing changed").contains("nothing was committed");
-        assert!(unchanged(edited(plan.clone(), day, uuid, |plan, uuid| { plan_entry(plan, day, uuid, Origin::Planned); Ok(()) })));
-        assert!(unchanged(edited(plan.clone(), day, uuid, |plan, uuid| record_entry(plan, day, uuid, None))));
-        // Taking off what is not there names why, rather than committing the month as it was.
-        let absent = edited(Month::new(), day, uuid, |plan, uuid| unplan_entry(plan, day, uuid));
-        assert_eq!(absent, Err("This task is not planned on that date.".to_owned()));
-        let elsewhere = edited(plan.clone(), "2026-10-06", uuid, |plan, uuid| unplan_entry(plan, "2026-10-06", uuid));
-        assert_eq!(elsewhere, Err("This task is not planned on that date.".to_owned()));
-        let recorded = edited(plan.clone(), day, uuid, |plan, uuid| record_entry(plan, day, uuid, Some(Outcome::Worked))).unwrap();
-        assert_eq!(recorded[day][0].result, Some(Outcome::Worked));
-        assert_eq!(edited(plan, day, uuid, |plan, uuid| unplan_entry(plan, day, uuid)).unwrap()[day], vec![]);
-    }
-
-    #[test]
-    fn an_interruption_is_not_missed() {
-        let uuid = "4955857d-3267-4b94-83f2-538a428970d7";
-        let day = "2026-10-05";
-        let mut plan = Month::new();
-        plans::put(&mut plan, day, uuid, Origin::Interruption);
-        assert!(record_entry(&mut plan, day, uuid, Some(Outcome::Missed)).unwrap_err().contains("planned entry"));
-        assert_eq!(plan[day][0].result, Some(Outcome::Worked));
-        record_entry(&mut plan, day, uuid, None).unwrap();
-        assert_eq!(plan[day][0].result, None);
-    }
-
-    #[test]
-    fn mcp_interruption_records_work_without_changing_existing_origin_or_order() {
-        let uuid = "4955857d-3267-4b94-83f2-538a428970d7";
-        let other = "2a997a71-0d2b-4938-b8ff-5178c28a5ad9";
-        let day = "2026-10-05";
-        for result in [None, Some(Outcome::Missed)] {
-            let mut plan = Month::new();
-            plans::put(&mut plan, day, other, Origin::Planned);
-            plans::put(&mut plan, day, uuid, Origin::Planned);
-            plan.get_mut(day).unwrap()[1].result = result.clone();
-            plan_entry(&mut plan, day, uuid, Origin::Planned);
-            assert_eq!(plan[day][1].result, result);
-            plan_entry(&mut plan, day, uuid, Origin::Interruption);
-            plan_entry(&mut plan, day, uuid, Origin::Interruption);
-            assert_eq!(plan[day], vec![
-                Entry { task: other.into(), origin: Origin::Planned, result: None },
-                Entry { task: uuid.into(), origin: Origin::Planned, result: Some(Outcome::Worked) },
-            ]);
-        }
     }
 }
