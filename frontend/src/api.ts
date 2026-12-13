@@ -2,6 +2,7 @@ import axios from 'axios';
 import { getAxios } from '@/axios';
 import { encodePath } from '@/encode-path';
 import YAML from 'yaml';
+import type { PlanChange, PlansChanged } from '@/plans';
 import type { Status } from '@/task';
 
 
@@ -289,6 +290,13 @@ async function moveInTree(url: string, path: string, parent: string | null, dryR
     const response = await getAxios().post(url, { path, parent, dry_run: dryRun });
     const renames = response.data.renames as { from: string; to: string }[];
     return renames.map(({ from, to }) => [from, to]);
+}
+
+// Changes the day plans, each change made to what the one before left, in one commit or not at
+// all. moried answers 409 with why for a change it refuses, as it tells the plan tools.
+export async function changePlans(changes: readonly PlanChange[]): Promise<PlansChanged> {
+    const response = await getAxios().post('/v2/plan-changes', { changes });
+    return response.data as PlansChanged;
 }
 
 // A file's version as moried names it: its ETag, without the weak mark a proxy compressing the file

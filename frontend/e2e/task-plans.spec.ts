@@ -526,10 +526,8 @@ test('keeps the interruption selection fixed while its plan is saving', async ({
     });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    await context.route(`${API_URL}notes/**`, async (route) => {
-        if (route.request().method() === 'PUT') {
-            await gate;
-        }
+    await context.route(`${API_URL}v2/plan-changes`, async (route) => {
+        await gate;
         await route.fallback();
     });
     await page.goto('/tasks-next/_/descendants/schedule');
@@ -546,6 +544,8 @@ test('keeps the interruption selection fixed while its plan is saving', async ({
         release();
     }
     await expect(dialog).not.toBeVisible();
+    // One change, which records the work too: moried makes it as it does for `plan_task`.
+    expect(repository.planChanges).toEqual([[{ kind: 'plan', date: '2026-10-04', task: A, origin: 'interruption' }]]);
     const write = repository.writes.at(-1)!;
     expect(YAML.parse(write.content)['2026-10-04']).toEqual([{ task: B, origin: 'planned' }, { task: A, origin: 'interruption', result: 'worked' }]);
 });

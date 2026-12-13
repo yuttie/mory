@@ -1,8 +1,9 @@
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import axios from 'axios';
+import { refusalOf } from '@/api';
 import { useFilesStore } from '@/stores/files';
-import { collectUndone, isPlanDate, PLAN_UUID, planMonthOf, putPlanEntry, readPlan, writePlan, type MonthPlan, type PlanOrigin, type PlanResult } from '@/plans';
+import { planMonthOf, readPlan, type MonthPlan, type PlanChange, type PlanOrigin, type PlanResult, type PlansChanged } from '@/plans';
 
 const planPath = (month: string) => `.mory/plans/${month}.yaml`;
 // Only a file named for a month holds a plan. One named otherwise, such as `2026-13.yaml`, is never
@@ -105,154 +106,51 @@ export const usePlansStore = defineStore('plans', () => {
         await files.refresh();
         await readMonths(knownMonths());
     }
-    async function saveMonth(month: string, plan: MonthPlan): Promise<void> {
-        if (errors.value[month]) {
-            throw new Error(`Fix the invalid ${month} plan before writing it: ${errors.value[month]}`);
-        }
-        const content = writePlan(plan);
-        readPlan(content, month);
-        try {
-            await files.writeChecked(planPath(month), content, etags.get(month) ?? 'absent');
-        }
-        catch (error) {
-            if (axios.isAxiosError(error) && error.response?.status === 412) {
-                await readMonth(month);
-                throw new Error('This plan changed elsewhere. It has been reloaded; retry your change.', { cause: error });
-            }
-            throw error;
-        }
-        // Do not refetch the tag after saving: another writer may already own that version.
-        etags.delete(month);
-        months.value[month] = plan;
-        await readMonth(month);
-    }
-    function change(date: string, edit: (plan: MonthPlan) => void): Promise<void> {
-        if (!isPlanDate(date)) {
-            return Promise.reject(new Error('Use a valid date in YYYY-MM-DD format.'));
-        }
+    // Asks moried for `changes`, which makes them in one commit or refuses them all, as it does
+    // for the plan tools: what a change comes to is not worked out here. The months it wrote are
+    // read again before this resolves, so the views draw the plan as it now stands.
+    //
+    // A refusal mostly means the view asked about a plan it no longer shows as it is -- a task
+    // taken off the day on another device, say -- so the months named are read again then too.
+    function change(changes: readonly PlanChange[]): Promise<PlansChanged> {
         return serialize(async () => {
-            const month = date.slice(0, 7);
-            await readMonth(month);
-            const next = JSON.parse(JSON.stringify(months.value[month])) as MonthPlan;
-            edit(next);
-            await saveMonth(month, next);
-        });
-    }
-    function planTask(date: string, uuid: string, origin: PlanOrigin = 'planned', position?: number): Promise<void> {
-        if (!PLAN_UUID.test(uuid)) {
-            return Promise.reject(new Error('A task reference must be a UUIDv4.'));
-        }
-        return change(date, (plan) => {
-            const id = uuid.toLowerCase();
-            const exists = plan[date]?.some((entry) => entry.task === id);
-            putPlanEntry(plan, date, id, origin);
-            if (!exists && position !== undefined) {
-                const entries = plan[date];
-                const entry = entries.pop()!;
-                entries.splice(position, 0, entry);
+            let changed: PlansChanged;
+            try {
+                changed = await files.changePlans(changes);
             }
-        });
-    }
-    function recordResult(date: string, uuid: string, result?: PlanResult): Promise<void> {
-        return change(date, (plan) => {
-            const entry = plan[date]?.find((entry) => entry.task === uuid.toLowerCase());
-            if (!entry) {
-                throw new Error('This task is not planned on that day.');
-            }
-            if (result === undefined) {
-                delete entry.result;
-            }
-            else {
-                entry.result = result;
-            }
-        });
-    }
-    function moveTask(from: string, to: string, uuid: string, position: number): Promise<void> {
-        if (!isPlanDate(from) || !isPlanDate(to) || !PLAN_UUID.test(uuid)) {
-            return Promise.reject(new Error('Use valid dates and a task UUIDv4.'));
-        }
-        return serialize(async () => {
-            const sourceMonth = from.slice(0, 7);
-            const targetMonth = to.slice(0, 7);
-            await readMonth(sourceMonth);
-            if (sourceMonth !== targetMonth) {
-                await readMonth(targetMonth);
-            }
-            const source = JSON.parse(JSON.stringify(months.value[sourceMonth])) as MonthPlan;
-            const target = sourceMonth === targetMonth ? source : JSON.parse(JSON.stringify(months.value[targetMonth])) as MonthPlan;
-            const entries = source[from] ?? [];
-            const index = entries.findIndex((entry) => entry.task === uuid.toLowerCase());
-            if (index === -1) {
-                throw new Error('This task is no longer planned on the source day.');
-            }
-            if (from !== to && target[to]?.some((entry) => entry.task === uuid.toLowerCase())) {
-                throw new Error('This task is already planned on the destination day.');
-            }
-            const [entry] = entries.splice(index, 1);
-            (target[to] ??= []).splice(position, 0, entry);
-            if (sourceMonth === targetMonth) {
-                await saveMonth(sourceMonth, source);
-            }
-            else {
-                // Across month files, retain the source until the destination is safely written.
-                await saveMonth(targetMonth, target);
-                try {
-                    await saveMonth(sourceMonth, source);
+            catch (error) {
+                const why = refusalOf(error);
+                if (why !== undefined) {
+                    const named = changes.flatMap((change) => change.kind === 'move' ? [change.from, change.to] : change.kind === 'collect' ? [change.today] : [change.date]);
+                    await readMonths(named.map((date) => date.slice(0, 7)).filter((month) => /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month))).catch(() => undefined);
+                    throw new Error(why, { cause: error });
                 }
-                catch (error) {
-                    throw new Error('The destination was saved, but moving the source failed. Reload the plans before retrying.', { cause: error });
-                }
+                throw error;
             }
+            await readMonths(changed.months);
+            return changed;
         });
     }
-    function unplanTask(date: string, uuid: string): Promise<void> {
-        return change(date, (plan) => { plan[date] = (plan[date] ?? []).filter((entry) => entry.task !== uuid.toLowerCase()); });
+    async function planTask(date: string, uuid: string, origin: PlanOrigin = 'planned', position?: number): Promise<void> {
+        await change([{ kind: 'plan', date, task: uuid, origin, ...(position === undefined ? {} : { position }) }]);
     }
-    function reorder(date: string, uuids: readonly string[]): Promise<void> {
-        return change(date, (plan) => {
-            const entries = plan[date] ?? [];
-            if (uuids.length !== entries.length || new Set(uuids).size !== entries.length || uuids.some((uuid) => !entries.some((entry) => entry.task === uuid))) {
-                throw new Error('The plan changed during reordering. Reload and retry.');
-            }
-            plan[date] = uuids.map((uuid) => entries.find((entry) => entry.task === uuid)!);
-        });
+    async function recordResult(date: string, uuid: string, result?: PlanResult): Promise<void> {
+        await change([{ kind: 'record', date, task: uuid, ...(result === undefined ? {} : { result }) }]);
     }
-    function collect(today: string, statusOf: (uuid: string) => string | undefined): Promise<void> {
-        if (!isPlanDate(today)) {
-            return Promise.reject(new Error('Use a valid date in YYYY-MM-DD format.'));
+    // To `position` among the entries of `to` other than the one moved, which is how a day is
+    // reordered too: `from` and `to` are then the same day.
+    async function moveTask(from: string, to: string, uuid: string, position: number): Promise<void> {
+        await change([{ kind: 'move', from, to, task: uuid, position }]);
+    }
+    async function unplanTask(date: string, uuid: string): Promise<void> {
+        await change([{ kind: 'unplan', date, task: uuid }]);
+    }
+    async function collect(today: string): Promise<void> {
+        const { left_out: leftOut } = await change([{ kind: 'collect', today }]);
+        // Thrown once the rest is collected, so the error alert says what was not.
+        if (leftOut.length > 0) {
+            throw new Error(`Left out ${leftOut.join(', ')}, which could not be read, and collected undone tasks from the other months. Collect again once ${leftOut.length === 1 ? 'it reads' : 'they read'}.`);
         }
-        return serialize(async () => {
-            const currentMonth = today.slice(0, 7);
-            // A month that does not read is in `errors` once the rest are read, and is dealt with
-            // below. A listing that cannot be refreshed still stops the collection: without it, which
-            // months there are to collect from is not known.
-            historyRequested = true;
-            await files.refresh();
-            await readMonths(knownMonths()).catch(() => undefined);
-            if (!months.value[currentMonth] && !errors.value[currentMonth]) {
-                await readMonth(currentMonth);
-            }
-            if (errors.value[currentMonth]) {
-                throw new Error(`Collected nothing: the ${currentMonth} plan, which today's tasks go into, could not be read: ${errors.value[currentMonth]}`);
-            }
-            // A past month that does not read is left out rather than refusing the whole collection,
-            // which one old mistake would then block for good. So is what the store still holds of
-            // one that could not be fetched: it may be out of date, and what it added to today would
-            // be saved before its own write was refused.
-            const unreadable = Object.keys(errors.value).filter((month) => month < currentMonth).sort();
-            const readable = Object.fromEntries(Object.entries(months.value).filter(([month]) => !errors.value[month]));
-            const next = JSON.parse(JSON.stringify(readable)) as Record<string, MonthPlan>;
-            const changed = collectUndone(next, today, statusOf);
-            // Save today's additions first. If a later month fails, collecting again deduplicates today.
-            const order = [...changed].sort((a, b) => a === currentMonth ? -1 : b === currentMonth ? 1 : a.localeCompare(b));
-            for (const month of order) {
-                await saveMonth(month, next[month]);
-            }
-            // Thrown after saving, as a partial move is, so the error alert says what was not done.
-            if (unreadable.length > 0) {
-                throw new Error(`Left out ${unreadable.join(', ')}, which could not be read, and collected undone tasks from the other months. Collect again once ${unreadable.length === 1 ? 'it reads' : 'they read'}.`);
-            }
-        });
     }
     /// The commit the last read of `month` began at, or `null` if it reached no file or none has
     /// been made.
@@ -272,5 +170,5 @@ export const usePlansStore = defineStore('plans', () => {
             void loadMonths(knownMonths()).catch(() => undefined);
         }
     });
-    return { months, days, errors, readAt, loadMonths, loadMonthsAt, loadAll: () => serialize(loadAll), planTask, moveTask, recordResult, unplanTask, reorder, collect, plannedDays, missedCount };
+    return { months, days, errors, readAt, loadMonths, loadMonthsAt, loadAll: () => serialize(loadAll), change, planTask, moveTask, recordResult, unplanTask, collect, plannedDays, missedCount };
 });

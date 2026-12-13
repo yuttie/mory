@@ -1,6 +1,7 @@
 import type { BrowserContext } from '@playwright/test';
 import YAML from 'yaml';
 import { createHash } from 'node:crypto';
+import { changePlans, Refused, type Change } from './plan-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
 // VITE_APP_API_URL of its own: `playwright.config.ts` hands this value to the dev
@@ -40,6 +41,8 @@ export interface Repository {
     renames: { from: string; to: string }[];
     // The renames made together, as one commit: those of each move of a note or a task.
     moves: { from: string; to: string }[][];
+    // The changes to the day plans asked for together, as one commit.
+    planChanges: Change[][];
     deletes: string[];
 }
 
@@ -61,7 +64,7 @@ export async function mockBackend(
     options: MockOptions = {},
 ): Promise<Repository> {
     const files = new Map(Object.entries(notes));
-    const repository: Repository = { writes: [], renames: [], moves: [], deletes: [] };
+    const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], deletes: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
     const etagOf = (content: string) => `"${createHash('sha1').update(content).digest('hex')}"`;
@@ -196,6 +199,42 @@ export async function mockBackend(
                 commit += 1;
             }
             await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
+            return;
+        }
+        // The day plans changed as moried changes them, every change asked for or none, in one
+        // commit: each month written is a write, as a save of it would be.
+        if (path === '/api/v2/plan-changes' && request.method() === 'POST') {
+            const { changes } = request.postDataJSON() as { changes: Change[] };
+            const statusOf = (uuid: string) => {
+                const task = [...files].find(([name]) => name.startsWith('.tasks/') && name.endsWith(`${uuid}.md`));
+                if (task === undefined) {
+                    return undefined;
+                }
+                const frontmatter = task[1].startsWith('---\n') ? YAML.parse(task[1].split(/^---$/m)[1]) : null;
+                return frontmatter?.task?.status?.kind ?? 'backlog';
+            };
+            try {
+                const { written, leftOut } = changePlans(files, changes, statusOf);
+                for (const write of written) {
+                    files.set(write.path, write.content);
+                    repository.writes.push(write);
+                }
+                repository.planChanges.push(changes);
+                if (written.length > 0) {
+                    commit += 1;
+                }
+                await route.fulfill({ json: {
+                    commit: written.length > 0 ? commitId() : null,
+                    months: written.map((write) => write.path.slice('.mory/plans/'.length, -'.yaml'.length)),
+                    left_out: leftOut,
+                } });
+            }
+            catch (error) {
+                if (!(error instanceof Refused)) {
+                    throw error;
+                }
+                await route.fulfill({ status: 409, body: error.message, contentType: 'text/plain' });
+            }
             return;
         }
         if (path.startsWith('/api/notes/')) {

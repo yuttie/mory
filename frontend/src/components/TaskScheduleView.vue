@@ -358,14 +358,8 @@ function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry;
             }
         }
         else if (event.moved) {
-            const ordered = (plans.days[date] ?? []).map((entry) => entry.task);
-            const current = ordered.indexOf(event.moved.element.task);
-            if (current === -1) {
-                throw new Error('The plan changed during reordering. Reload and retry.');
-            }
-            const [uuid] = ordered.splice(current, 1);
-            ordered.splice(event.moved.newIndex, 0, uuid);
-            await plans.reorder(date, ordered);
+            // A day is reordered as an entry is moved to another: to its place among the rest.
+            await plans.moveTask(date, date, event.moved.element.task, event.moved.newIndex);
         }
     });
 }
@@ -382,17 +376,13 @@ async function recordInterruption(): Promise<void> {
     const date = interruptionDate.value;
     const task = interruptionTask.value;
     if (date && task) {
-        await plans.planTask(date, task, 'interruption');
         // An already planned task keeps its origin but still records that work happened.
-        await plans.recordResult(date, task, 'worked');
+        await plans.planTask(date, task, 'interruption');
         interruptionDate.value = null;
     }
 }
 async function collect(): Promise<void> {
-    await plans.collect(dayjs().format('YYYY-MM-DD'), (uuid) => {
-        const task = taskOf(uuid);
-        return task ? task.metadata?.task?.status?.kind ?? 'backlog' : undefined;
-    });
+    await plans.collect(dayjs().format('YYYY-MM-DD'));
 }
 // Read when the months shown change, not at every step. A read holds the controls disabled for its
 // round trip, so a day at a time it would drop the next click on nearly every step, and the store
