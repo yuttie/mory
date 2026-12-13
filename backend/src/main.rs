@@ -73,6 +73,7 @@ mod ical;
 mod mcp;
 mod note_events;
 mod note_moves;
+mod note_text;
 mod oauth;
 mod push;
 mod schedule;
