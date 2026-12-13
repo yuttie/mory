@@ -38,7 +38,7 @@ function mimeTypeOf(path: string): string {
 export interface Repository {
     writes: { path: string; content: string }[];
     renames: { from: string; to: string }[];
-    // The renames made together, as one commit: those of each request for several.
+    // The renames made together, as one commit: those of each move of a note.
     moves: { from: string; to: string }[][];
     deletes: string[];
 }
@@ -130,31 +130,38 @@ export async function mockBackend(
             }
             return;
         }
-        // All of the renames or none, each made after the ones before it, as moried makes them.
-        if (path === '/api/v2/renames' && request.method() === 'POST') {
-            const renames = request.postDataJSON().renames as { from: string; to: string }[];
-            const moved = new Map(files);
-            for (const { from, to } of renames) {
-                const content = moved.get(from);
-                if (content === undefined) {
-                    await route.fulfill({ status: 404, json: {} });
-                    return;
-                }
-                moved.delete(from);
-                if (moved.has(to)) {
-                    await route.fulfill({ status: 409, body: `There is already a file at ${to}`, contentType: 'text/plain' });
-                    return;
-                }
-                moved.set(to, content);
+        // A note moved under another, or to the top level, with the files in its directory, all
+        // of it or none. A stand-in for what moried lays out, which its own tests hold: the note
+        // keeps its name, and a file already at a path one of them would take refuses the move.
+        if (path === '/api/v2/note-moves' && request.method() === 'POST') {
+            const { path: note, parent, dry_run: dryRun } = request.postDataJSON() as { path: string; parent: string | null; dry_run?: boolean };
+            if (!files.has(note)) {
+                await route.fulfill({ status: 404, json: {} });
+                return;
             }
-            files.clear();
-            for (const [name, content] of moved) {
-                files.set(name, content);
+            const withoutExtension = (name: string) => name.replace(/\.[^./]+$/, '');
+            const to = (parent === null ? '' : `${withoutExtension(parent)}/`) + note.slice(note.lastIndexOf('/') + 1);
+            const renames = to === note ? [] : [
+                { from: note, to },
+                ...Array.from(files.keys())
+                    .filter((name) => name.startsWith(`${withoutExtension(note)}/`))
+                    .map((name) => ({ from: name, to: withoutExtension(to) + name.slice(withoutExtension(note).length) })),
+            ];
+            const taken = renames.find((rename) => files.has(rename.to));
+            if (taken !== undefined) {
+                await route.fulfill({ status: 409, body: `${taken.to} already exists`, contentType: 'text/plain' });
+                return;
             }
-            repository.renames.push(...renames);
-            repository.moves.push(renames);
-            commit += 1;
-            await route.fulfill({ json: true });
+            if (dryRun !== true && renames.length > 0) {
+                for (const rename of renames) {
+                    files.set(rename.to, files.get(rename.from) as string);
+                    files.delete(rename.from);
+                }
+                repository.renames.push(...renames);
+                repository.moves.push(renames);
+                commit += 1;
+            }
+            await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
             return;
         }
         if (path.startsWith('/api/notes/')) {

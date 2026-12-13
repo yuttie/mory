@@ -182,7 +182,7 @@
                 v-model="moveDialogIsVisible"
                 v-bind:path="notePath"
                 v-bind:title="title"
-                v-on:move="renameAll"
+                v-on:move="move"
             />
             <v-dialog
                 v-model="showConfirmationDialog"
@@ -1384,23 +1384,29 @@ function rename() {
     const oldPath = notePath.value;
     const renamedTo = newPath.value;
     if (renamedTo !== null && renamedTo !== oldPath) {
-        renameAll([[oldPath, renamedTo]]);
+        void relocate(oldPath, async () => {
+            await files.rename(oldPath, renamedTo);
+            return renamedTo;
+        });
     }
 }
 
-// Renames the note, the first of `renames`, and with it the files that go where it goes, as the
-// notes under one moved do: all of them or none, in one commit.
-async function renameAll(renames: [string, string][]) {
-    if (renames.length === 0) {
-        return;
-    }
-    const [from, to] = renames[0];
+// Under the note at `parent`, or to the top level for `null`, with the files under it: moried lays
+// the move out and makes it in one commit.
+function move(parent: string | null) {
+    const oldPath = notePath.value;
+    void relocate(oldPath, async () => (await files.moveNote(oldPath, parent))[0]?.[1] ?? null);
+}
+
+// Gives the note at `from` another path, as `run` does, which resolves to it, or to `null` where
+// the note stays, and takes the view along.
+async function relocate(from: string, run: () => Promise<string | null>) {
     isRenaming.value = true;
     try {
-        await files.renameAll(renames);
+        const to = await run();
         // Only from the note itself: a reader who has gone on to another while the rename was
         // under way has its text in the view now, which would be shown as the renamed note's.
-        if (notePath.value === from) {
+        if (to !== null && notePath.value === from) {
             skipNextPathWatch = true;
             ownNavigation = true;
             // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
@@ -1414,10 +1420,10 @@ async function renameAll(renames: [string, string][]) {
     }
     catch (err) {
         if (axios.isAxiosError(err) && err.response?.status === 401) {
-            // Unauthorized: nothing was renamed, so all of it is made once the reader has logged
-            // in again.
+            // Unauthorized: nothing was renamed, so it is asked for again once the reader has
+            // logged in again.
             emit('tokenExpired', () => {
-                void renameAll(renames);
+                void relocate(from, run);
                 focusOrBlurEditor();
             });
             return;

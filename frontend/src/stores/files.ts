@@ -325,15 +325,16 @@ export const useFilesStore = defineStore('files', () => {
         ));
     }
 
-    // Renames several files as one change, all of them or none, each after the ones before it.
-    async function renameAll(renames: readonly (readonly [string, string])[]): Promise<void> {
-        await api.renameNotes(renames);
-        await patchEntries((entries) => renames.reduce(
-            (renamed, [oldPath, newPath]) => renamed.map(
-                (entry) => entry.path === oldPath ? { ...entry, path: newPath } : entry,
-            ),
-            entries,
-        ));
+    // Moves a note in the note tree, with the files under it, and gives what moried renamed for
+    // it, the note first. They are in the listing at once, as one rename is.
+    async function moveNote(path: string, parent: string | null): Promise<[string, string][]> {
+        const renames = await api.moveNote(path, parent);
+        const renamed = new Map(renames);
+        await patchEntries((entries) => entries.map((entry) => {
+            const to = renamed.get(entry.path);
+            return to === undefined ? entry : { ...entry, path: to };
+        }));
+        return renames;
     }
 
     async function remove(path: string): Promise<boolean> {
@@ -420,7 +421,7 @@ export const useFilesStore = defineStore('files', () => {
         writeChecked,
         write,
         rename,
-        renameAll,
+        moveNote,
         remove,
         upload,
         search,

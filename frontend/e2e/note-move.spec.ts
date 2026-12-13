@@ -216,6 +216,8 @@ test('moves a note with the keyboard alone', async ({ context, page }) => {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await expect(chosen(page)).toHaveText('Under: Archive');
+    // Once moried has said the move can be made: Tab passes a button still disabled.
+    await expect(moveHere(page)).toBeEnabled();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(moveHere(page)).toBeFocused();
@@ -266,12 +268,13 @@ test('moves once for Enter pressed twice', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     const asked: string[] = [];
     page.on('request', (request) => {
-        if (request.method() === 'POST' && request.url() === `${API_URL}v2/renames`) {
+        if (request.url() === `${API_URL}v2/note-moves` && request.postDataJSON().dry_run !== true) {
             asked.push(request.url());
         }
     });
     await openMove(page, 'projects/plan.md');
     await parents(page).getByRole('option', { name: /^Ideas / }).click();
+    await expect(moveHere(page)).toBeEnabled();
     await moveHere(page).focus();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
@@ -393,7 +396,7 @@ test('refuses a move onto a file already there', async ({ context, page }) => {
 
     await parents(page).getByText('Archive', { exact: true }).click();
 
-    await expect(dialog(page).getByRole('alert')).toHaveText('There is already a file at archive/ideas.md.');
+    await expect(dialog(page).getByRole('alert')).toHaveText('archive/ideas.md already exists');
     await expect(chosen(page)).toHaveText('Under: Archive');
     await expect(moveHere(page)).toBeDisabled();
     expect(repository.renames).toEqual([]);

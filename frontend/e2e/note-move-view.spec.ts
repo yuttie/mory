@@ -18,8 +18,11 @@ async function holdMove(page: Page): Promise<() => void> {
     const released = new Promise<void>((resolve) => {
         release = resolve;
     });
-    await page.route(`${API_URL}v2/renames`, async (route) => {
-        await released;
+    await page.route(`${API_URL}v2/note-moves`, async (route) => {
+        // Not the dialog asking what a move would do, which moves nothing.
+        if (route.request().postDataJSON().dry_run !== true) {
+            await released;
+        }
         await route.fallback();
     });
     return release;
@@ -104,13 +107,16 @@ test('moves the note and the files under it as one change', async ({ context, pa
 
 test('moves nothing where the move is refused', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
-    await page.route(`${API_URL}v2/renames`, async (route) => {
-        await route.fulfill({ status: 409, body: 'There is already a file at ideas/plan/step.md', contentType: 'text/plain' });
+    // Only once asked to move: asked what the move would do, moried saw nothing in its way yet.
+    await page.route(`${API_URL}v2/note-moves`, async (route) => {
+        await (route.request().postDataJSON().dry_run === true
+            ? route.fallback()
+            : route.fulfill({ status: 409, body: 'ideas/plan/step.md already exists', contentType: 'text/plain' }));
     });
     await page.goto('/note/projects/plan.md');
     await moveUnder(page, 'Ideas');
 
-    await expect(page.getByText('There is already a file at ideas/plan/step.md')).toBeVisible();
+    await expect(page.getByText('ideas/plan/step.md already exists')).toBeVisible();
     await expect(page).toHaveURL(/\/note\/projects\/plan\.md$/);
     expect(repository.renames).toEqual([]);
 });

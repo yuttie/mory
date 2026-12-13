@@ -139,9 +139,10 @@ import { computed, nextTick, ref, useId, watch } from 'vue';
 import { mdiFileDocumentOutline, mdiFolderOutline, mdiMagnify } from '@mdi/js';
 import axios from 'axios';
 
+import { moveNote, refusalOf } from '@/api';
 import type { ListEntry2 } from '@/api';
 import FilesSyncProgress from '@/components/FilesSyncProgress.vue';
-import { canHaveChildNote, noteMoves, parentNoteOf } from '@/note-forest';
+import { canHaveChildNote, parentNoteOf } from '@/note-forest';
 import { stripExtension } from '@/path-forest';
 import { useAppStore } from '@/stores/app';
 import { useFilesStore } from '@/stores/files';
@@ -165,8 +166,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void;
-    // The renames that make the move, the note's own first.
-    (e: 'move', moves: [string, string][]): void;
+    // The note to move it under, `null` for the top level.
+    (e: 'move', parent: string | null): void;
 }>();
 
 const appStore = useAppStore();
@@ -262,25 +263,58 @@ const chosenPlace = computed<string>(() => {
     return selected.value ?? 'Top level';
 });
 
-const planned = computed<ReturnType<typeof noteMoves>>(() => (
-    selected.value === undefined ? { moves: [] } : noteMoves(files.entries, props.path, selected.value)
+// What moried says of a move under the parent chosen, asked as it is chosen: whether it would
+// move anything, and why not where it would be refused. moried lays a move out, for the MCP tool
+// as for this dialog, so it is asked rather than worked out here a second way; nothing is moved
+// until the button is pressed. `null` until the answer for the parent chosen has come.
+const tried = ref<{ parent: string | null; moves: boolean; refusal: string | null } | null>(null);
+
+const answer = computed(() => (
+    tried.value !== null && tried.value.parent === selected.value ? tried.value : null
 ));
 
-// Empty where the note already is, which the dialog opens on, and for a move that cannot be made.
-const moves = computed<[string, string][]>(() => 'moves' in planned.value ? planned.value.moves : []);
+const refusal = computed<string | null>(() => answer.value?.refusal ?? null);
 
-const refusal = computed<string | null>(() => 'refusal' in planned.value ? planned.value.refusal : null);
+// Not where the note already is, which the dialog opens on, nor before the listing synced as the
+// dialog opened has come, which is what says where that is.
+const canMove = computed<boolean>(() => !isListing.value && listingError.value === null && answer.value?.moves === true);
 
-// Only once the listing synced as the dialog opened has come, and not once that sync has failed:
-// the renames are worked out from the listing, and one that does not hold the notes under the
-// note, as none does before the first sync after a page loads, would move it without them.
-const canMove = computed<boolean>(() => !isListing.value && listingError.value === null && moves.value.length > 0);
+function tryMove(parent: string | null | undefined): void {
+    tried.value = null;
+    // The reader's own choice only: where the note is needs no asking.
+    if (!props.modelValue || parent === undefined || chosen.value === undefined) {
+        return;
+    }
+    const path = props.path;
+    // Only the answer for the parent still chosen counts.
+    const current = (): boolean => props.modelValue && props.path === path && selected.value === parent;
+    moveNote(path, parent, true).then((renames) => {
+        if (current()) {
+            tried.value = { parent, moves: renames.length > 0, refusal: null };
+        }
+    }).catch((error) => {
+        if (!current()) {
+            return;
+        }
+        if (axios.isAxiosError(error) && error.response?.status === 401) {
+            appStore.invalidateToken(() => tryMove(parent));
+            return;
+        }
+        const reason = refusalOf(error)
+            ?? (axios.isAxiosError(error) && error.response?.status === 404
+                ? 'The note is no longer there.'
+                : `Could not ask about the move: ${error instanceof Error ? error.message : String(error)}`);
+        tried.value = { parent, moves: false, refusal: reason };
+    });
+}
+
+watch(selected, tryMove);
 
 // Once, while the dialog is open: Enter pressed again on the button as it closes would start the
-// same renames over, which moried refuses once the first have moved the files.
+// same move over, which moried refuses once the first has moved the files.
 function confirm(): void {
-    if (props.modelValue && canMove.value) {
-        emit('move', moves.value);
+    if (props.modelValue && canMove.value && selected.value !== undefined) {
+        emit('move', selected.value);
         emit('update:modelValue', false);
     }
 }
@@ -339,6 +373,8 @@ watch(() => props.modelValue, async (isOpen) => {
             : null;
         isDrawn.value = true;
         chosen.value = undefined;
+        // Asked anew: the answer the last opening had was for the files as they were then.
+        tried.value = null;
         search.value = '';
         openings.value += 1;
         listFiles(openings.value);
