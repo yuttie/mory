@@ -28,7 +28,7 @@ use crate::oauth::{AccessClaims, SCOPE_WRITE};
 
 pub(crate) mod frontmatter;
 mod event_tools;
-mod task_tools;
+pub(crate) mod task_tools;
 mod plan_tools;
 pub(crate) mod tools;
 
