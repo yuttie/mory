@@ -764,15 +764,46 @@ pub struct CreateTaskArgs {
     /// The hard cutoff, written as `available_from` is.
     #[serde(default)]
     pub deadline: Option<String>,
+    /// When `due_by` rings, as a list: offsets from it (`-1h` before, `+1h` after, in w, d, h, m
+    /// or s) or times on its day (`09:00`, `-1d 18:00`). Omit for what the config says, which is
+    /// nothing unless it sets some; an empty list silences it.
+    #[serde(default)]
+    pub due_by_alarms: Option<Vec<String>>,
+    /// When `deadline` rings, written as `due_by_alarms` is.
+    #[serde(default)]
+    pub deadline_alarms: Option<Vec<String>>,
     /// Required when `status` is `waiting`, and not blank.
     #[serde(default)]
     pub waiting_for: Option<String>,
+    /// With `waiting`: when what is waited for should arrive. A date, or a datetime carrying its
+    /// offset.
+    #[serde(default)]
+    pub expected_by: Option<String>,
+    /// With `waiting`: who to ask about it.
+    #[serde(default)]
+    pub contact: Option<String>,
+    /// With `waiting`: when to chase it, written as `expected_by` is.
+    #[serde(default)]
+    pub follow_up_at: Option<String>,
     /// Required when `status` is `blocked`, and not blank.
     #[serde(default)]
     pub blocked_by: Option<String>,
     /// Required when `status` is `on_hold`, and not blank.
     #[serde(default)]
     pub hold_reason: Option<String>,
+    /// With `on_hold`: when to look at it again, written as `expected_by` is.
+    #[serde(default)]
+    pub review_at: Option<String>,
+    /// With `done`, for work recorded after the fact: when it was finished, written as
+    /// `expected_by` is. Defaults to now.
+    #[serde(default)]
+    pub completed_at: Option<String>,
+    /// With `done`: how it went.
+    #[serde(default)]
+    pub completion_note: Option<String>,
+    /// With `canceled`: when, written as `expected_by` is. Defaults to now.
+    #[serde(default)]
+    pub canceled_at: Option<String>,
     /// Required when `status` is `canceled`, and not blank.
     #[serde(default)]
     pub cancel_reason: Option<String>,
@@ -797,8 +828,15 @@ pub async fn create_task(
         message: String::new(),
         status: Some(args.status.clone().unwrap_or_else(|| NEW_TASK_STATUS.to_owned())),
         waiting_for: args.waiting_for.clone(),
+        expected_by: args.expected_by.clone(),
+        contact: args.contact.clone(),
+        follow_up_at: args.follow_up_at.clone(),
         blocked_by: args.blocked_by.clone(),
         hold_reason: args.hold_reason.clone(),
+        review_at: args.review_at.clone(),
+        completed_at: args.completed_at.clone(),
+        completion_note: args.completion_note.clone(),
+        canceled_at: args.canceled_at.clone(),
         cancel_reason: args.cancel_reason.clone(),
         importance: args.importance.clone(),
         lead_time: args.lead_time.clone(),
@@ -826,17 +864,20 @@ pub async fn create_task(
             Err(message) => return Ok(tool_error(message)),
         }
     }
-    for (key, value) in [
-        ("available_from", &args.available_from),
-        ("due_by", &args.due_by),
-        ("deadline", &args.deadline),
-    ] {
-        if let Some(value) = value {
-            if let Err(error) = validate_task_date(key, value) {
-                return Ok(tool_error(error));
-            }
-            changes.push(Change::set(&["task", key], value.as_str()));
-        }
+    // The dates and their alarms as `set_task_dates` checks and writes them.
+    let dates = SetTaskDatesArgs {
+        path: String::new(),
+        message: String::new(),
+        available_from: args.available_from.clone(),
+        due_by: args.due_by.clone(),
+        deadline: args.deadline.clone(),
+        due_by_alarms: args.due_by_alarms.clone(),
+        deadline_alarms: args.deadline_alarms.clone(),
+        clear: None,
+    };
+    match date_changes(&dates, "") {
+        Ok(dated) => changes.extend(dated),
+        Err(message) => return Ok(tool_error(message)),
     }
     let path = match new_task_path(args.path.as_deref()) {
         Ok(path) => path,
