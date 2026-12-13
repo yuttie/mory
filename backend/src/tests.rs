@@ -3737,7 +3737,7 @@ fn commit_files_writes_every_part_in_one_commit() {
         (b"a.png".to_vec(), b"one".to_vec()),
         (b"sub/b.png".to_vec(), b"two".to_vec()),
     ];
-    let (commit, _) = crate::models::commit_files(&fixture.repo, &files)
+    let (commit, _) = crate::models::commit_files(&fixture.repo, &files, None)
         .expect("the upload should succeed");
     let commit = commit.expect("both files are new, so there is a commit");
 
@@ -3758,7 +3758,7 @@ fn commit_files_writes_every_part_in_one_commit() {
 fn a_non_utf8_path_in_head_does_not_break_a_lookup() {
     let fixture = write_fixture();
     let latin1 = vec![(b"caf\xe9.md".to_vec(), b"latin1\n".to_vec())];
-    let (_, outcomes) = crate::models::commit_files(&fixture.repo, &latin1)
+    let (_, outcomes) = crate::models::commit_files(&fixture.repo, &latin1, None)
         .expect("git should accept a non-UTF-8 path");
     assert_eq!(outcomes, [crate::models::Uploaded::Written], "the name must be in HEAD to test anything");
 
@@ -4282,7 +4282,7 @@ fn commit_files_refuses_each_file_that_would_replace_or_remove_one() {
         (b"dir".to_vec(), b"file".to_vec()),
         (b"note.md/x.png".to_vec(), b"under".to_vec()),
     ];
-    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files)
+    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files, None)
         .expect("the upload should succeed");
 
     assert_eq!(outcomes, [
@@ -4306,7 +4306,7 @@ fn commit_files_accepts_the_same_content_again_without_committing() {
     let before = head_of(&fixture);
 
     let files = vec![(b"note.md".to_vec(), b"first\n".to_vec())];
-    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files)
+    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files, None)
         .expect("the upload should succeed");
 
     assert_eq!(outcomes, [crate::models::Uploaded::Unchanged]);
@@ -4356,7 +4356,7 @@ fn commit_files_refuses_a_bad_name_alone() {
         (b".git/config".to_vec(), b"config".to_vec()),
         (b"new.png".to_vec(), b"one".to_vec()),
     ];
-    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files)
+    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files, None)
         .expect("the upload should succeed");
 
     assert!(matches!(outcomes.as_slice(), [Refused(_), Refused(_), Refused(_), Written]), "{outcomes:?}");

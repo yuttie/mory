@@ -1258,6 +1258,76 @@ pub async fn write_note(
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UploadFileArgs {
+    /// Where the file goes, from the repository's root, with its extension: `figures/plot.png`.
+    pub path: String,
+    /// The file's bytes in base64 (RFC 4648, the standard alphabet), all of them, exactly.
+    pub content_base64: String,
+    /// The commit message.
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+struct FileUploaded {
+    path: String,
+    /// `None` when the repository already held this file there, so nothing was committed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
+    message: String,
+    bytes: usize,
+    /// How a note names the file, wherever the note is.
+    link: String,
+}
+
+/// Puts a file that is not a note in the repository, committed as the web app's upload commits
+/// one (`AppState::save_files`): only where nothing is, and never over something else.
+pub async fn upload_file(
+    state: &AppState,
+    args: UploadFileArgs,
+) -> Result<CallToolResult, ErrorData> {
+    let path = match safe_path(&args.path) {
+        Ok(path) => path,
+        Err(message) => return Ok(tool_error(message)),
+    };
+    if let Some(why) = crate::uploads::misplaced(&path) {
+        return Ok(tool_error(why));
+    }
+    let bytes = match crate::uploads::decode(&args.content_base64) {
+        Ok(bytes) => bytes,
+        Err(why) => return Ok(tool_error(format!("{why} Nothing was written."))),
+    };
+    if let Err(why) = crate::uploads::check(&path, &bytes) {
+        return Ok(tool_error(why));
+    }
+    let files = [(path.clone().into_bytes(), bytes)];
+    let (commit, outcomes) = match state.save_files(&files, Some(&args.message)).await {
+        Ok(saved) => saved,
+        Err(e) => {
+            tracing::error!("MCP upload_file failed for {}: {:?}", path, e);
+            return Ok(tool_error(format!("{path:?} could not be written: {e:#}")));
+        },
+    };
+    match outcomes.first() {
+        Some(crate::models::Uploaded::Refused(why)) => Ok(tool_error(format!(
+            "Nothing was written: {why}. A file is uploaded only where there is none; choose \
+             another path, or delete what is there first if it is meant to be replaced.",
+        ))),
+        Some(outcome) => json_result(&FileUploaded {
+            link: format!("/{path}"),
+            path,
+            commit: commit.map(|commit| commit.to_string()),
+            message: match outcome {
+                crate::models::Uploaded::Written => args.message,
+                _ => "The repository already held this file there, so nothing was committed.".to_owned(),
+            },
+            bytes: files[0].1.len(),
+        }),
+        None => Err(ErrorData::internal_error("the upload reported nothing".to_owned(), None)),
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateNoteArgs {
     /// The full Markdown source, YAML frontmatter included.
     pub content: String,

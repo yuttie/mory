@@ -79,6 +79,7 @@ mod schedule;
 mod search;
 mod task_moves;
 mod tasks;
+mod uploads;
 
 #[cfg(test)]
 mod tests;
@@ -1530,8 +1531,8 @@ async fn post_files(
         uuids.push(uuid);
     }
 
-    let outcomes = match state.save_files(&files).await {
-        Ok(outcomes) => outcomes,
+    let outcomes = match state.save_files(&files, None).await {
+        Ok((_, outcomes)) => outcomes,
         Err(e) => {
             tracing::error!("Failed to commit the upload: {:?}", e);
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -4146,6 +4147,7 @@ mod models {
     pub(crate) fn commit_files(
         repo: &Repository,
         files: &[(Vec<u8>, Vec<u8>)],
+        message: Option<&str>,
     ) -> Result<(Option<Oid>, Vec<Uploaded>)> {
         let (mut index, head_commit) = head_index(repo)?;
         let mut outcomes = Vec::with_capacity(files.len());
@@ -4174,8 +4176,9 @@ mod models {
         if written == 0 {
             return Ok((None, outcomes));
         }
-        let message = format!("Upload {written} files");
-        Ok((Some(commit_index(repo, &mut index, &head_commit, &message)?), outcomes))
+        let counted = format!("Upload {written} files");
+        let message = message.unwrap_or(&counted);
+        Ok((Some(commit_index(repo, &mut index, &head_commit, message)?), outcomes))
     }
 
     impl AppState {
@@ -4443,16 +4446,19 @@ mod models {
             Ok(commit_id)
         }
 
-        /// Commit several blobs at once, as an upload of many files is, as `commit_files` does.
+        /// Commit several blobs at once, as an upload of many files is, as `commit_files` does,
+        /// under `message` or, without one, a message counting them. The commit is `None` when
+        /// nothing was written.
         pub async fn save_files(
             &self,
             files: &[(Vec<u8>, Vec<u8>)],
-        ) -> Result<Vec<Uploaded>> {
-            let (commit_id, outcomes) = commit_files(&self.repo.lock().unwrap(), files)?;
+            message: Option<&str>,
+        ) -> Result<(Option<Oid>, Vec<Uploaded>)> {
+            let (commit_id, outcomes) = commit_files(&self.repo.lock().unwrap(), files, message)?;
             if commit_id.is_some() {
                 self.nudge_cache().await;
             }
-            Ok(outcomes)
+            Ok((commit_id, outcomes))
         }
 
         pub async fn check_cache_state(
