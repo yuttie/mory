@@ -266,7 +266,7 @@ test('moves once for Enter pressed twice', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     const asked: string[] = [];
     page.on('request', (request) => {
-        if (request.method() === 'PUT' && request.postData()?.includes('"Rename"')) {
+        if (request.method() === 'POST' && request.url() === `${API_URL}v2/renames`) {
             asked.push(request.url());
         }
     });
@@ -277,7 +277,7 @@ test('moves once for Enter pressed twice', async ({ context, page }) => {
     await page.keyboard.press('Enter');
 
     await expect.poll(() => repository.renames).toHaveLength(3);
-    expect(asked).toHaveLength(3);
+    expect(asked).toHaveLength(1);
     await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
 });
 
