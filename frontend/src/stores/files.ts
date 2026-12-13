@@ -4,6 +4,7 @@ import { defineStore } from 'pinia';
 
 import * as api from '@/api';
 import type { PlanChange, PlansChanged } from '@/plans';
+import type { TaskChange } from '@/task';
 import type {
     ImageSearchReport,
     IndexingResponse,
@@ -366,6 +367,23 @@ export const useFilesStore = defineStore('files', () => {
         return deleted;
     }
 
+    // Changes a task as moried changes one. What the listing holds of it is decided by the
+    // backend, so the listing is invalidated rather than patched.
+    async function changeTask(path: string, version: string | undefined, change: TaskChange) {
+        const changed = await api.changeTask(path, version, change);
+        if (changed.commit !== null) {
+            invalidate();
+        }
+        return changed;
+    }
+
+    // Makes tasks, all in one commit or none.
+    async function createTasks(tasks: readonly { path: string; task: TaskChange }[]) {
+        const created = await api.createTasks(tasks);
+        invalidate();
+        return created;
+    }
+
     // Deletes a task, which moried refuses while anything is under it: its subtasks would be
     // left with nothing to say what they were part of.
     async function removeTask(path: string): Promise<void> {
@@ -452,6 +470,8 @@ export const useFilesStore = defineStore('files', () => {
         moveTask,
         changePlans,
         removeTask,
+        changeTask,
+        createTasks,
         remove,
         upload,
         search,

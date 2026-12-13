@@ -29,8 +29,16 @@ export async function getTask(taskPath: string, eTag?: string): Promise<[string,
         if (type !== '' && !type.startsWith('text/')) {
             throw new Error(`${taskPath} cannot be edited as a task: it is ${type.split(';')[0]}, not text. A task is a note.`);
         }
+        return [versionOf(res.headers.etag), await taskOfNote(taskPath, res.data as string, versionOf(res.headers.etag))];
+    }
+}
+
+// The task the note `md` at `taskPath` holds, as the task editor reads one, read at the version
+// `etag` names. The store reads the note a save was made of this way again, to ask moried only
+// for what the editor changed.
+export async function taskOfNote(taskPath: string, md: string, etag?: string): Promise<Task> {
+    {
         const { extractFrontmatterH1AndRest } = await import('@/markdown-utils');
-        const md = res.data as string;
         const { frontmatter, heading: title, before, rest } = extractFrontmatterH1AndRest(md);
         // Frontmatter is whatever the file said. A note in the task tree without a status is still
         // a task, opened with none for the editor to fill in; one whose frontmatter, `task:` or
@@ -61,7 +69,7 @@ export async function getTask(taskPath: string, eTag?: string): Promise<[string,
             tags: Array.isArray(meta.tags) && !('tags' in unread) ? meta.tags : [],
             ...('status' in reading ? { status: reading.status } : {}),
             source: md,
-            etag: versionOf(res.headers.etag),
+            etag,
             importance: readImportance(block.importance),
             available_from: block.available_from ?? block.start_at,
             lead_time: typeof block.lead_time === 'string' ? block.lead_time : undefined,
@@ -74,7 +82,7 @@ export async function getTask(taskPath: string, eTag?: string): Promise<[string,
             note: rest,
         };
 
-        return [versionOf(res.headers.etag), task];
+        return task;
     }
 }
 

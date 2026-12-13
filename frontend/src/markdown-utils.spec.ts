@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { chunkMarkdownByHeadings, extractFrontmatterH1AndRest } from '@/markdown-utils';
-import { render } from '@/task';
 
 // The source line each chunk claims to start on, which must hold the chunk's first line.
 function claimedFirstLines(markdown: string): [string, string][] {
@@ -75,7 +74,8 @@ describe('extractFrontmatterH1AndRest', () => {
 
     it('gives back the title a task was written with', () => {
         const title = 'Fix _the_ `parser`, see [#12](https://example.com/12)';
-        const written = render({ uuid: '00000000-0000-4000-8000-000000000001', title, tags: [], status: { kind: 'todo' }, note: 'Body\n' });
+        // As moried writes a task: its title after `# `, as the editor held it.
+        const written = `---\ntask:\n    status:\n        kind: todo\n---\n\n# ${title}\n\nBody\n`;
         expect(extractFrontmatterH1AndRest(written)).toMatchObject({ heading: title, rest: 'Body\n' });
     });
 });

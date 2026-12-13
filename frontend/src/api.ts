@@ -3,7 +3,7 @@ import { getAxios } from '@/axios';
 import { encodePath } from '@/encode-path';
 import YAML from 'yaml';
 import type { PlanChange, PlansChanged } from '@/plans';
-import type { Status } from '@/task';
+import type { Status, TaskChange } from '@/task';
 
 
 export type JsonValue =
@@ -296,6 +296,36 @@ async function moveInTree(url: string, path: string, parent: string | null, dryR
 // still has anything under it, and 404 where there is no such file.
 export async function deleteTask(path: string): Promise<void> {
     await getAxios().post('/v2/task-deletions', { path });
+}
+
+// A task as moried wrote it: its path, the note there, and that note's version, which the next
+// change of it names.
+export interface TaskWritten {
+    path: string;
+    version: string;
+    content: string;
+}
+
+// Changes a task as moried changes one for `update_task` and `set_task_dates`: the fields named,
+// in place. `version` is the note the change was made of, and moried answers 412 where the note
+// has moved on; without one the change is of the note as it stands. 409 says why a change was
+// refused. `commit` is null for a task that already said all of it.
+export async function changeTask(
+    path: string,
+    version: string | undefined,
+    change: TaskChange,
+): Promise<{ commit: string | null; task: TaskWritten }> {
+    const response = await getAxios().post('/v2/task-changes', { path, ...(version === undefined ? {} : { version }), change });
+    return response.data;
+}
+
+// Makes tasks, all of them in one commit or none, each at the path given: a task after another
+// may be under it. 409 says why they were refused.
+export async function createTasks(
+    tasks: readonly { path: string; task: TaskChange }[],
+): Promise<{ commit: string; tasks: TaskWritten[] }> {
+    const response = await getAxios().post('/v2/tasks', { tasks });
+    return response.data;
 }
 
 // Changes the day plans, each change made to what the one before left, in one commit or not at
