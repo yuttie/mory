@@ -281,6 +281,29 @@ mod tests {
         assert!(edited.ends_with("---\n\n# Old\n\nFirst.\n"));
     }
 
+    /// A note in the task tree is a task whatever it holds, and the editor opens one without a
+    /// status to give it one: of each shape, the status is written and nothing else is lost.
+    #[test]
+    fn a_note_without_a_status_is_given_one() {
+        for before in [
+            "# T\n\nBody.\n",
+            "---\n---\n\n# T\n\nBody.\n",
+            "---\n# only a comment\n---\n\n# T\n\nBody.\n",
+            "---\ntags: [a]\n---\n\n# T\n\nBody.\n",
+            "---\ntags: [a]\ntask:\n---\n\n# T\n\nBody.\n",
+            "---\ntask:\n    estimate: 2h\n---\n\n# T\n\nBody.\n",
+        ] {
+            let edited = body(serde_json::json!({"status": {"kind": "todo"}})).applied(before)
+                .unwrap_or_else(|why| panic!("{before:?}: {why}"));
+            let value = crate::mcp::frontmatter::value(&edited).unwrap_or_else(|| panic!("{before:?} left {edited:?}"));
+            assert_eq!(value["task"]["status"]["kind"], "todo", "{before:?} left {edited:?}");
+            assert!(edited.ends_with("# T\n\nBody.\n"), "{before:?} left {edited:?}");
+            for kept in ["# only a comment", "tags: [a]", "estimate: 2h"] {
+                assert_eq!(edited.contains(kept), before.contains(kept), "{before:?} left {edited:?}");
+            }
+        }
+    }
+
     #[test]
     fn what_a_tool_would_refuse_is_refused() {
         let refused = |json| body(json).applied(NOTE).unwrap_err();
