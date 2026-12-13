@@ -3918,6 +3918,103 @@ fn commit_rename_lets_a_file_take_the_place_it_leaves() {
     assert_eq!(fixture.blob_at(commit, "dir").as_deref(), Some("other\n"));
 }
 
+/// A note moved with the notes under it is one commit, on top of the HEAD it started from.
+#[test]
+fn commit_renames_moves_every_file_in_one_commit() {
+    let fixture = write_fixture();
+    let before = head_of(&fixture);
+
+    let renames = [
+        ("note.md".to_owned(), "dir/note.md".to_owned()),
+        ("dir/other.md".to_owned(), "dir/note/other.md".to_owned()),
+    ];
+    let commit = crate::models::commit_renames(&fixture.repo, &renames, "Rename")
+        .expect("the renames should succeed")
+        .expect("the sources exist");
+
+    assert_eq!(fixture.blob_at(commit, "dir/note.md").as_deref(), Some("first\n"));
+    assert_eq!(fixture.blob_at(commit, "dir/note/other.md").as_deref(), Some("other\n"));
+    assert_eq!(fixture.blob_at(commit, "note.md"), None);
+    assert_eq!(fixture.blob_at(commit, "dir/other.md"), None);
+    let parents: Vec<_> = fixture.repo.find_commit(commit).unwrap().parent_ids().collect();
+    assert_eq!(parents, [before], "one commit for the whole move");
+}
+
+/// Each rename is checked against what the ones before it leave: a file may go where an earlier
+/// one was, and may not go where an earlier one went.
+#[test]
+fn commit_renames_makes_each_rename_after_the_ones_before_it() {
+    let fixture = write_fixture();
+
+    let swap = [
+        ("note.md".to_owned(), "spare.md".to_owned()),
+        ("dir/other.md".to_owned(), "note.md".to_owned()),
+    ];
+    let commit = crate::models::commit_renames(&fixture.repo, &swap, "Rename")
+        .expect("the renames should succeed")
+        .expect("the sources exist");
+    assert_eq!(fixture.blob_at(commit, "note.md").as_deref(), Some("other\n"));
+    assert_eq!(fixture.blob_at(commit, "spare.md").as_deref(), Some("first\n"));
+
+    let before = head_of(&fixture);
+    let onto_each_other = [
+        ("note.md".to_owned(), "one.md".to_owned()),
+        ("spare.md".to_owned(), "one.md".to_owned()),
+    ];
+    assert_conflict(crate::models::commit_renames(&fixture.repo, &onto_each_other, "Rename"));
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+}
+
+/// A rename that cannot be made leaves the ones before it unmade too.
+#[test]
+fn commit_renames_makes_all_of_them_or_none() {
+    let fixture = write_fixture();
+    let before = head_of(&fixture);
+
+    let refused = [
+        ("note.md".to_owned(), "moved.md".to_owned()),
+        ("dir/other.md".to_owned(), "moved.md/other.md".to_owned()),
+    ];
+    assert_conflict(crate::models::commit_renames(&fixture.repo, &refused, "Rename"));
+
+    let missing = [
+        ("note.md".to_owned(), "moved.md".to_owned()),
+        ("absent.md".to_owned(), "elsewhere.md".to_owned()),
+    ];
+    let renamed = crate::models::commit_renames(&fixture.repo, &missing, "Rename")
+        .expect("a missing source is not an error");
+    assert!(renamed.is_none());
+
+    let bad = [
+        ("note.md".to_owned(), "moved.md".to_owned()),
+        ("dir/other.md".to_owned(), "/moved/other.md".to_owned()),
+    ];
+    assert_bad_path(crate::models::commit_renames(&fixture.repo, &bad, "Rename"));
+
+    let none = crate::models::commit_renames(&fixture.repo, &[], "Rename")
+        .expect("no renames is not an error");
+    assert!(none.is_none());
+
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+    assert_eq!(fixture.blob_at(before, "note.md").as_deref(), Some("first\n"));
+}
+
+#[test]
+fn renames_message_names_the_file_moved_and_then_what_went_with_it() {
+    let one = [("a.md".to_owned(), "b/a.md".to_owned())];
+    assert_eq!(crate::v2::renames_message(&one), "Rename a.md to b/a.md");
+
+    let several = [
+        ("a.md".to_owned(), "b/a.md".to_owned()),
+        ("a/x.md".to_owned(), "b/a/x.md".to_owned()),
+        ("a/y.png".to_owned(), "b/a/y.png".to_owned()),
+    ];
+    assert_eq!(
+        crate::v2::renames_message(&several),
+        "Rename a.md to b/a.md\n\nWith it:\n\n- a/x.md to b/a/x.md\n- a/y.png to b/a/y.png\n",
+    );
+}
+
 /// A browser names an upload, so `image.png` is as likely a second picture as a new version of
 /// the first, and replacing it would change every note that shows it.
 #[test]

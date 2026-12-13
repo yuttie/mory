@@ -190,6 +190,7 @@ async fn main() -> Result<()> {
         .route("/zone", get(v2::get_zone))
         .route("/files/*path", get(v2::get_files_path).head(v2::head_files_path))
         .route("/entries", get(v2::get_entries))
+        .route("/renames", post(v2::post_renames))
         .route("/tasks", get(v2::get_tasks))
         .route("/events", get(v2::get_events))
         .route("/imported-events", get(v2::get_imported_events))
@@ -2913,6 +2914,67 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         head_from_full(make_files_path_response(path, state, headers).await)
     }
 
+    #[derive(Debug, Deserialize)]
+    pub struct Rename {
+        pub from: String,
+        pub to: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct Renames {
+        pub renames: Vec<Rename>,
+    }
+
+    /// The message of the commit that makes `renames`: the first, which is the file the reader
+    /// moved, and below it the files that went with it, so the log says what the one commit did.
+    pub fn renames_message(renames: &[(String, String)]) -> String {
+        let Some(((from, to), rest)) = renames.split_first() else {
+            return String::new();
+        };
+        let mut message = format!("Rename {} to {}", from, to);
+        if !rest.is_empty() {
+            message.push_str("\n\nWith it:\n");
+            for (from, to) in rest {
+                message.push_str(&format!("\n- {} to {}", from, to));
+            }
+            message.push('\n');
+        }
+        message
+    }
+
+    /// Rename several files in one commit, all of them or none: what moving a note with the notes
+    /// under it is. 404 when one of them is not there, and nothing is renamed then.
+    pub async fn post_renames(
+        extract::State(state): extract::State<AppState>,
+        Json(body): Json<Renames>,
+    ) -> Response {
+        tracing::debug!("v2::post_renames");
+
+        let renames: Vec<(String, String)> = body.renames
+            .into_iter()
+            .map(|rename| (rename.from, rename.to))
+            .collect();
+        if renames.is_empty() {
+            return (StatusCode::BAD_REQUEST, "No files to rename").into_response();
+        }
+        match state.rename_notes(&renames, &renames_message(&renames)).await {
+            Ok(Some(_)) => Json(&true).into_response(),
+            Ok(None) => StatusCode::NOT_FOUND.into_response(),
+            Err(e) if e.downcast_ref::<models::PathConflict>().is_some() => {
+                tracing::info!("Refused to rename {} files: {:#}", renames.len(), e);
+                (StatusCode::CONFLICT, e.to_string()).into_response()
+            },
+            Err(e) if e.downcast_ref::<models::BadPath>().is_some() => {
+                tracing::info!("Refused to rename {} files: {:#}", renames.len(), e);
+                (StatusCode::BAD_REQUEST, e.to_string()).into_response()
+            },
+            Err(e) => {
+                tracing::error!("Failed to rename {} files: {:?}", renames.len(), e);
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            },
+        }
+    }
+
     #[derive(Deserialize)]
     pub struct TaskQuery {
         format: Option<String>,
@@ -3666,21 +3728,44 @@ mod models {
         to: &str,
         message: &str,
     ) -> Result<Option<Oid>> {
-        check_path(to.as_bytes())?;
-        let (mut index, head_commit) = head_index(repo)?;
-        let Some(mut entry) = find_index_entry(&index, from) else {
-            return Ok(None);
-        };
-        index
-            .remove(Path::new(from), 0)
-            .with_context(|| format!("failed to unstage {}", from))?;
-        if let Some(taken) = path_taken(&index, to.as_bytes()) {
-            return Err(conflict(to.as_bytes(), &taken).into());
+        commit_renames(repo, &[(from.to_owned(), to.to_owned())], message)
+    }
+
+    /// Move each blob in one commit, all of them or none: a note moved with the notes under it is
+    /// one change, and a commit a file would leave it half made for whatever reads in between,
+    /// or for good where a later rename is refused.
+    ///
+    /// The renames are made in order, each against what the ones before it leave, so a file may
+    /// go where an earlier one was. `None` when one names a file that is not there by its turn,
+    /// and a `PathConflict` when anything is at a file's new path or above it; nothing is
+    /// committed either way, nor for a list that is empty.
+    pub(crate) fn commit_renames(
+        repo: &Repository,
+        renames: &[(String, String)],
+        message: &str,
+    ) -> Result<Option<Oid>> {
+        for (_, to) in renames {
+            check_path(to.as_bytes())?;
         }
-        entry.path = to.as_bytes().into();
-        index
-            .add(&entry)
-            .with_context(|| format!("failed to stage {}", to))?;
+        let (mut index, head_commit) = head_index(repo)?;
+        for (from, to) in renames {
+            let Some(mut entry) = find_index_entry(&index, from) else {
+                return Ok(None);
+            };
+            index
+                .remove(Path::new(from), 0)
+                .with_context(|| format!("failed to unstage {}", from))?;
+            if let Some(taken) = path_taken(&index, to.as_bytes()) {
+                return Err(conflict(to.as_bytes(), &taken).into());
+            }
+            entry.path = to.as_bytes().into();
+            index
+                .add(&entry)
+                .with_context(|| format!("failed to stage {}", to))?;
+        }
+        if renames.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(commit_index(repo, &mut index, &head_commit, message)?))
     }
 
@@ -3976,6 +4061,20 @@ mod models {
         ) -> Result<Option<Oid>> {
             let commit_id = commit_rename(&self.repo.lock().unwrap(), from, to, message)?;
             self.nudge_cache().await;
+            Ok(commit_id)
+        }
+
+        /// Move several blobs in one commit, as `commit_renames` does. `None` when one of them
+        /// is not there to move.
+        pub async fn rename_notes(
+            &self,
+            renames: &[(String, String)],
+            message: &str,
+        ) -> Result<Option<Oid>> {
+            let commit_id = commit_renames(&self.repo.lock().unwrap(), renames, message)?;
+            if commit_id.is_some() {
+                self.nudge_cache().await;
+            }
             Ok(commit_id)
         }
 
