@@ -4028,6 +4028,37 @@ fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
     );
 }
 
+/// A task's move is made as a note's is: its subtasks with it, in one commit.
+#[test]
+fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
+    let fixture = write_fixture();
+    let a = ".tasks/00000001-0000-4000-8000-000000000000";
+    let b = "00000002-0000-4000-8000-000000000000";
+    let c = "00000003-0000-4000-8000-000000000000";
+    crate::models::commit_save(&fixture.repo, &format!("{a}.md"), b"a\n", "Add").unwrap();
+    crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}.md"), b"b\n", "Add").unwrap();
+    crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}/{c}.md"), b"c\n", "Add").unwrap();
+    let before = head_of(&fixture);
+
+    let moved = crate::models::commit_move(
+        &fixture.repo,
+        crate::models::Tree::Tasks,
+        &format!(".tasks/{b}.md"),
+        Some(&format!("{a}.md")),
+        None,
+        false,
+    )
+        .expect("the move should succeed")
+        .expect("the task exists");
+
+    let commit = moved.commit.expect("a commit is made");
+    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}.md")).as_deref(), Some("b\n"));
+    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}/{c}.md")).as_deref(), Some("c\n"));
+    assert_eq!(fixture.blob_at(commit, &format!(".tasks/{b}.md")), None);
+    let made = fixture.repo.find_commit(commit).unwrap();
+    assert_eq!(made.parent_ids().collect::<Vec<_>>(), [before], "one commit for the whole move");
+}
+
 #[test]
 fn commit_note_move_only_tries_a_dry_run() {
     let fixture = write_fixture();

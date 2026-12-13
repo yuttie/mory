@@ -1460,10 +1460,10 @@ pub async fn rename_note(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MoveNoteArgs {
-    /// The repository path of the note to move.
+    /// The repository path of the note, or the task, to move.
     pub path: String,
-    /// The repository path of the note to put it under. Omit, or give null, to make it a
-    /// top-level note.
+    /// The repository path of the note, or the task, to put it under. Omit, or give null, to
+    /// put it at the top level.
     #[serde(default)]
     pub parent: Option<String>,
     /// The commit message. Omit for "Move <from> to <to>" with the files that went with it listed
@@ -1493,6 +1493,22 @@ pub async fn move_note(
     state: &AppState,
     args: MoveNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
+    move_in_tree(state, crate::models::Tree::Notes, args).await
+}
+
+/// The task tree's move, as `move_note` is the note tree's.
+pub async fn move_task(
+    state: &AppState,
+    args: MoveNoteArgs,
+) -> Result<CallToolResult, ErrorData> {
+    move_in_tree(state, crate::models::Tree::Tasks, args).await
+}
+
+async fn move_in_tree(
+    state: &AppState,
+    tree: crate::models::Tree,
+    args: MoveNoteArgs,
+) -> Result<CallToolResult, ErrorData> {
     let path = match safe_path(&args.path) {
         Ok(path) => path,
         Err(message) => return Ok(tool_error(message)),
@@ -1501,7 +1517,11 @@ pub async fn move_note(
         Ok(parent) => parent,
         Err(message) => return Ok(tool_error(message)),
     };
-    match state.move_note(&path, parent.as_deref(), args.message.as_deref(), false).await {
+    let top = match tree {
+        crate::models::Tree::Notes => "a top-level note",
+        crate::models::Tree::Tasks => "at the top of the task tree",
+    };
+    match state.move_in_tree(tree, &path, parent.as_deref(), args.message.as_deref(), false).await {
         Ok(Some(crate::models::NoteMoved { renames, commit: Some(commit), message })) => {
             json_result(&MoveNoteOutput {
                 path: renames.first().map(|(_, to)| to.clone()).unwrap_or(path),
@@ -1512,7 +1532,7 @@ pub async fn move_note(
         },
         Ok(Some(_)) => Ok(tool_error(match parent {
             Some(parent) => format!("{path:?} is already under {parent:?}, so nothing was moved."),
-            None => format!("{path:?} is already a top-level note, so nothing was moved."),
+            None => format!("{path:?} is already {top}, so nothing was moved."),
         })),
         Ok(None) => Ok(tool_error(format!("No file at {path:?}, so nothing was moved."))),
         Err(e) if e.downcast_ref::<crate::note_moves::Refused>().is_some()
@@ -1522,7 +1542,7 @@ pub async fn move_note(
             Ok(tool_error(format!("{path:?} was not moved: {e}")))
         },
         Err(e) => {
-            tracing::error!("MCP move_note failed for {} under {:?}: {:?}", path, parent, e);
+            tracing::error!("MCP move failed for {} under {:?}: {:?}", path, parent, e);
             Ok(tool_error(format!("{path:?} could not be moved: {e:#}")))
         },
     }

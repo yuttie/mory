@@ -77,6 +77,7 @@ mod oauth;
 mod push;
 mod schedule;
 mod search;
+mod task_moves;
 mod tasks;
 
 #[cfg(test)]
@@ -192,6 +193,7 @@ async fn main() -> Result<()> {
         .route("/files/*path", get(v2::get_files_path).head(v2::head_files_path))
         .route("/entries", get(v2::get_entries))
         .route("/note-moves", post(v2::post_note_moves))
+        .route("/task-moves", post(v2::post_task_moves))
         .route("/tasks", get(v2::get_tasks))
         .route("/events", get(v2::get_events))
         .route("/imported-events", get(v2::get_imported_events))
@@ -2950,8 +2952,28 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         Json(body): Json<NoteMove>,
     ) -> Response {
         tracing::debug!("v2::post_note_moves");
+        let moved = state
+            .move_in_tree(models::Tree::Notes, &body.path, body.parent.as_deref(), None, body.dry_run)
+            .await;
+        moved_response(&body.path, moved)
+    }
 
-        match state.move_note(&body.path, body.parent.as_deref(), None, body.dry_run).await {
+    /// Move a task under another, or to the top of the task tree, with its subtasks, in one
+    /// commit: what the task tree asks for, and the same move the `move_task` tool makes.
+    /// Answers as `post_note_moves` does.
+    pub async fn post_task_moves(
+        extract::State(state): extract::State<AppState>,
+        Json(body): Json<NoteMove>,
+    ) -> Response {
+        tracing::debug!("v2::post_task_moves");
+        let moved = state
+            .move_in_tree(models::Tree::Tasks, &body.path, body.parent.as_deref(), None, body.dry_run)
+            .await;
+        moved_response(&body.path, moved)
+    }
+
+    fn moved_response(path: &str, moved: Result<Option<models::NoteMoved>>) -> Response {
+        match moved {
             Ok(Some(moved)) => Json(&NoteMoved {
                 renames: moved.renames
                     .into_iter()
@@ -2963,15 +2985,15 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
             Err(e) if e.downcast_ref::<models::PathConflict>().is_some()
                 || e.downcast_ref::<note_moves::Refused>().is_some() =>
             {
-                tracing::info!("Refused to move {}: {:#}", body.path, e);
+                tracing::info!("Refused to move {}: {:#}", path, e);
                 (StatusCode::CONFLICT, e.to_string()).into_response()
             },
             Err(e) if e.downcast_ref::<models::BadPath>().is_some() => {
-                tracing::info!("Refused to move {}: {:#}", body.path, e);
+                tracing::info!("Refused to move {}: {:#}", path, e);
                 (StatusCode::BAD_REQUEST, e.to_string()).into_response()
             },
             Err(e) => {
-                tracing::error!("Failed to move {}: {:?}", body.path, e);
+                tracing::error!("Failed to move {}: {:?}", path, e);
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
             },
         }
@@ -3786,6 +3808,14 @@ mod models {
         pub message: Option<String>,
     }
 
+    /// The trees a file has a place in by its path, each with its own rule for where a move puts
+    /// it and what goes with it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Tree {
+        Notes,
+        Tasks,
+    }
+
     /// Move the note at `path` under the note at `parent`, or to the top level, with the files
     /// under it, as `note_moves::plan` lays the move out over what HEAD holds, in one commit.
     ///
@@ -3801,6 +3831,19 @@ mod models {
         message: Option<&str>,
         dry_run: bool,
     ) -> Result<Option<NoteMoved>> {
+        commit_move(repo, Tree::Notes, path, parent, message, dry_run)
+    }
+
+    /// A move in either tree, as `commit_note_move` makes a note's: a task's is laid out by
+    /// `task_moves::plan`, and made the same way.
+    pub(crate) fn commit_move(
+        repo: &Repository,
+        tree: Tree,
+        path: &str,
+        parent: Option<&str>,
+        message: Option<&str>,
+        dry_run: bool,
+    ) -> Result<Option<NoteMoved>> {
         let (mut index, head_commit) = head_index(repo)?;
         // A path that is not UTF-8 is no note's, and is in nobody's way: the renames are checked
         // against the index itself.
@@ -3808,7 +3851,11 @@ mod models {
             .iter()
             .filter_map(|entry| String::from_utf8(entry.path).ok())
             .collect();
-        let Some(renames) = crate::note_moves::plan(&files, path, parent)? else {
+        let planned = match tree {
+            Tree::Notes => crate::note_moves::plan(&files, path, parent)?,
+            Tree::Tasks => crate::task_moves::plan(&files, path, parent)?,
+        };
+        let Some(renames) = planned else {
             return Ok(None);
         };
         if renames.is_empty() {
@@ -4120,16 +4167,17 @@ mod models {
             Ok(commit_id)
         }
 
-        /// Move a note in the note tree, as `commit_note_move` does: the one move the web app
-        /// and the MCP tool both make.
-        pub async fn move_note(
+        /// Move a note in the note tree, or a task in the task tree, as `commit_move` does: the
+        /// one move the web app and the MCP tools both make.
+        pub async fn move_in_tree(
             &self,
+            tree: Tree,
             path: &str,
             parent: Option<&str>,
             message: Option<&str>,
             dry_run: bool,
         ) -> Result<Option<NoteMoved>> {
-            let moved = commit_note_move(&self.repo.lock().unwrap(), path, parent, message, dry_run)?;
+            let moved = commit_move(&self.repo.lock().unwrap(), tree, path, parent, message, dry_run)?;
             if moved.as_ref().is_some_and(|moved| moved.commit.is_some()) {
                 self.nudge_cache().await;
             }
