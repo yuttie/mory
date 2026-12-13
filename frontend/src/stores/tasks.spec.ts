@@ -17,6 +17,7 @@ const apiMocks = vi.hoisted(() => ({
         async () => undefined),
     renameNote: vi.fn<(oldPath: string, newPath: string) => Promise<{ data: null }>>(
         async () => ({ data: null })),
+    moveTask: vi.fn<(path: string, parent: string | null) => Promise<[string, string][]>>(async () => []),
     deleteNote: vi.fn<(path: string) => Promise<{ data: boolean }>>(async () => ({ data: true })),
     getNote: vi.fn<(path: string) => Promise<{ data: string }>>(async () => ({ data: '' })),
     getFile: vi.fn<(path: string, etag?: string) => Promise<{ content: string | null; etag: string }>>(
@@ -107,6 +108,28 @@ function repository(specs: Spec[]) {
             files.set(to, { ...moved, path: to });
         }
         return { data: null };
+    });
+    // As moried lays a move out: the task's file into its new parent's directory, the one named
+    // by the parent's UUID, and the files in its own directory with it, all in one commit.
+    apiMocks.moveTask.mockImplementation(async (path: string, parent: string | null) => {
+        const directoryOf = (file: string) => `${file.slice(0, file.lastIndexOf('/'))}/${file.replace(/\.md$/, '').slice(-36)}`;
+        const name = path.slice(path.lastIndexOf('/') + 1);
+        const to = parent === null ? `.tasks/${name}` : `${directoryOf(parent)}/${name}`;
+        const renames: [string, string][] = [[path, to]];
+        for (const file of files.keys()) {
+            if (file.startsWith(`${directoryOf(path)}/`)) {
+                renames.push([file, directoryOf(to) + file.slice(directoryOf(path).length)]);
+            }
+        }
+        commit += 1;
+        for (const [from, moved] of renames) {
+            const entry = files.get(from);
+            if (entry !== undefined) {
+                files.delete(from);
+                files.set(moved, { ...entry, path: moved });
+            }
+        }
+        return renames;
     });
     apiMocks.deleteNote.mockImplementation(async (path: string) => {
         commit += 1;
@@ -677,25 +700,22 @@ describe('remove', () => {
         expect(repo.paths()).toContain(parent);
     });
 
-    // A move renames the task's file before its subtasks', and in between the forest draws them at
-    // the top of the tree: the task looks childless to a delete that does not wait for the move.
+    // A delete asked for while a move is under way waits for it, and is of the tree as the move
+    // leaves it.
     it('refuses a task whose subtasks are still being moved with it', async () => {
         const { store } = await storeWith(sample);
         const moved = `.tasks/${uuid(3)}/${uuid(1)}.md`;
-        const rename = apiMocks.renameNote.getMockImplementation()!;
+        const moveTask = apiMocks.moveTask.getMockImplementation()!;
         let release!: () => void;
         const held = new Promise<void>((resolve) => {
             release = resolve;
         });
-        apiMocks.renameNote
-            .mockImplementationOnce(rename)
-            .mockImplementationOnce(async (from: string, to: string) => {
-                await held;
-                return rename(from, to);
-            });
+        apiMocks.moveTask.mockImplementationOnce(async (path, parent) => {
+            await held;
+            return moveTask(path, parent);
+        });
 
         const moving = store.move(uuid(1), uuid(3));
-        await vi.waitFor(() => expect(store.idByPath(moved)).toBe(uuid(1)));
         const refused = expect(store.remove(moved)).rejects.toThrow('subtasks');
         release();
         await moving;
@@ -754,7 +774,7 @@ describe('move', () => {
         expect(store.parentOf(uuid(3))).toBe(uuid(2));
     });
 
-    it('renames the task and every descendant, preserving the nesting', async () => {
+    it('moves the task and every descendant, preserving the nesting', async () => {
         const { store, repo } = await storeWith(sample);
         await store.move(uuid(1), uuid(4));
 
@@ -774,10 +794,10 @@ describe('move', () => {
         expect(store.parentOf(uuid(9))).toBe(uuid(8));
         await store.move(uuid(8), uuid(4));
 
-        expect(apiMocks.renameNote.mock.calls).toEqual([
-            [`.tasks/plan-${uuid(8)}.md`, `.tasks/${uuid(4)}/plan-${uuid(8)}.md`],
-            [`.tasks/${uuid(8)}/${uuid(9)}.md`, `.tasks/${uuid(4)}/${uuid(8)}/${uuid(9)}.md`],
+        expect(apiMocks.moveTask.mock.calls).toEqual([
+            [`.tasks/plan-${uuid(8)}.md`, `.tasks/${uuid(4)}.md`],
         ]);
+        expect(repo.paths()).toContain(`.tasks/${uuid(4)}/${uuid(8)}/${uuid(9)}.md`);
         expect(repo.paths()).toContain(`.tasks/${uuid(4)}/plan-${uuid(8)}.md`);
         expect(store.parentOf(uuid(8))).toBe(uuid(4));
         expect(store.parentOf(uuid(9))).toBe(uuid(8));
@@ -790,26 +810,26 @@ describe('move', () => {
         expect(store.node(uuid(2))?.parent).toBeNull();
     });
 
-    it('renames the parent before its descendants, so nothing is stranded', async () => {
+    // By the task and its new parent, for moried to lay out and make whole: not a rename a file.
+    it('asks for the whole move at once, and renames nothing itself', async () => {
         const { store } = await storeWith(sample);
         await store.move(uuid(1), uuid(4));
-        const order = apiMocks.renameNote.mock.calls.map(([from]) => from);
-        expect(order).toEqual([`.tasks/${uuid(1)}.md`, `.tasks/${uuid(1)}/${uuid(2)}.md`]);
+        expect(apiMocks.moveTask.mock.calls).toEqual([[`.tasks/${uuid(1)}.md`, `.tasks/${uuid(4)}.md`]]);
+        expect(apiMocks.renameNote).not.toHaveBeenCalled();
     });
 
     it('moves a task from where the move before it put it, asked for while that one ran', async () => {
         const { store, repo } = await storeWith(sample);
         await Promise.all([store.move(uuid(1), uuid(4)), store.move(uuid(2), uuid(6))]);
 
-        expect(apiMocks.renameNote.mock.calls).toEqual([
-            [`.tasks/${uuid(1)}.md`, `.tasks/${uuid(4)}/${uuid(1)}.md`],
-            [`.tasks/${uuid(1)}/${uuid(2)}.md`, `.tasks/${uuid(4)}/${uuid(1)}/${uuid(2)}.md`],
-            [`.tasks/${uuid(4)}/${uuid(1)}/${uuid(2)}.md`, `.tasks/${uuid(6)}/${uuid(2)}.md`],
+        expect(apiMocks.moveTask.mock.calls).toEqual([
+            [`.tasks/${uuid(1)}.md`, `.tasks/${uuid(4)}.md`],
+            [`.tasks/${uuid(4)}/${uuid(1)}/${uuid(2)}.md`, `.tasks/${uuid(6)}.md`],
         ]);
         expect(repo.paths()).toContain(`.tasks/${uuid(6)}/${uuid(2)}.md`);
     });
 
-    it('starts a move once the renames before it are done, without waiting for a sync', async () => {
+    it('starts a move once the one before it is done, without waiting for a sync', async () => {
         const { store } = await storeWith(sample);
         // The listing held back, as a slow sync holds it.
         let release!: () => void;
@@ -822,7 +842,7 @@ describe('move', () => {
 
         const first = store.move(uuid(3), uuid(4));
         const second = store.move(uuid(5), uuid(4));
-        await vi.waitFor(() => expect(apiMocks.renameNote).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(apiMocks.moveTask).toHaveBeenCalledTimes(2));
         release();
         await Promise.all([first, second]);
         expect(store.parentOf(uuid(5))).toBe(uuid(4));
@@ -841,13 +861,13 @@ describe('move', () => {
     it('does nothing when the parent is already the one asked for', async () => {
         const { store } = await storeWith(sample);
         await store.move(uuid(2), uuid(1));
-        expect(apiMocks.renameNote).not.toHaveBeenCalled();
+        expect(apiMocks.moveTask).not.toHaveBeenCalled();
     });
 
     it('refuses to move a task under its own descendant', async () => {
         const { store } = await storeWith(sample);
         await expect(store.move(uuid(1), uuid(2))).rejects.toThrow(/descendant/);
-        expect(apiMocks.renameNote).not.toHaveBeenCalled();
+        expect(apiMocks.moveTask).not.toHaveBeenCalled();
     });
 
     it('refuses to move a task it does not hold', async () => {
