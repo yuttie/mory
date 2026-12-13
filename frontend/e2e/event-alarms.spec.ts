@@ -124,7 +124,7 @@ test('ends alarms on signing out, and keeps them when the session expires', asyn
     await standInForPush(context, key);
     // The session expires on the second note's first request.
     let expired = false;
-    await context.route(`${API_URL}notes/b.md`, async (route) => {
+    await context.route(`${API_URL}v2/files/b.md`, async (route) => {
         if (!expired) {
             expired = true;
             await route.fulfill({ status: 401, json: {} });
