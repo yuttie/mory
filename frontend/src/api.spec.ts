@@ -10,7 +10,7 @@ const client = vi.hoisted(() => ({
 
 vi.mock('@/axios', () => ({ getAxios: () => client }));
 
-import { addNote, deleteNote, getFile, getNote, getTaskData, noteExists, refusalOf, renameNote, renameNotes, saveFileChecked } from '@/api';
+import { addNote, deleteNote, getFile, getNote, getTaskData, moveNote, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
 import { getTask } from '@/api/task';
 
 // A path with the characters that end a URL's path early when they are not encoded.
@@ -51,15 +51,15 @@ describe('the requests for a note', () => {
         expect(client.put).toHaveBeenCalledWith(`/notes/${ENCODED_ODD_PATH}`, { Rename: { from: 'notes/old#1.md' } });
     });
 
-    // In the body, where a path is as it is, and in the order they are to be made in.
-    it('renames several files in one request', async () => {
-        await renameNotes([['a.md', 'b/a.md'], ['a/x#1.md', 'b/a/x#1.md']]);
-        expect(client.post).toHaveBeenCalledWith('/v2/renames', {
-            renames: [
-                { from: 'a.md', to: 'b/a.md' },
-                { from: 'a/x#1.md', to: 'b/a/x#1.md' },
-            ],
-        });
+    // In the body, where a path is as it is.
+    it('asks for a move by the note and its new parent, and gives what was renamed', async () => {
+        client.post.mockResolvedValueOnce({ data: { renames: [{ from: 'a#1.md', to: 'b/a#1.md' }], commit: 'c' } });
+        expect(await moveNote('a#1.md', 'b.md')).toEqual([['a#1.md', 'b/a#1.md']]);
+        expect(client.post).toHaveBeenCalledWith('/v2/note-moves', { path: 'a#1.md', parent: 'b.md', dry_run: false });
+
+        client.post.mockResolvedValueOnce({ data: { renames: [], commit: null } });
+        expect(await moveNote('a#1.md', null, true)).toEqual([]);
+        expect(client.post).toHaveBeenLastCalledWith('/v2/note-moves', { path: 'a#1.md', parent: null, dry_run: true });
     });
 
     it('deletes a note by its encoded path', async () => {

@@ -128,13 +128,21 @@ vi.mock('@/api', () => ({
         commit((files) => files.delete(path));
         return { data: true };
     },
-    renameNotes: async (renames: [string, string][]) => {
+    moveNote: async (path: string, parent: string | null) => {
+        const directory = parent === null ? '' : `${parent.replace(/\.md$/, '')}/`;
+        const old = path.replace(/\.md$/, '');
+        const renames: [string, string][] = [];
         commit((files) => {
-            for (const [from, to] of renames) {
-                files.delete(from);
-                files.set(to, entry(to));
+            for (const from of Array.from(files.keys())) {
+                if (from === path || from.startsWith(`${old}/`)) {
+                    const to = directory + from.slice(path.lastIndexOf('/') + 1);
+                    files.delete(from);
+                    files.set(to, entry(to));
+                    renames.push([from, to]);
+                }
             }
         });
+        return renames;
     },
 }));
 
@@ -339,7 +347,7 @@ describe('the files store', () => {
         await tab.write('b.md', '# B');
         expect(paths(await tab.list())).toEqual(['a.md', 'a/x.md', 'b.md']);
 
-        await tab.renameAll([['a.md', 'b/a.md'], ['a/x.md', 'b/a/x.md']]);
+        expect(await tab.moveNote('a.md', 'b.md')).toEqual([['a.md', 'b/a.md'], ['a/x.md', 'b/a/x.md']]);
 
         expect(paths(tab.entries)).toEqual(['b.md', 'b/a.md', 'b/a/x.md']);
         expect(paths(await tab.refresh())).toEqual(['b.md', 'b/a.md', 'b/a/x.md']);
