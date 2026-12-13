@@ -1,0 +1,270 @@
+//! A note's `created_at`: when it was made, which moried says once and nothing changes after.
+//!
+//! Every reader takes the key for the time the note was made, so a value sent with a note --
+//! typed into it, or written by a model -- is not that: it is whatever was sent. A note made
+//! through moried is given the time moried made it, and one saved through moried keeps what it
+//! holds. `held` is that rule, and `models::commit_save` applies it to every save, whoever asks:
+//! the web app, the MCP tools, and anything added later. A file changed with Git, outside
+//! moried, is the author's own to answer for.
+
+use serde_yaml::Value;
+
+use crate::mcp::frontmatter;
+
+/// Why a save was refused, in words its author can act on.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether the file at `path` is a note, which carries a creation time: Markdown, and not one of
+/// the files under `.mory/`, which are settings even when written as Markdown, as the task
+/// assessment's prompt is.
+pub fn applies(path: &str) -> bool {
+    path.ends_with(".md") && !path.starts_with(".mory/")
+}
+
+/// What a note says of when it was made.
+#[derive(Debug, PartialEq)]
+enum Said {
+    /// No such key.
+    Nothing,
+    /// The key, with no value: `created_at:`.
+    Empty,
+    Time(Value),
+}
+
+impl Said {
+    fn time(&self) -> Option<&Value> {
+        match self {
+            Said::Time(time) => Some(time),
+            Said::Nothing | Said::Empty => None,
+        }
+    }
+}
+
+/// What `text` says, or why its frontmatter does not read: fences the in-place editor does not
+/// take, one left open, or a block that is not a YAML mapping.
+fn said(text: &str) -> Result<Said, String> {
+    frontmatter::check_fences(text).map_err(|error| error.to_string())?;
+    let block = match frontmatter::block_of(text) {
+        Some(block) => block,
+        None if text.starts_with("---\n") || text.starts_with("---\r\n") => {
+            return Err("its frontmatter opens with `---` and is never closed".to_owned());
+        },
+        None => return Ok(Said::Nothing),
+    };
+    match serde_yaml::from_str::<Value>(block) {
+        Ok(Value::Null) => Ok(Said::Nothing),
+        Ok(Value::Mapping(keys)) => Ok(match keys.get("created_at") {
+            None => Said::Nothing,
+            Some(Value::Null) => Said::Empty,
+            Some(time) => Said::Time(time.clone()),
+        }),
+        Ok(_) => Err("its frontmatter is not a mapping of keys".to_owned()),
+        Err(error) => Err(format!("its frontmatter is not YAML: {error}")),
+    }
+}
+
+/// Why the frontmatter of `text` does not read, if it does not: for a tool that writes a note
+/// whole to refuse one no reader would take the keys of.
+pub fn fault(text: &str) -> Option<String> {
+    said(text).err()
+}
+
+fn spelt(time: &Value) -> String {
+    serde_yaml::to_string(time).map(|text| text.trim().to_owned()).unwrap_or_default()
+}
+
+/// The content to write at `path`, given `content` for it over `existing`, the file there now.
+///
+/// A note being made is given the present time, and is refused if it carries a `created_at` of
+/// its own, or frontmatter that does not read, which could be given none. A note being replaced
+/// keeps its time: content without the key has it put back, and content with another value, or
+/// with one where the note had none, is refused, naming what it holds.
+///
+/// Where the frontmatter of either side does not read on a replacement, the content is written
+/// as it is: the note holds no time a reader takes then, and replacing it whole is how such a
+/// note is mended. Anything that is not a note, or not text, is written as it is too.
+pub fn held<'a>(path: &str, content: &'a [u8], existing: Option<&[u8]>) -> Result<std::borrow::Cow<'a, [u8]>, Refused> {
+    use std::borrow::Cow;
+    if !applies(path) {
+        return Ok(Cow::Borrowed(content));
+    }
+    let Ok(text) = std::str::from_utf8(content) else {
+        return Ok(Cow::Borrowed(content));
+    };
+    let Some(existing) = existing else {
+        return match said(text) {
+            Ok(Said::Nothing) => frontmatter::with_created_at(text, crate::note_time::now_local().into())
+                .map(|stamped| Cow::Owned(stamped.into_bytes()))
+                .map_err(|error| Refused(format!("{path:?} was not made: {error}"))),
+            Ok(Said::Empty | Said::Time(_)) => Err(Refused(format!(
+                "{path:?} was not made: a new note is given its `created_at` by moried, the time \
+                 it is made, so it cannot carry one of its own. Remove the key from its \
+                 frontmatter.",
+            ))),
+            Err(why) => Err(Refused(format!(
+                "{path:?} was not made: {why}, so moried cannot give it its `created_at`.",
+            ))),
+        };
+    };
+    let (Some(Ok(before)), Ok(after)) = (std::str::from_utf8(existing).ok().map(said), said(text)) else {
+        return Ok(Cow::Borrowed(content));
+    };
+    match (before.time(), &after) {
+        (None, Said::Nothing | Said::Empty) => Ok(Cow::Borrowed(content)),
+        (Some(time), Said::Time(sent)) if time == sent => Ok(Cow::Borrowed(content)),
+        (Some(time), Said::Nothing) => frontmatter::with_created_at(text, time.clone())
+            .map(|kept| Cow::Owned(kept.into_bytes()))
+            .map_err(|error| Refused(format!("{path:?} was not saved: {error}"))),
+        (Some(time), Said::Empty | Said::Time(_)) => Err(Refused(format!(
+            "{path:?} was not saved: `created_at` says when the note was made, so it is not \
+             changed. It is `{}`: write it so, or leave the key out and it is kept. To change it \
+             all the same, edit the file with Git, outside moried.",
+            spelt(time),
+        ))),
+        (None, Said::Time(_)) => Err(Refused(format!(
+            "{path:?} was not saved: this note has no `created_at`, and one is given only when a \
+             note is made. Remove the key. To give it one all the same, edit the file with Git, \
+             outside moried.",
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MADE: &str = "---\ncreated_at: 2026-10-04 14:05:12+09:00\ntags: [work]\n---\n\n# Note\n";
+
+    fn held_text(path: &str, content: &str, existing: Option<&str>) -> Result<String, String> {
+        held(path, content.as_bytes(), existing.map(str::as_bytes))
+            .map(|written| String::from_utf8(written.into_owned()).unwrap())
+            .map_err(|refused| refused.0)
+    }
+
+    fn time_of(text: &str) -> Value {
+        frontmatter::value(text).unwrap()["created_at"].clone()
+    }
+
+    /// The time is moried's, written as the first key, and the rest of the note is as sent.
+    #[test]
+    fn a_new_note_is_given_the_time_it_is_made() {
+        let before = crate::note_time::now_local();
+        for (sent, rest) in [
+            ("# Plain\n", "---\n\n# Plain\n"),
+            ("---\n# Keep\ntags: [work]\n---\n\n# Note\n", "# Keep\ntags: [work]\n---\n\n# Note\n"),
+            ("---\r\ntags: [work]\r\n---\r\n# Note\r\n", "tags: [work]\r\n---\r\n# Note\r\n"),
+            ("---\n---\n# Empty\n", "---\n# Empty\n"),
+        ] {
+            let written = held_text("ideas/draft.md", sent, None).unwrap();
+            assert!(written.starts_with("---\ncreated_at: ") || written.starts_with("---\r\ncreated_at: "), "{written:?}");
+            assert!(written.ends_with(rest), "{written:?}");
+            let time = time_of(&written);
+            let time = time.as_str().unwrap();
+            assert!(before.as_str() <= time && time <= crate::note_time::now_local().as_str(), "{time}");
+        }
+    }
+
+    /// Whatever it says: a time of its own is what was sent, not when the note was made.
+    #[test]
+    fn a_new_note_carrying_a_time_is_refused() {
+        for sent in [
+            MADE,
+            "---\ncreated_at:\n---\n# Empty\n",
+            "---\ncreated_at: yesterday\n---\n# Words\n",
+            "---\ncreated_at: [2026]\n---\n# List\n",
+        ] {
+            let why = held_text("ideas/draft.md", sent, None).unwrap_err();
+            assert!(why.contains("given its `created_at` by moried"), "{sent:?}: {why}");
+        }
+    }
+
+    /// It could be given no time, and would be listed as a note without one.
+    #[test]
+    fn a_new_note_whose_frontmatter_does_not_read_is_refused() {
+        for sent in [
+            "---\ntags: [\n---\n# Broken\n",
+            "---\n- a\n---\n# List\n",
+            "---\ntags: [a]\n# Open\n",
+            "\u{feff}---\ntags: [a]\n---\n# Mark\n",
+            "--- \ntags: [a]\n---\n# Space\n",
+        ] {
+            let why = held_text("ideas/draft.md", sent, None).unwrap_err();
+            assert!(why.contains("was not made"), "{sent:?}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_saved_note_keeps_its_time() {
+        // Sent as it is, however the rest changed.
+        let edited = MADE.replace("# Note", "# Note, edited").replace("[work]", "[home]");
+        assert_eq!(held_text("n.md", &edited, Some(MADE)).unwrap(), edited);
+        // The same value spelt another way is the same time.
+        let quoted = MADE.replace("2026-10-04 14:05:12+09:00", "\"2026-10-04 14:05:12+09:00\"");
+        assert_eq!(held_text("n.md", &quoted, Some(MADE)).unwrap(), quoted);
+
+        // Left out, it is put back, with the rest as sent.
+        for (sent, rest) in [
+            ("---\n# Keep\ntags: [home]\n---\n\n# Rewritten\n", "# Keep\ntags: [home]\n---\n\n# Rewritten\n"),
+            ("# No frontmatter\n", "---\n\n# No frontmatter\n"),
+        ] {
+            let written = held_text("n.md", sent, Some(MADE)).unwrap();
+            assert_eq!(time_of(&written), time_of(MADE), "{written:?}");
+            assert!(written.ends_with(rest), "{written:?}");
+        }
+    }
+
+    #[test]
+    fn a_saved_note_is_refused_another_time() {
+        for sent in [
+            MADE.replace("14:05:12", "14:05:13"),
+            MADE.replace("2026-10-04 14:05:12+09:00", "2026-10-04T14:05:12+09:00"),
+            MADE.replace(" 2026-10-04 14:05:12+09:00", ""),
+        ] {
+            let why = held_text("n.md", &sent, Some(MADE)).unwrap_err();
+            assert!(why.contains("It is `2026-10-04 14:05:12+09:00`"), "{sent:?}: {why}");
+        }
+    }
+
+    /// An older note, or one written by hand: it stays without one through moried.
+    #[test]
+    fn a_note_made_without_a_time_is_given_none_later() {
+        for old in ["# Old\n", "---\ntags: [a]\n---\n# Old\n", "---\ncreated_at:\n---\n# Old\n"] {
+            assert_eq!(held_text("n.md", "---\ntags: [b]\n---\n# Old, edited\n", Some(old)).unwrap(), "---\ntags: [b]\n---\n# Old, edited\n");
+            assert_eq!(held_text("n.md", "---\ncreated_at:\n---\n# Old\n", Some(old)).unwrap(), "---\ncreated_at:\n---\n# Old\n");
+            let why = held_text("n.md", MADE, Some(old)).unwrap_err();
+            assert!(why.contains("this note has no `created_at`"), "{old:?}: {why}");
+        }
+    }
+
+    /// Replacing a note whole is how one that does not read is mended, and how a reader leaves a
+    /// draft they are half way through: neither side holds a time to keep then.
+    #[test]
+    fn a_note_that_does_not_read_is_written_as_sent() {
+        for broken in ["---\ncreated_at: 2026-10-04 14:05:12+09:00\ntags: [\n---\n# Broken\n", "---\ncreated_at: 2026-10-04 14:05:12+09:00\n# Open\n", "\u{feff}---\ncreated_at: 2020-01-01\n---\n# Mark\n"] {
+            assert_eq!(held_text("n.md", MADE, Some(broken)).unwrap(), MADE);
+            assert_eq!(held_text("n.md", broken, Some(MADE)).unwrap(), broken);
+        }
+        assert_eq!(held(".x.md", b"\xff\xfe", Some(MADE.as_bytes())).unwrap().as_ref(), b"\xff\xfe");
+        assert_eq!(held("n.md", MADE.as_bytes(), Some(b"\xff\xfe")).unwrap().as_ref(), MADE.as_bytes());
+    }
+
+    /// Settings, templates and other files hold whatever they are given.
+    #[test]
+    fn only_a_note_is_held_to_it() {
+        assert!(applies("n.md") && applies(".tasks/a.md") && applies(".events/b.md") && applies("ideas/draft.md"));
+        for path in [".mory/task-assessment.md", ".mory/plans/2026-10.yaml", "meeting.template", "plot.png", "n.md.bak"] {
+            assert!(!applies(path), "{path}");
+            assert_eq!(held_text(path, MADE, None).unwrap(), MADE);
+            assert_eq!(held_text(path, "# Plain\n", Some(MADE)).unwrap(), "# Plain\n");
+        }
+    }
+}

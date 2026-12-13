@@ -282,11 +282,14 @@ impl Mory {
                        task, which create_task makes, checking what it holds. Fails rather than \
                        overwriting an existing file. \
                        The result gives the note's `version`, for update_note to name.\
-                       \n\nA Markdown note without `created_at` in its frontmatter is given one \
-                       of now, as the web app gives a new note, and one whose frontmatter does \
-                       not read as a YAML mapping is refused, as is one whose fences are not \
-                       lines that are exactly `---`. So is a `.mory/calendars.yaml` holding a \
-                       value moried or the web app would leave out, as update_note says.",
+                       \n\nLeave `created_at` out of a Markdown note's frontmatter: moried \
+                       writes it, as the time the note is made, and refuses a new note that \
+                       carries one, since no value sent with a note is when it was made. The \
+                       result then gives the note as written, under `content`. A note whose \
+                       frontmatter does not read as a YAML mapping is refused, as is one whose \
+                       fences are not lines that are exactly `---`. So is a \
+                       `.mory/calendars.yaml` holding a value moried or the web app would leave \
+                       out, as update_note says.",
         annotations(title = "Create a note", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]
@@ -312,8 +315,10 @@ impl Mory {
                        for the next call to name without reading it back. A \
                        file read_note does not return whole -- one longer than it returns, an \
                        image, or text not in UTF-8 -- is refused, since it cannot have been \
-                       read whole. A Markdown note sent without `created_at` keeps the one it \
-                       had, or is given one of now. `.mory/calendars.yaml` is refused while it \
+                       read whole. A note's `created_at` is not changed: send it as read_note \
+                       gave it, or leave it out and it is put back, the result then giving the \
+                       note as written under `content`. Another value is refused, as is one \
+                       for a note that has none. `.mory/calendars.yaml` is refused while it \
                        holds a value moried or the web app would leave out -- a subscription \
                        without a text `id` and `url`, an `enabled` other than true or false, an \
                        alarm outside the grammar, a key neither reads -- and the refusal names \

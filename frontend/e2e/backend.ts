@@ -2,6 +2,7 @@ import type { BrowserContext } from '@playwright/test';
 import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
+import { CREATED_AT, held } from './creation';
 import { type TaskBody, changed as changedTask, composed as composedTask, unreadChange, unreadCreation } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
@@ -250,7 +251,7 @@ export async function mockBackend(
                 return;
             }
             repository.taskCreations.push(tasks);
-            const written = tasks.map((task) => ({ path: task.path, content: composedTask(task.task, '2026-01-01 00:00:00+00:00') }));
+            const written = tasks.map((task) => ({ path: task.path, content: composedTask(task.task, CREATED_AT) }));
             for (const write of written) {
                 files.set(write.path, write.content);
                 repository.writes.push(write);
@@ -353,12 +354,23 @@ export async function mockBackend(
                     await route.fulfill({ status: 412, json: {} });
                     return;
                 }
-                const content = request.postDataJSON().Save.content as string;
+                const sent = request.postDataJSON().Save.content as string;
+                // As moried saves a note: given its `created_at` when it is made, and keeping it.
+                const saved = held(notePath, sent, current);
+                if ('refused' in saved) {
+                    await route.fulfill({ status: 409, body: saved.refused, contentType: 'text/plain' });
+                    return;
+                }
+                const { content } = saved;
                 files.set(notePath, content);
                 repository.writes.push({ path: notePath, content });
                 commit += 1;
-                // As moried answers a save: with the version it left.
-                await route.fulfill({ json: null, headers: { etag: etagOf(content), 'access-control-expose-headers': 'ETag' } });
+                // As moried answers a save: with the version it left, and with the text where it
+                // wrote other than it was sent.
+                await route.fulfill({
+                    json: { content: content === sent ? null : content },
+                    headers: { etag: etagOf(content), 'access-control-expose-headers': 'ETag' },
+                });
                 return;
             }
             const content = files.get(notePath);
