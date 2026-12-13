@@ -1458,6 +1458,76 @@ pub async fn rename_note(
     }
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MoveNoteArgs {
+    /// The repository path of the note to move.
+    pub path: String,
+    /// The repository path of the note to put it under. Omit, or give null, to make it a
+    /// top-level note.
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// The commit message. Omit for "Move <from> to <to>" with the files that went with it listed
+    /// below, which is what the web app writes.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MovedFile {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MoveNoteOutput {
+    /// Where the note is now.
+    pub path: String,
+    /// Every file the move renamed, the note first and then the files under it.
+    pub renames: Vec<MovedFile>,
+    pub commit: String,
+    pub message: String,
+}
+
+/// The web app's Move, through the function it calls: one plan, one commit, whichever asks.
+pub async fn move_note(
+    state: &AppState,
+    args: MoveNoteArgs,
+) -> Result<CallToolResult, ErrorData> {
+    let path = match safe_path(&args.path) {
+        Ok(path) => path,
+        Err(message) => return Ok(tool_error(message)),
+    };
+    let parent = match args.parent.as_deref().map(safe_path).transpose() {
+        Ok(parent) => parent,
+        Err(message) => return Ok(tool_error(message)),
+    };
+    match state.move_note(&path, parent.as_deref(), args.message.as_deref(), false).await {
+        Ok(Some(crate::models::NoteMoved { renames, commit: Some(commit), message })) => {
+            json_result(&MoveNoteOutput {
+                path: renames.first().map(|(_, to)| to.clone()).unwrap_or(path),
+                renames: renames.into_iter().map(|(from, to)| MovedFile { from, to }).collect(),
+                commit: commit.to_string(),
+                message: message.unwrap_or_default(),
+            })
+        },
+        Ok(Some(_)) => Ok(tool_error(match parent {
+            Some(parent) => format!("{path:?} is already under {parent:?}, so nothing was moved."),
+            None => format!("{path:?} is already a top-level note, so nothing was moved."),
+        })),
+        Ok(None) => Ok(tool_error(format!("No file at {path:?}, so nothing was moved."))),
+        Err(e) if e.downcast_ref::<crate::note_moves::Refused>().is_some()
+            || e.downcast_ref::<crate::models::PathConflict>().is_some()
+            || e.downcast_ref::<crate::models::BadPath>().is_some() =>
+        {
+            Ok(tool_error(format!("{path:?} was not moved: {e}")))
+        },
+        Err(e) => {
+            tracing::error!("MCP move_note failed for {} under {:?}: {:?}", path, parent, e);
+            Ok(tool_error(format!("{path:?} could not be moved: {e:#}")))
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

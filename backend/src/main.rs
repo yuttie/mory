@@ -72,6 +72,7 @@ mod calendar_config;
 mod ical;
 mod mcp;
 mod note_events;
+mod note_moves;
 mod oauth;
 mod push;
 mod schedule;
@@ -190,7 +191,7 @@ async fn main() -> Result<()> {
         .route("/zone", get(v2::get_zone))
         .route("/files/*path", get(v2::get_files_path).head(v2::head_files_path))
         .route("/entries", get(v2::get_entries))
-        .route("/renames", post(v2::post_renames))
+        .route("/note-moves", post(v2::post_note_moves))
         .route("/tasks", get(v2::get_tasks))
         .route("/events", get(v2::get_events))
         .route("/imported-events", get(v2::get_imported_events))
@@ -2915,61 +2916,62 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     }
 
     #[derive(Debug, Deserialize)]
-    pub struct Rename {
+    pub struct NoteMove {
+        /// The note to move.
+        pub path: String,
+        /// The note to put it under, or nothing for the top level.
+        #[serde(default)]
+        pub parent: Option<String>,
+        /// Only say what the move would rename, or why it would be refused.
+        #[serde(default)]
+        pub dry_run: bool,
+    }
+
+    #[derive(Debug, Serialize)]
+    pub struct Renamed {
         pub from: String,
         pub to: String,
     }
 
-    #[derive(Debug, Deserialize)]
-    pub struct Renames {
-        pub renames: Vec<Rename>,
+    #[derive(Debug, Serialize)]
+    pub struct NoteMoved {
+        /// What the move renamed, the note first: empty for a note already there.
+        pub renames: Vec<Renamed>,
+        /// The commit that made it, when one was made.
+        pub commit: Option<String>,
     }
 
-    /// The message of the commit that makes `renames`: the first, which is the file the reader
-    /// moved, and below it the files that went with it, so the log says what the one commit did.
-    pub fn renames_message(renames: &[(String, String)]) -> String {
-        let Some(((from, to), rest)) = renames.split_first() else {
-            return String::new();
-        };
-        let mut message = format!("Rename {} to {}", from, to);
-        if !rest.is_empty() {
-            message.push_str("\n\nWith it:\n");
-            for (from, to) in rest {
-                message.push_str(&format!("\n- {} to {}", from, to));
-            }
-            message.push('\n');
-        }
-        message
-    }
-
-    /// Rename several files in one commit, all of them or none: what moving a note with the notes
-    /// under it is. 404 when one of them is not there, and nothing is renamed then.
-    pub async fn post_renames(
+    /// Move a note under another, or to the top level, with the files under it, in one commit:
+    /// what the Move dialog asks for, and the same move the `move_note` tool makes. 404 when the
+    /// note is not there, and 409 with the reason for a move that is refused; nothing is renamed
+    /// either way.
+    pub async fn post_note_moves(
         extract::State(state): extract::State<AppState>,
-        Json(body): Json<Renames>,
+        Json(body): Json<NoteMove>,
     ) -> Response {
-        tracing::debug!("v2::post_renames");
+        tracing::debug!("v2::post_note_moves");
 
-        let renames: Vec<(String, String)> = body.renames
-            .into_iter()
-            .map(|rename| (rename.from, rename.to))
-            .collect();
-        if renames.is_empty() {
-            return (StatusCode::BAD_REQUEST, "No files to rename").into_response();
-        }
-        match state.rename_notes(&renames, &renames_message(&renames)).await {
-            Ok(Some(_)) => Json(&true).into_response(),
+        match state.move_note(&body.path, body.parent.as_deref(), None, body.dry_run).await {
+            Ok(Some(moved)) => Json(&NoteMoved {
+                renames: moved.renames
+                    .into_iter()
+                    .map(|(from, to)| Renamed { from, to })
+                    .collect(),
+                commit: moved.commit.map(|commit| commit.to_string()),
+            }).into_response(),
             Ok(None) => StatusCode::NOT_FOUND.into_response(),
-            Err(e) if e.downcast_ref::<models::PathConflict>().is_some() => {
-                tracing::info!("Refused to rename {} files: {:#}", renames.len(), e);
+            Err(e) if e.downcast_ref::<models::PathConflict>().is_some()
+                || e.downcast_ref::<note_moves::Refused>().is_some() =>
+            {
+                tracing::info!("Refused to move {}: {:#}", body.path, e);
                 (StatusCode::CONFLICT, e.to_string()).into_response()
             },
             Err(e) if e.downcast_ref::<models::BadPath>().is_some() => {
-                tracing::info!("Refused to rename {} files: {:#}", renames.len(), e);
+                tracing::info!("Refused to move {}: {:#}", body.path, e);
                 (StatusCode::BAD_REQUEST, e.to_string()).into_response()
             },
             Err(e) => {
-                tracing::error!("Failed to rename {} files: {:?}", renames.len(), e);
+                tracing::error!("Failed to move {}: {:?}", body.path, e);
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
             },
         }
@@ -3744,18 +3746,27 @@ mod models {
         renames: &[(String, String)],
         message: &str,
     ) -> Result<Option<Oid>> {
+        let (mut index, head_commit) = head_index(repo)?;
+        if renames.is_empty() || !stage_renames(&mut index, renames)? {
+            return Ok(None);
+        }
+        Ok(Some(commit_index(repo, &mut index, &head_commit, message)?))
+    }
+
+    /// Make `renames` in `index`, in order. `false` when one names a file that is not there by its
+    /// turn.
+    fn stage_renames(index: &mut Index, renames: &[(String, String)]) -> Result<bool> {
         for (_, to) in renames {
             check_path(to.as_bytes())?;
         }
-        let (mut index, head_commit) = head_index(repo)?;
         for (from, to) in renames {
-            let Some(mut entry) = find_index_entry(&index, from) else {
-                return Ok(None);
+            let Some(mut entry) = find_index_entry(index, from) else {
+                return Ok(false);
             };
             index
                 .remove(Path::new(from), 0)
                 .with_context(|| format!("failed to unstage {}", from))?;
-            if let Some(taken) = path_taken(&index, to.as_bytes()) {
+            if let Some(taken) = path_taken(index, to.as_bytes()) {
                 return Err(conflict(to.as_bytes(), &taken).into());
             }
             entry.path = to.as_bytes().into();
@@ -3763,10 +3774,55 @@ mod models {
                 .add(&entry)
                 .with_context(|| format!("failed to stage {}", to))?;
         }
+        Ok(true)
+    }
+
+    /// What a move of a note renamed, the note first, and the commit that made it: none for a
+    /// note already where it was asked to go, and none for a move only tried.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct NoteMoved {
+        pub renames: Vec<(String, String)>,
+        pub commit: Option<Oid>,
+        pub message: Option<String>,
+    }
+
+    /// Move the note at `path` under the note at `parent`, or to the top level, with the files
+    /// under it, as `note_moves::plan` lays the move out over what HEAD holds, in one commit.
+    ///
+    /// Planned and committed under the one lock on the repository, so it is the files there as it
+    /// is made that move, whatever listing the one asking held. `None` when there is no file at
+    /// `path`; a `note_moves::Refused` or a `PathConflict` for a move that is not made. With
+    /// `dry_run` the renames are tried against HEAD and nothing is committed, for the Move dialog
+    /// to say why a parent cannot be chosen before it is.
+    pub(crate) fn commit_note_move(
+        repo: &Repository,
+        path: &str,
+        parent: Option<&str>,
+        message: Option<&str>,
+        dry_run: bool,
+    ) -> Result<Option<NoteMoved>> {
+        let (mut index, head_commit) = head_index(repo)?;
+        // A path that is not UTF-8 is no note's, and is in nobody's way: the renames are checked
+        // against the index itself.
+        let files: std::collections::BTreeSet<String> = index
+            .iter()
+            .filter_map(|entry| String::from_utf8(entry.path).ok())
+            .collect();
+        let Some(renames) = crate::note_moves::plan(&files, path, parent)? else {
+            return Ok(None);
+        };
         if renames.is_empty() {
+            return Ok(Some(NoteMoved { renames, commit: None, message: None }));
+        }
+        if !stage_renames(&mut index, &renames)? {
             return Ok(None);
         }
-        Ok(Some(commit_index(repo, &mut index, &head_commit, message)?))
+        if dry_run {
+            return Ok(Some(NoteMoved { renames, commit: None, message: None }));
+        }
+        let message = message.map_or_else(|| crate::note_moves::message(&renames), str::to_owned);
+        let commit = commit_index(repo, &mut index, &head_commit, &message)?;
+        Ok(Some(NoteMoved { renames, commit: Some(commit), message: Some(message) }))
     }
 
     /// Remove the blob at `path`. `None` when it is not in HEAD.
@@ -4064,18 +4120,20 @@ mod models {
             Ok(commit_id)
         }
 
-        /// Move several blobs in one commit, as `commit_renames` does. `None` when one of them
-        /// is not there to move.
-        pub async fn rename_notes(
+        /// Move a note in the note tree, as `commit_note_move` does: the one move the web app
+        /// and the MCP tool both make.
+        pub async fn move_note(
             &self,
-            renames: &[(String, String)],
-            message: &str,
-        ) -> Result<Option<Oid>> {
-            let commit_id = commit_renames(&self.repo.lock().unwrap(), renames, message)?;
-            if commit_id.is_some() {
+            path: &str,
+            parent: Option<&str>,
+            message: Option<&str>,
+            dry_run: bool,
+        ) -> Result<Option<NoteMoved>> {
+            let moved = commit_note_move(&self.repo.lock().unwrap(), path, parent, message, dry_run)?;
+            if moved.as_ref().is_some_and(|moved| moved.commit.is_some()) {
                 self.nudge_cache().await;
             }
-            Ok(commit_id)
+            Ok(moved)
         }
 
         /// Remove the blob at `path`. `None` when it is not in HEAD.

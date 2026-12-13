@@ -3999,20 +3999,76 @@ fn commit_renames_makes_all_of_them_or_none() {
     assert_eq!(fixture.blob_at(before, "note.md").as_deref(), Some("first\n"));
 }
 
+/// One commit for the note and what is under it, on top of the HEAD it started from.
 #[test]
-fn renames_message_names_the_file_moved_and_then_what_went_with_it() {
-    let one = [("a.md".to_owned(), "b/a.md".to_owned())];
-    assert_eq!(crate::v2::renames_message(&one), "Rename a.md to b/a.md");
+fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
+    let fixture = write_fixture();
+    crate::models::commit_save(&fixture.repo, "dir.md", b"dir\n", "Add").unwrap();
+    crate::models::commit_save(&fixture.repo, "home.md", b"home\n", "Add").unwrap();
+    let before = head_of(&fixture);
 
-    let several = [
-        ("a.md".to_owned(), "b/a.md".to_owned()),
-        ("a/x.md".to_owned(), "b/a/x.md".to_owned()),
-        ("a/y.png".to_owned(), "b/a/y.png".to_owned()),
-    ];
+    let moved = crate::models::commit_note_move(&fixture.repo, "dir.md", Some("home.md"), None, false)
+        .expect("the move should succeed")
+        .expect("the note exists");
+
+    let commit = moved.commit.expect("a commit is made");
+    assert_eq!(moved.renames, [
+        ("dir.md".to_owned(), "home/dir.md".to_owned()),
+        ("dir/other.md".to_owned(), "home/dir/other.md".to_owned()),
+    ]);
+    assert_eq!(fixture.blob_at(commit, "home/dir.md").as_deref(), Some("dir\n"));
+    assert_eq!(fixture.blob_at(commit, "home/dir/other.md").as_deref(), Some("other\n"));
+    assert_eq!(fixture.blob_at(commit, "dir.md"), None);
+    assert_eq!(fixture.blob_at(commit, "dir/other.md"), None);
+    let made = fixture.repo.find_commit(commit).unwrap();
+    assert_eq!(made.parent_ids().collect::<Vec<_>>(), [before], "one commit for the whole move");
     assert_eq!(
-        crate::v2::renames_message(&several),
-        "Rename a.md to b/a.md\n\nWith it:\n\n- a/x.md to b/a/x.md\n- a/y.png to b/a/y.png\n",
+        made.message().ok(),
+        Some("Move dir.md to home/dir.md\n\nWith it:\n\n- dir/other.md to home/dir/other.md\n"),
     );
+}
+
+#[test]
+fn commit_note_move_only_tries_a_dry_run() {
+    let fixture = write_fixture();
+    crate::models::commit_save(&fixture.repo, "dir.md", b"dir\n", "Add").unwrap();
+    let before = head_of(&fixture);
+
+    let tried = crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, true)
+        .expect("the move could be made")
+        .expect("the note exists");
+    assert_eq!(tried.renames, [("note.md".to_owned(), "dir/note.md".to_owned())]);
+    assert_eq!(tried.commit, None);
+
+    // A file already at the path the note would take, which only making the renames finds.
+    crate::models::commit_save(&fixture.repo, "dir/note.md", b"taken\n", "Add").unwrap();
+    let before_refusal = head_of(&fixture);
+    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, true));
+    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, false));
+    assert_eq!(head_of(&fixture), before_refusal, "HEAD must not move");
+    assert_ne!(before, before_refusal);
+}
+
+#[test]
+fn commit_note_move_makes_no_commit_where_there_is_nothing_to_move() {
+    let fixture = write_fixture();
+    let before = head_of(&fixture);
+
+    let there = crate::models::commit_note_move(&fixture.repo, "note.md", None, None, false)
+        .expect("a note already there is not an error")
+        .expect("the note exists");
+    assert!(there.renames.is_empty());
+    assert_eq!(there.commit, None);
+
+    let absent = crate::models::commit_note_move(&fixture.repo, "absent.md", None, None, false)
+        .expect("a missing note is not an error");
+    assert_eq!(absent, None);
+
+    let refused = crate::models::commit_note_move(&fixture.repo, "note.md", Some("note.md"), None, false)
+        .expect_err("a note does not go under itself");
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some());
+
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
 }
 
 /// A browser names an upload, so `image.png` is as likely a second picture as a new version of
