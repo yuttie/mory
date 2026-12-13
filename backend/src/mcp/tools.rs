@@ -1242,6 +1242,18 @@ pub async fn write_note(
     }
 }
 
+/// Why `create_note` does not make the file at `path`, if another tool is the one to: a note
+/// under `.tasks/` is a task, which has a shape a note written free-hand is not held to, so only
+/// `create_task`, which checks every value of one, makes it. `update_note` still replaces a task
+/// whole: it is the way to mend one the task tools refuse to edit.
+pub fn made_by_another_tool(path: &str) -> Option<String> {
+    path.starts_with(TASKS_DIR).then(|| format!(
+        "{path:?} is in the task tree, so a note there is a task. Make one with create_task, \
+         which takes its title, body, tags, status, dates and the rest as arguments and checks \
+         each; pass this `path` to it to put the task here.",
+    ))
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UploadFileArgs {
@@ -1335,6 +1347,9 @@ pub async fn create_note(
         },
         None => format!("{}.md", uuid::Uuid::new_v4()),
     };
+    if let Some(why) = made_by_another_tool(&path) {
+        return Ok(tool_error(why));
+    }
 
     // Creating over an existing note would be a silent overwrite; update_note is the tool that
     // says it is replacing something.
@@ -1634,6 +1649,16 @@ async fn move_in_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_is_not_made_as_a_note() {
+        assert_eq!(made_by_another_tool("ideas/draft.md"), None);
+        assert_eq!(made_by_another_tool(".events/x.md"), None);
+        assert_eq!(made_by_another_tool(".tasksx.md"), None);
+        for task in [".tasks/00000001-0000-4000-8000-000000000000.md", ".tasks/00000001-0000-4000-8000-000000000000/report-00000002-0000-4000-8000-000000000000.md"] {
+            assert!(made_by_another_tool(task).is_some_and(|why| why.contains("create_task")), "{task}");
+        }
+    }
 
     /// The version a write answers with is the one `read_note` would give for what it wrote: the
     /// blob's ID, which `git hash-object` gives for the same bytes.
