@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, commit_edit, note_to_edit, safe_path, write_note, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, write_note, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -271,47 +271,77 @@ pub async fn update_task(
             "No note at {path:?}. Use list_tasks or search_notes to find one.",
         )));
     };
-    // Before reading the status, which a block these tools do not read would hide.
-    if let Err(error) = frontmatter::check_fences(&note.0) {
-        return Ok(tool_error(error.to_string()));
-    }
-
-    let mut changes = match measure_changes(&args) {
-        Ok(changes) => changes,
+    let edited = match changed(&note.0, &args, None, StatusGiven::Merged) {
+        Ok(edited) => edited,
         Err(message) => return Ok(tool_error(message)),
     };
-    if let Some(kind) = args.status.as_deref() {
-        let current = frontmatter::value(&note.0);
-        let current = current.as_ref().and_then(|root| root.get("task")?.get("status")?.as_mapping());
-        match status_changes(&args, kind, current) {
-            Ok(status) => changes.extend(status),
-            Err(message) => return Ok(tool_error(message)),
-        }
-    }
-    if let Some(tags) = &args.tags {
-        match tag_list(tags) {
-            Ok(tags) => changes.push(Change::set(&["tags"], tags)),
-            Err(message) => return Ok(tool_error(message)),
-        }
-    }
-    if changes.is_empty() && args.title.is_none() && args.body.is_none() {
+    if !asks_something(&args) {
         return Ok(tool_error(
             "Nothing to change. Pass title, body, tags, status, importance, lead_time or estimate, or clear_importance/clear_lead_time/clear_estimate. Urgency and progress are derived; use plan_task for planning.",
         ));
     }
-
-    // The text first, each part where it stands, and then the frontmatter's keys in what that
-    // left: neither edit reads what the other wrote.
-    let edited = match retitled(&note.0, args.title.as_deref(), args.body.as_deref())
-        .and_then(|text| frontmatter::apply(&text, &changes).map_err(|error| error.to_string()))
-    {
-        Ok(edited) => edited,
-        Err(message) => return Ok(tool_error(message)),
-    };
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
     write_note(state, &path, &edited, &args.message, &note.1).await
+}
+
+/// Whether `args` names anything to change.
+fn asks_something(args: &UpdateTaskArgs) -> bool {
+    args.title.is_some()
+        || args.body.is_some()
+        || args.tags.is_some()
+        || args.status.is_some()
+        || args.importance.is_some()
+        || args.lead_time.is_some()
+        || args.estimate.is_some()
+        || [args.clear_importance, args.clear_lead_time, args.clear_estimate].contains(&Some(true))
+}
+
+/// How a change reads the status it gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusGiven {
+    /// With the fields the note's status has, where the kind stays: a tool names only what it
+    /// changes.
+    Merged,
+    /// Whole, as the web app's task editor sends the status it is to be.
+    Whole,
+}
+
+/// The note `text` as `update` and `dates` leave it, or why they cannot be made of it: what
+/// changing a task comes to, whichever tool or view asks. The tools and the web app each put
+/// what they were asked into these two, so that what a change checks and writes is decided here
+/// once. `text` itself, for a note that already says all of it.
+///
+/// The frontmatter's keys are edited in place (`frontmatter::apply`) and the title and the body
+/// where they stand (`note_text`), so nothing but what was asked for changes.
+pub fn changed(
+    text: &str,
+    update: &UpdateTaskArgs,
+    dates: Option<&SetTaskDatesArgs>,
+    given: StatusGiven,
+) -> Result<String, String> {
+    // Before reading the status or the alarms, which a block these do not read would hide.
+    frontmatter::check_fences(text).map_err(|error| error.to_string())?;
+    let mut changes = measure_changes(update)?;
+    if let Some(kind) = update.status.as_deref() {
+        let current = frontmatter::value(text);
+        let current = current
+            .as_ref()
+            .and_then(|root| root.get("task")?.get("status")?.as_mapping())
+            .filter(|_| given == StatusGiven::Merged);
+        changes.extend(status_changes(update, kind, current)?);
+    }
+    if let Some(tags) = &update.tags {
+        changes.push(Change::set(&["tags"], tag_list(tags)?));
+    }
+    if let Some(dates) = dates {
+        changes.extend(date_changes(dates, text)?);
+    }
+    // The text first, each part where it stands, and then the frontmatter's keys in what that
+    // left: neither edit reads what the other wrote.
+    let text = retitled(text, update.title.as_deref(), update.body.as_deref())?;
+    frontmatter::apply(&text, &changes).map_err(|error| error.to_string())
 }
 
 /// `text` with the title and the body a call gives in place of its own, each where it stands.
@@ -705,22 +735,25 @@ pub async fn set_task_dates(
     let Some(note) = note_to_edit(state, &path).await? else {
         return Ok(tool_error(format!("No note at {path:?}.")));
     };
-    // Before reading the alarms to clear, which a block these tools do not read would hide.
-    if let Err(error) = frontmatter::check_fences(&note.0) {
-        return Ok(tool_error(error.to_string()));
-    }
-
-    let changes = match date_changes(&args, &note.0) {
-        Ok(changes) => changes,
+    let edited = match changed(&note.0, &empty_update(), Some(&args), StatusGiven::Merged) {
+        Ok(edited) => edited,
         Err(message) => return Ok(tool_error(message)),
     };
-    if changes.is_empty() {
+    let asked = args.available_from.is_some()
+        || args.due_by.is_some()
+        || args.deadline.is_some()
+        || args.due_by_alarms.is_some()
+        || args.deadline_alarms.is_some()
+        || args.clear.as_ref().is_some_and(|clear| !clear.is_empty());
+    if !asked {
         return Ok(tool_error(
             "Nothing to change. Pass a date or its alarms to set, or name one in `clear`.",
         ));
     }
-
-    commit_edit(state, &path, &note, &changes, &args.message).await
+    if edited == note.0 {
+        return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
+    }
+    write_note(state, &path, &edited, &args.message, &note.1).await
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -817,15 +850,12 @@ struct CreatedTask {
     content: String,
 }
 
-pub async fn create_task(
-    state: &AppState,
-    args: CreateTaskArgs,
-) -> Result<CallToolResult, ErrorData> {
-    // Nothing is being preserved here, so this one note is written outright rather than edited.
+/// The note a new task is written as, or why what `args` gives makes none: its title, then its
+/// body, under the frontmatter the changes to a task would have written, each held to the checks
+/// a change is. Whatever creates a task writes this.
+pub fn composed(args: &CreateTaskArgs) -> Result<String, String> {
     // A new task carries a status; unrated importance and inherited lead time stay absent.
     let update = UpdateTaskArgs {
-        path: String::new(),
-        message: String::new(),
         status: Some(args.status.clone().unwrap_or_else(|| NEW_TASK_STATUS.to_owned())),
         waiting_for: args.waiting_for.clone(),
         expected_by: args.expected_by.clone(),
@@ -843,26 +873,14 @@ pub async fn create_task(
         estimate: args.estimate.clone(),
         ..empty_update()
     };
-    // The title and the body laid out as `update_task` would leave them, and held to the same
-    // checks: a title Markdown reads as something else is refused here too.
-    let body = match retitled("", Some(&args.title), args.body.as_deref()) {
-        Ok(body) => body,
-        Err(message) => return Ok(tool_error(message)),
-    };
-    let mut changes = match measure_changes(&update) {
-        Ok(changes) => changes,
-        Err(message) => return Ok(tool_error(message)),
-    };
+    // The title and the body laid out as a change would leave them, and held to the same checks:
+    // a title Markdown reads as something else is refused here too.
+    let body = retitled("", Some(&args.title), args.body.as_deref())?;
+    let mut changes = measure_changes(&update)?;
     changes.push(Change::set(&["created_at"], now_local()));
-    match status_changes(&update, update.status.as_deref().unwrap_or(NEW_TASK_STATUS), None) {
-        Ok(status) => changes.extend(status),
-        Err(message) => return Ok(tool_error(message)),
-    }
+    changes.extend(status_changes(&update, update.status.as_deref().unwrap_or(NEW_TASK_STATUS), None)?);
     if let Some(tags) = &args.tags {
-        match tag_list(tags) {
-            Ok(tags) => changes.push(Change::set(&["tags"], tags)),
-            Err(message) => return Ok(tool_error(message)),
-        }
+        changes.push(Change::set(&["tags"], tag_list(tags)?));
     }
     // The dates and their alarms as `set_task_dates` checks and writes them.
     let dates = SetTaskDatesArgs {
@@ -875,53 +893,91 @@ pub async fn create_task(
         deadline_alarms: args.deadline_alarms.clone(),
         clear: None,
     };
-    match date_changes(&dates, "") {
-        Ok(dated) => changes.extend(dated),
-        Err(message) => return Ok(tool_error(message)),
-    }
-    let path = match new_task_path(args.path.as_deref()) {
-        Ok(path) => path,
-        Err(message) => return Ok(tool_error(message)),
-    };
-    if crate::find_entry_blob(state, &path).await.is_some() {
-        return Ok(tool_error(format!("{path:?} already exists.")));
-    }
+    changes.extend(date_changes(&dates, "")?);
+    // Nothing is being preserved here, so the note is written outright rather than edited.
+    frontmatter::apply(&body, &changes).map_err(|error| error.to_string())
+}
+
+/// Why new tasks were not made.
+#[derive(Debug)]
+pub enum NotCreated {
+    /// What was asked for cannot be: why, in words for whoever asked.
+    Refused(String),
+    Failed(anyhow::Error),
+}
+
+/// Makes every task of `tasks` in one commit, or none of them, and gives the commit with each
+/// task's path and the note written there, in the order asked: what `create_task` does with one,
+/// and the web app's quick add with a task and all that is under it.
+///
+/// A task after another in `tasks` may be under it: nothing here asks that a subtask's parent
+/// exist, as nothing does of a task moved or written by hand.
+pub async fn create_tasks(
+    state: &AppState,
+    tasks: &[CreateTaskArgs],
+    message: &str,
+) -> Result<(git2::Oid, Vec<(String, String)>), NotCreated> {
     let entries = match state.get_entries(Some(".tasks/*")).await {
         Ok((_, entries)) => entries,
-        Err(e) => {
-            tracing::error!("MCP create_task could not read the listing: {:?}", e);
-            return Err(ErrorData::internal_error(
-                "the task listing could not be read".to_owned(),
-                None,
-            ));
-        },
+        Err(error) => return Err(NotCreated::Failed(error.context("the task listing could not be read"))),
     };
-    if let Some(other) = sharing_uuid(&path, &entries) {
-        return Ok(tool_error(format!(
-            "{:?} already ends with the UUID {path:?} does, and the task tree shows only one of \
-             the files sharing a UUID. Name the new task by another UUIDv4, or leave `path` out.",
-            other.path,
-        )));
+    let mut written: Vec<(String, String)> = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        let content = composed(task).map_err(NotCreated::Refused)?;
+        let path = new_task_path(task.path.as_deref()).map_err(NotCreated::Refused)?;
+        if entries.iter().any(|entry| entry.path.to_string_lossy() == path.as_str()) {
+            return Err(NotCreated::Refused(format!("{path:?} already exists.")));
+        }
+        let sharing = sharing_uuid(&path, &entries)
+            .map(|other| other.path.to_string_lossy().into_owned())
+            .or_else(|| {
+                let uuid = crate::tasks::uuid_of(&path)?;
+                let same = |other: &str| crate::tasks::uuid_of(other).is_some_and(|other| other.eq_ignore_ascii_case(uuid));
+                written.iter().map(|(other, _)| other).find(|other| same(other)).cloned()
+            });
+        if let Some(other) = sharing {
+            return Err(NotCreated::Refused(format!(
+                "{other:?} already ends with the UUID {path:?} does, and the task tree shows only one of \
+                 the files sharing a UUID. Name the new task by another UUIDv4, or leave `path` out.",
+            )));
+        }
+        written.push((path, content));
     }
-
-    let content = match frontmatter::apply(&body, &changes) {
-        Ok(content) => content,
-        Err(e) => return Ok(tool_error(e.to_string())),
-    };
-
-    match state.save_note_checked(&path, content.as_bytes(), &args.message, "absent").await {
-        Ok(Some(commit)) => json_result(&CreatedTask {
-            written: WriteOutput {
-                path,
-                commit: commit.to_string(),
-                message: args.message,
+    if written.is_empty() {
+        return Err(NotCreated::Refused("No task was given to create.".to_owned()));
+    }
+    let files: Vec<(String, Vec<u8>)> =
+        written.iter().map(|(path, content)| (path.clone(), content.clone().into_bytes())).collect();
+    match state.save_new_files(&files, message).await {
+        Ok(commit) => Ok((commit, written)),
+        Err(error) => Err(match error.downcast_ref::<crate::models::PathConflict>() {
+            // Made since the listing was read.
+            Some(taken) => NotCreated::Refused(format!("{taken}, so nothing was written.")),
+            None => match error.downcast_ref::<crate::models::BadPath>() {
+                Some(bad) => NotCreated::Refused(bad.to_string()),
+                None => NotCreated::Failed(error),
             },
-            content,
         }),
-        Ok(None) => Ok(tool_error(format!("{path:?} was created while this call was being made."))),
-        Err(e) => {
-            tracing::error!("MCP create_task failed for {}: {:?}", path, e);
-            Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
+    }
+}
+
+pub async fn create_task(
+    state: &AppState,
+    args: CreateTaskArgs,
+) -> Result<CallToolResult, ErrorData> {
+    let message = args.message.clone();
+    match create_tasks(state, std::slice::from_ref(&args), &message).await {
+        Ok((commit, mut written)) => {
+            let (path, content) = written.remove(0);
+            json_result(&CreatedTask {
+                written: WriteOutput { path, commit: commit.to_string(), message },
+                content,
+            })
+        },
+        Err(NotCreated::Refused(why)) => Ok(tool_error(why)),
+        Err(NotCreated::Failed(e)) => {
+            tracing::error!("MCP create_task failed: {:?}", e);
+            Ok(tool_error(format!("The task could not be written: {e:#}")))
         },
     }
 }
