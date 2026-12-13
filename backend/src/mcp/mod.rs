@@ -509,7 +509,9 @@ impl Mory {
                        takes, in hours and minutes (`3h`, `90m`, `1h 30m`), which the web app \
                        fills a planned day with. available_from is \
                        when it can be started, due_by the soft target and deadline the hard \
-                       cutoff.\n\nThis \
+                       cutoff, and due_by_alarms and deadline_alarms say when those two ring. A \
+                       status that carries more -- what is waited for and until when, why it is \
+                       on hold, when it was done -- takes it here as update_task does.\n\nThis \
                        is how a task is made: create_note checks none of this.\n\nUrgency and \
                        progress are worked out from these and cannot be \
                        set. To put it on a day's plan, use plan_task. The result echoes the \
