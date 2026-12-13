@@ -223,9 +223,14 @@ Tools call the same internal functions the HTTP handlers call — `search::run_s
 app sees and an MCP write is an ordinary Git commit. When a handler holds logic a tool needs,
 extract it rather than writing a second copy; that is why `run_search` and `v2::imported_events`
 exist as separate functions from the handlers that call them. A tool that edits what it has read
--- the task, event and plan tools -- commits only if the file is still the blob it read
-(`AppState::save_note_checked`), so a save the web app made in between is never overwritten;
-`update_note` replaces the file whatever it holds, and says so, but refuses one `read_note` does
+-- the task and event tools -- commits only if the file is still the blob it read
+(`AppState::save_note_checked`), so a save the web app made in between is never overwritten, and
+the plan tools read and write under one lock (`commit_plan_changes`). `update_note` replaces the
+whole file, with what a model read some turns ago, so it asks for the `version` `read_note` gave
+with that -- the blob's ID -- and is refused, through the same checked save, where the note is no
+longer at it; `create_note` and `update_note` answer with the version they left. The web app's
+note view saves the same way, over the version it read (`files.writeChecked`), and asks its reader
+only once moried has refused. `update_note` also refuses a file `read_note` does
 not return whole -- one longer than it returns (`MAX_NOTE_BYTES`), an image, or text not in UTF-8:
 a model cannot have read that one whole, so what it sent back would delete the rest. It and
 `create_note` also refuse a `.mory/calendars.yaml` holding a value moried or the web app leaves
