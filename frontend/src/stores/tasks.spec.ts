@@ -3,8 +3,8 @@ import YAML from 'yaml';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { EntriesResponse, ListEntry2 } from '@/api';
-import type { Task } from '@/task';
+import type { EntriesResponse, ListEntry2, TaskWritten } from '@/api';
+import type { Task, TaskChange } from '@/task';
 import type { TaskMetadata, TaskTreeItem } from '@/task-forest';
 import hierarchyFixtures from '../../../fixtures/urgency/hierarchy.json';
 
@@ -20,6 +20,10 @@ const apiMocks = vi.hoisted(() => ({
     moveTask: vi.fn<(path: string, parent: string | null) => Promise<[string, string][]>>(async () => []),
     deleteNote: vi.fn<(path: string) => Promise<{ data: boolean }>>(async () => ({ data: true })),
     deleteTask: vi.fn<(path: string) => Promise<void>>(async () => undefined),
+    changeTask: vi.fn<(path: string, version: string | undefined, change: TaskChange) => Promise<{ commit: string | null; task: TaskWritten }>>(
+        async (path) => ({ commit: 'c', task: { path, version: '"v"', content: '' } })),
+    createTasks: vi.fn<(tasks: readonly { path: string; task: TaskChange }[]) => Promise<{ commit: string; tasks: TaskWritten[] }>>(
+        async () => ({ commit: 'c', tasks: [] })),
     // As the real one reads moried's reason from a refusal.
     refusalOf: (error: unknown) => {
         const response = (error as { response?: { status?: number; data?: unknown } } | null)?.response;
@@ -87,12 +91,15 @@ function repository(specs: Spec[]) {
         }
         return { kind: 'full', commit: `c${served.commit}`, head: `c${commit}`, entries: served.entries };
     });
-    const write = (path: string, content: string) => {
+    const committing = () => {
         if (lagging > 0) {
             behind = { commit, entries: [...files.values()], left: lagging };
             lagging = 0;
         }
         commit += 1;
+    };
+    const write = (path: string, content: string) => {
+        committing();
         // Listed with what the written frontmatter says, as the backend lists it.
         const metadata = YAML.parse(content.split(/^---$/m)[1] ?? '') ?? null;
         files.set(path, { ...(files.get(path) ?? entry({ path })), metadata });
@@ -105,6 +112,41 @@ function repository(specs: Spec[]) {
     apiMocks.saveFileChecked.mockImplementation(async (path: string, content: string) => {
         write(path, content);
         return `"c${commit}"`;
+    });
+    // As moried changes a task, as far as the listing shows it: the status and the estimate are
+    // what the store waits on.
+    apiMocks.changeTask.mockImplementation(async (path: string, _version: string | undefined, change: TaskChange) => {
+        const listed = files.get(path);
+        if (listed === undefined) {
+            throw { isAxiosError: true, response: { status: 404 } };
+        }
+        committing();
+        const metadata = listed.metadata as TaskMetadata;
+        files.set(path, {
+            ...listed,
+            title: change.title ?? listed.title,
+            metadata: { ...metadata, task: {
+                ...metadata.task,
+                ...(change.status ? { status: change.status } : {}),
+                ...(change.estimate ? { estimate: change.estimate } : {}),
+            } } as ListEntry2['metadata'],
+        });
+        return { commit: `c${commit}`, task: { path, version: `"c${commit}"`, content: '' } };
+    });
+    // As moried makes tasks: all of them in one commit, or none where one is taken.
+    apiMocks.createTasks.mockImplementation(async (tasks: readonly { path: string; task: TaskChange }[]) => {
+        const taken = tasks.find(({ path }) => files.has(path));
+        if (taken !== undefined) {
+            throw { isAxiosError: true, response: { status: 409, data: `"${taken.path}" already exists.` } };
+        }
+        committing();
+        for (const { path, task } of tasks) {
+            files.set(path, {
+                ...entry({ path, title: task.title }),
+                metadata: { tags: task.tags ?? [], task: { status: task.status } } as ListEntry2['metadata'],
+            });
+        }
+        return { commit: `c${commit}`, tasks: tasks.map(({ path }) => ({ path, version: `"c${commit}"`, content: '' })) };
     });
     apiMocks.renameNote.mockImplementation(async (from: string, to: string) => {
         commit += 1;
@@ -268,7 +310,6 @@ describe('the derived forest', () => {
             { path: `.tasks/${uuid(2)}.md`, title: 'Newer', status: 'todo', day: 2 },
         ]);
         expect(titles(store.tree)).toEqual(['Newer', 'Older']);
-        apiMocks.getNote.mockResolvedValueOnce({ data: '---\ntask:\n  status:\n    kind: todo\n---\n' });
 
         await store.setStatus(`.tasks/${uuid(1)}.md`, { kind: 'in_progress' });
 
@@ -461,35 +502,25 @@ describe('save', () => {
         note: '',
     });
 
-    it('writes the file and does not return before the listing shows it', async () => {
+    it('asks moried to make it and does not return before the listing shows it', async () => {
         const { store, repo } = await storeWith([]);
         const path = `.tasks/${uuid(7)}.md`;
         await store.save(task(uuid(7)), path);
 
-        expect(apiMocks.saveFileChecked).toHaveBeenCalledWith(path, expect.stringContaining('# Written'), 'absent');
+        // All of it, as a new task holds nothing to keep.
+        expect(apiMocks.createTasks).toHaveBeenCalledWith([{ path, task: { title: 'Written', status: { kind: 'todo' } } }]);
+        expect(apiMocks.saveFileChecked).not.toHaveBeenCalled();
         expect(repo.paths()).toEqual([path]);
         // The forest is derived, so the task is present without any local bookkeeping.
         expect(store.allTasks.map((t) => t.uuid)).toEqual([uuid(7)]);
     });
 
-    it('renders the frontmatter into the file', async () => {
-        const { store } = await storeWith([]);
-        await store.save(task(uuid(7)), `.tasks/${uuid(7)}.md`);
-        const [, content] = apiMocks.saveFileChecked.mock.calls[0];
-        expect(content).toContain('status:');
-        expect(content).toContain('kind: todo');
-    });
-
     // A read that fails leaves the editor with no task, offering to create one where the note it
-    // could not read is: written unchecked, the form replaced it.
+    // could not read is: moried makes a task only where there is no file.
     it('creates a task only where there is no note', async () => {
         const { store } = await storeWith(sample);
-        apiMocks.saveFileChecked.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 412'), {
-            isAxiosError: true,
-            response: { status: 412 },
-        }));
 
-        await expect(store.save(task(uuid(3)), `.tasks/${uuid(3)}.md`)).rejects.toThrow('already there');
+        await expect(store.save(task(uuid(3)), `.tasks/${uuid(3)}.md`)).rejects.toThrow('already exists');
         expect(apiMocks.addNote).not.toHaveBeenCalled();
     });
 });
@@ -509,17 +540,30 @@ describe('save over a note', () => {
         isAxiosError: true,
         response: { status: 412 },
     });
+    const written = (version: string) => ({ commit: 'c', task: { path: '', version, content: '' } });
 
-    it('writes an edited task only over the note it was read from', async () => {
+    it('asks only for what the editor changed, of the note it was read from', async () => {
         const { store } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
-        apiMocks.saveFileChecked.mockResolvedValueOnce('"as-written"');
+        apiMocks.changeTask.mockResolvedValueOnce(written('"as-written"'));
 
-        // The version it wrote, for the editor's next save to count from.
+        // The version it left, for the editor's next save to count from.
         await expect(store.save(read(uuid(3)), path)).resolves.toBe('"as-written"');
 
-        expect(apiMocks.saveFileChecked).toHaveBeenCalledWith(path, expect.stringContaining('# Written'), '"as-read"');
+        // The note reads as "Alpha", a to-do without tags: only the title differs.
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, '"as-read"', { title: 'Written' });
+        expect(apiMocks.saveFileChecked).not.toHaveBeenCalled();
         expect(apiMocks.addNote).not.toHaveBeenCalled();
+    });
+
+    it('asks for nothing of a task saved as it was read, and still gives its version', async () => {
+        const { store } = await storeWith(sample);
+        const path = `.tasks/${uuid(3)}.md`;
+        apiMocks.changeTask.mockResolvedValueOnce({ commit: null, task: { path, version: '"as-read"', content: '' } });
+
+        await expect(store.save({ ...read(uuid(3)), title: 'Alpha' }, path)).resolves.toBe('"as-read"');
+
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, '"as-read"', {});
     });
 
     it('takes a note read without an ETag for one that changed', async () => {
@@ -528,25 +572,31 @@ describe('save over a note', () => {
 
         await store.save({ ...read(uuid(3)), etag: undefined }, path);
 
-        expect(apiMocks.saveFileChecked).toHaveBeenCalledWith(path, expect.any(String), 'absent');
-        expect(apiMocks.addNote).not.toHaveBeenCalled();
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, 'absent', expect.any(Object));
     });
 
     // The editor stays open after a save, so the note may move on while it is: completed through
-    // MCP, its dates set on another device. Writing the form over it would undo that unannounced.
-    it('refuses to write over a note changed since the task was read', async () => {
+    // MCP, its dates set on another device. Changing it as the form reads would undo that
+    // unannounced.
+    it('refuses to change a note changed since the task was read', async () => {
         const { store } = await storeWith(sample);
-        apiMocks.saveFileChecked.mockRejectedValueOnce(preconditionFailed());
+        apiMocks.changeTask.mockRejectedValueOnce(preconditionFailed());
 
         await expect(store.save(read(uuid(3)), `.tasks/${uuid(3)}.md`)).rejects.toThrow('changed elsewhere');
-        expect(apiMocks.addNote).not.toHaveBeenCalled();
+    });
+
+    it('says why moried refused a change', async () => {
+        const { store } = await storeWith(sample);
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'estimate must be hours and minutes, such as 3h, 90m or 1h 30m.' } });
+
+        await expect(store.save(read(uuid(3)), `.tasks/${uuid(3)}.md`)).rejects.toThrow('estimate must be hours and minutes');
     });
 
     // Only the listing failed to follow. Taken for a failed save, it left the editor to check its
     // next one against the version before this, which found this one there and refused.
     it('keeps the version it wrote when the listing cannot be refreshed', async () => {
         const { store, SavedUnlisted } = await storeWith(sample);
-        apiMocks.saveFileChecked.mockResolvedValueOnce('"as-written"');
+        apiMocks.changeTask.mockResolvedValueOnce(written('"as-written"'));
         apiMocks.getEntries.mockRejectedValue(new Error('offline'));
 
         const saving = store.save(read(uuid(3)), `.tasks/${uuid(3)}.md`);
@@ -556,53 +606,51 @@ describe('save over a note', () => {
     });
 });
 
-describe('saveAll', () => {
-    const write = (path: string) => ({ path, markdown: `---\ntask:\n    status:\n        kind: todo\n---\n\n# ${path}\n` });
+describe('createAll', () => {
+    const make = (path: string) => ({ path, task: { title: path, status: { kind: 'todo' } } as TaskChange });
 
-    it('writes every task in order and does not return before the listing nests them', async () => {
+    it('asks for every task at once and does not return before the listing nests them', async () => {
         const { store, repo } = await storeWith([]);
         const parent = `.tasks/${uuid(1)}.md`;
         const child = `.tasks/${uuid(1)}/${uuid(2)}.md`;
         repo.lag(2);
 
-        await store.saveAll([write(parent), write(child)]);
+        await store.createAll([make(parent), make(child)]);
 
-        expect(apiMocks.addNote.mock.calls.map(([path]) => path)).toEqual([parent, child]);
+        expect(apiMocks.createTasks).toHaveBeenCalledTimes(1);
+        expect(apiMocks.createTasks.mock.calls[0][0].map(({ path }) => path)).toEqual([parent, child]);
         expect(store.childrenOf(uuid(1)).map((t) => t.uuid)).toEqual([uuid(2)]);
     });
 
-    it('reports each write as it lands, and stops at the first that fails', async () => {
-        const { store, repo } = await storeWith([]);
-        apiMocks.addNote.mockImplementationOnce(apiMocks.addNote.getMockImplementation()!);
-        apiMocks.addNote.mockRejectedValueOnce(new Error('offline'));
-        const written = vi.fn();
+    // moried makes them in one commit or makes none, so there is nothing half made to carry on from.
+    it('makes none of them when moried refuses one, and says why', async () => {
+        const { store, repo } = await storeWith(sample);
 
-        await expect(store.saveAll([
-            write(`.tasks/${uuid(1)}.md`),
-            write(`.tasks/${uuid(2)}.md`),
-            write(`.tasks/${uuid(3)}.md`),
-        ], written)).rejects.toThrow('offline');
+        await expect(store.createAll([
+            make(`.tasks/${uuid(7)}.md`),
+            make(`.tasks/${uuid(3)}.md`),
+        ])).rejects.toThrow('already exists');
 
-        expect(written).toHaveBeenCalledTimes(1);
-        expect(repo.paths()).toEqual([`.tasks/${uuid(1)}.md`]);
+        expect(repo.paths()).not.toContain(`.tasks/${uuid(7)}.md`);
+    });
+
+    it('asks for nothing when there is nothing to make', async () => {
+        const { store } = await storeWith([]);
+        await store.createAll([]);
+        expect(apiMocks.createTasks).not.toHaveBeenCalled();
     });
 });
 
 describe('setStatus', () => {
-    it('rewrites the status alone and waits for the listing', async () => {
+    it('asks moried for the status alone, of the note as it stands, and waits for the listing', async () => {
         const { store } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
-        const before = '---\n# Why it matters\ntask:\n  status:\n    kind: todo\n  progress: 0\n---\n\n# Alpha\n';
-        apiMocks.getNote.mockResolvedValueOnce({ data: before });
         const syncs = apiMocks.getEntries.mock.calls.length;
 
         await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' });
 
-        expect(apiMocks.getNote).toHaveBeenCalledWith(path);
-        expect(apiMocks.addNote).toHaveBeenCalledWith(
-            path,
-            before.replace('    kind: todo\n', '    kind: blocked\n    blocked_by: the vendor\n'),
-        );
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, undefined, { status: { kind: 'blocked', blocked_by: 'the vendor' } });
+        expect(apiMocks.addNote).not.toHaveBeenCalled();
         expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
 
@@ -612,7 +660,6 @@ describe('setStatus', () => {
     it('does not return while the listing still has the old status', async () => {
         const { store, repo } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
-        apiMocks.getNote.mockResolvedValueOnce({ data: '---\ntask:\n  status:\n    kind: todo\n---\n' });
         repo.lag(2);
 
         await store.setStatus(path, { kind: 'in_progress' });
@@ -620,63 +667,41 @@ describe('setStatus', () => {
         expect(store.node(uuid(3))?.metadata?.task?.status?.kind).toBe('in_progress');
     });
 
-    it('writes nothing when the note already has the status, but still syncs', async () => {
+    it('still syncs when the note already had the status', async () => {
         const { store } = await storeWith([{ path: `.tasks/${uuid(3)}.md`, title: 'Alpha', status: 'blocked' }]);
-        apiMocks.getNote.mockResolvedValueOnce({ data: '---\ntask:\n    status:\n        kind: blocked\n        blocked_by: the vendor\n---\n' });
+        const path = `.tasks/${uuid(3)}.md`;
+        apiMocks.changeTask.mockResolvedValueOnce({ commit: null, task: { path, version: '"v"', content: '' } });
         const syncs = apiMocks.getEntries.mock.calls.length;
 
-        await store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: 'the vendor' });
+        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' });
 
-        expect(apiMocks.addNote).not.toHaveBeenCalled();
         expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
 
-    it('writes nothing when the note cannot be edited in place', async () => {
+    it('says why moried refused', async () => {
         const { store } = await storeWith(sample);
-        apiMocks.getNote.mockResolvedValueOnce({ data: '# No frontmatter\n' });
-        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'todo' })).rejects.toThrow();
-        expect(apiMocks.addNote).not.toHaveBeenCalled();
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: '`blocked` needs blocked_by: what is blocking it.' } });
+        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: '' })).rejects.toThrow('needs blocked_by');
     });
 });
 
 describe('setEstimate', () => {
-    const before = '---\ntask:\n    status:\n        kind: todo\n    deadline: 2026-12-01\n---\n\n# Alpha\n';
-
-    it('rewrites the estimate alone, over the version it read, and waits for the listing', async () => {
+    it('asks moried for the estimate alone and waits for the listing', async () => {
         const { store, repo } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
-        apiMocks.getFile.mockResolvedValueOnce({ content: before, etag: '"as-read"' });
         repo.lag(2);
 
         await store.setEstimate(path, '1h 30m');
 
-        expect(apiMocks.saveFileChecked).toHaveBeenCalledWith(path, before.replace('    deadline', '    estimate: 1h 30m\n    deadline'), '"as-read"');
-        expect(apiMocks.addNote).not.toHaveBeenCalled();
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, undefined, { estimate: '1h 30m' });
+        expect(apiMocks.saveFileChecked).not.toHaveBeenCalled();
         expect(store.node(uuid(3))?.metadata?.task?.estimate).toBe('1h 30m');
     });
 
-    // The Plan view holds nothing of the note but its estimate, so a change made between the read
-    // and the write would be written over unannounced.
-    it('refuses to write over a note changed since it was read', async () => {
+    it('says why moried refused', async () => {
         const { store } = await storeWith(sample);
-        apiMocks.getFile.mockResolvedValueOnce({ content: before, etag: '"as-read"' });
-        apiMocks.saveFileChecked.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 412'), {
-            isAxiosError: true,
-            response: { status: 412 },
-        }));
-
-        await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, '2h')).rejects.toThrow('changed while');
-        expect(apiMocks.addNote).not.toHaveBeenCalled();
-    });
-
-    it('writes nothing when the note already holds the estimate', async () => {
-        const { store } = await storeWith(sample);
-        apiMocks.getFile.mockResolvedValueOnce({ content: before.replace('    deadline', '    estimate: 2h\n    deadline'), etag: '"as-read"' });
-
-        await store.setEstimate(`.tasks/${uuid(3)}.md`, '2h');
-
-        expect(apiMocks.saveFileChecked).not.toHaveBeenCalled();
-        expect(apiMocks.addNote).not.toHaveBeenCalled();
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'estimate must be hours and minutes, such as 3h, 90m or 1h 30m.' } });
+        await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, 'soon')).rejects.toThrow('estimate must be');
     });
 });
 

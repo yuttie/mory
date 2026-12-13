@@ -1,8 +1,5 @@
-import Ajv from 'ajv';
-import YAML from 'yaml';
 import { describe, expect, it } from 'vitest';
 
-import metadataSchema from '@/metadata-schema.json';
 
 import { type OutlineTask, countTasks, parseOutline, writesOf } from '@/task-outline';
 import { taskInstant } from '@/urgency';
@@ -17,10 +14,6 @@ function uuid(n: number): string {
 // Titles nested as the outline nests them.
 function shape(tasks: OutlineTask[]): unknown[] {
     return tasks.map((task) => task.children.length > 0 ? [task.title, shape(task.children)] : task.title);
-}
-
-function frontmatterOf(markdown: string): Record<string, unknown> {
-    return YAML.parse(markdown.split(/^---$/m)[1]) as Record<string, unknown>;
 }
 
 describe('parseOutline', () => {
@@ -234,25 +227,30 @@ describe('writesOf', () => {
         ]);
     });
 
-    it('renders a task as the editor would save it', () => {
+    it('asks for a task as the editor would for a new one', () => {
         const { tasks } = parseOutline('- Write it [to do, high, 3w, >=2026-11-01, <=2026-12-01, !<=2026-12-08, #work, "Notes."]', ZONE);
         const [write] = writesOf(tasks, (id) => `.tasks/${id}.md`, () => uuid(1));
-        const frontmatter = frontmatterOf(write.markdown);
-        expect(frontmatter.created_at).toMatch(/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}$/);
-        expect(frontmatter.tags).toEqual(['work']);
-        expect(frontmatter.task).toEqual({
-            status: { kind: 'todo' },
-            importance: 'high',
-            available_from: '2026-11-01',
-            lead_time: '3w',
-            due_by: '2026-12-01',
-            deadline: '2026-12-08',
+        expect(write).toEqual({
+            uuid: uuid(1),
+            path: `.tasks/${uuid(1)}.md`,
+            title: 'Write it',
+            task: {
+                title: 'Write it',
+                body: 'Notes.\n',
+                tags: ['work'],
+                status: { kind: 'todo' },
+                importance: 'high',
+                available_from: '2026-11-01',
+                lead_time: '3w',
+                due_by: '2026-12-01',
+                deadline: '2026-12-08',
+            },
         });
-        expect(write.markdown.endsWith('---\n\n# Write it\n\nNotes.\n')).toBe(true);
     });
 
-    it('writes notes the metadata schema accepts', () => {
-        const validate = new Ajv().compile(metadataSchema);
+    // moried holds each to what it reads, so what the outline lets through has to be what it
+    // takes: the outline's own checks are the editor's.
+    it('asks for every task of an outline, each with only what it sets', () => {
         const { tasks, problems } = parseOutline([
             '- [x] Done [low, #a, #b c]',
             '  - Doing [in progress, medium, 10 Days, >=2026-10-01 09:00, <=2026-10-02, !<=2026-10-03 17:00+09:00, "A\\nnote"]',
@@ -262,15 +260,18 @@ describe('writesOf', () => {
         ].join('\n'), ZONE);
         expect(problems).toEqual([]);
         const writes = writesOf(tasks, (id) => `.tasks/${id}.md`);
-        expect(writes).toHaveLength(5);
-        for (const write of writes) {
-            expect(validate(frontmatterOf(write.markdown)), `${write.title}: ${JSON.stringify(validate.errors)}`).toBe(true);
-        }
+        expect(writes.map((write) => Object.keys(write.task))).toEqual([
+            ['title', 'tags', 'status', 'importance'],
+            ['title', 'body', 'status', 'importance', 'lead_time', 'available_from', 'due_by', 'deadline'],
+            ['title', 'status', 'importance', 'lead_time', 'due_by'],
+            ['title', 'status'],
+            ['title', 'status'],
+        ]);
     });
 
     it('marks a task done when it is written', () => {
         const [write] = writesOf(parseOutline('- Did it [done]', ZONE).tasks, (id) => `.tasks/${id}.md`, () => uuid(1));
-        const status = (frontmatterOf(write.markdown).task as { status: { kind: string; completed_at: string } }).status;
+        const status = write.task.status as { kind: string; completed_at: string };
         expect(status.kind).toBe('done');
         expect(taskInstant(status.completed_at, 'UTC')).toBeGreaterThan(Date.now() - 60_000);
     });

@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import YAML from 'yaml';
 
 const client = vi.hoisted(() => ({ get: vi.fn() }));
 
@@ -7,19 +6,20 @@ vi.mock('@/axios', () => ({ getAxios: () => client }));
 
 import { taskAlarmsToWrite } from '@/alarms';
 import { getTask } from '@/api/task';
-import { type Task, render } from '@/task';
+import { type Task, type TaskChange, changeOf } from '@/task';
 
 const PATH = '.tasks/00000000-0000-4000-8000-000000000001.md';
 const FRONTMATTER = '---\ncreated_at: 2026-11-01 09:00:00+09:00\ntask:\n    status:\n        kind: todo\ntags: []\n---\n';
 
-// The note a save from the editor writes when nothing in it was changed.
-async function resaved(markdown: string): Promise<string> {
+// What a save from the editor asks moried to change when nothing in it was changed. moried edits
+// the note in place, so asked for nothing it keeps every byte.
+async function resaved(markdown: string): Promise<TaskChange> {
     client.get.mockResolvedValue({ status: 200, data: markdown, headers: { etag: '"v1"' } });
     const [, task] = await getTask(PATH);
     if (task === null) {
         throw new Error('The task should have been read.');
     }
-    return render(task);
+    return changeOf(task, task);
 }
 
 beforeEach(() => {
@@ -29,25 +29,26 @@ beforeEach(() => {
 describe('a task read and saved unchanged', () => {
     it('keeps the note as it was', async () => {
         const markdown = `${FRONTMATTER}\n# Title\n\nBody\n`;
-        expect(await resaved(markdown)).toBe(markdown);
+        expect(await resaved(markdown)).toEqual({});
     });
 
     it('keeps flow collections as written', async () => {
         const markdown = '---\ncreated_at: 2026-11-01 09:00:00+09:00\ntask:\n    status: {kind: todo}\n    due_by: 2026-11-20\n    alarms: {due_by: [-1d]}\ntags: [work]\nother: {x: [1, 2]}\n---\n\n# Title\n\nBody\n';
-        expect(await resaved(markdown)).toBe(markdown);
+        expect(await resaved(markdown)).toEqual({});
     });
 
     it('keeps an empty heading, which is no title', async () => {
         const markdown = `${FRONTMATTER}\nIntro\n\n#\n\n# Second\n\nBody\n`;
-        expect(await resaved(markdown)).toBe(markdown);
+        expect(await resaved(markdown)).toEqual({});
     });
 
     it('keeps what the note holds before its title', async () => {
         const markdown = `${FRONTMATTER}\nIntro paragraph.\n\n# Title\n\nBody\n`;
-        const written = await resaved(markdown);
-        expect(written).toContain('Intro paragraph.');
-        expect(written.indexOf('Intro paragraph.')).toBeLessThan(written.indexOf('# Title'));
-        expect(written).toContain('Body');
+        client.get.mockResolvedValue({ status: 200, data: markdown, headers: { etag: '"v1"' } });
+        const [, task] = await getTask(PATH);
+        expect(task).toMatchObject({ beforeTitle: 'Intro paragraph.', title: 'Title', note: 'Body\n' });
+        // Not the editor's to send: it is neither the title nor what follows it.
+        expect(changeOf(task!, { ...task!, title: 'Other', note: 'More\n' })).toEqual({ title: 'Other', body: 'More\n' });
     });
 
     it.each([
@@ -57,7 +58,7 @@ describe('a task read and saved unchanged', () => {
         client.get.mockResolvedValue({ status: 200, data: `${FRONTMATTER}\n${body}`, headers: { etag: '"v1"' } });
         const [, task] = await getTask(PATH);
         expect(task?.title).toBe('');
-        expect(await resaved(`${FRONTMATTER}\n${body}`)).toContain(body);
+        expect(await resaved(`${FRONTMATTER}\n${body}`)).toEqual({});
     });
 
     it('takes no heading in a code block as the title', async () => {
@@ -65,7 +66,7 @@ describe('a task read and saved unchanged', () => {
         client.get.mockResolvedValue({ status: 200, data: `${FRONTMATTER}\n${body}`, headers: { etag: '"v1"' } });
         const [, task] = await getTask(PATH);
         expect(task?.title).toBe('Title');
-        expect(await resaved(`${FRONTMATTER}\n${body}`)).toContain('```\n# not a heading\n```');
+        expect(await resaved(`${FRONTMATTER}\n${body}`)).toEqual({});
     });
 });
 
@@ -88,20 +89,13 @@ describe('a note in the task tree without a status', () => {
         ['no task: block', '---\ntags: [work]\n# kept\nother: 1\n---\n\n# Title\n\nBody\n'],
         ['an empty task: block', '---\ntask:\ntags: [work]\n---\n\n# Title\n\nBody\n'],
         ['a task: block without a status', '---\ntask:\n    due_by: 2026-11-20\n---\n\n# Title\n\nBody\n'],
-    ])('opens one with %s, and writes it a status and nothing less', async (_, markdown) => {
+    ])('opens one with %s, and asks for a status and nothing else', async (_, markdown) => {
         const task = await read(markdown);
         expect(task.status).toBeUndefined();
         expect(task.title).toBe('Title');
-        expect(() => render(task)).toThrow();
-        const written = render({ ...task, status: { kind: 'backlog' } });
-        const [, frontmatter, body] = written.split(/^---$/m);
-        const metadata = YAML.parse(frontmatter);
-        const before = YAML.parse(markdown.startsWith('---') ? markdown.split(/^---$/m)[1] : '') ?? {};
-        expect(metadata).toMatchObject({ ...before, task: { ...(before.task ?? {}), status: { kind: 'backlog' } } });
-        expect(body).toBe('\n\n# Title\n\nBody\n');
-        if (markdown.includes('# kept')) {
-            expect(frontmatter).toContain('# kept');
-        }
+        expect(() => changeOf(task, task)).toThrow();
+        // The status, and nothing of what the note holds besides: moried writes it in place.
+        expect(changeOf(task, { ...task, status: { kind: 'backlog' } })).toEqual({ status: { kind: 'backlog' } });
     });
 
     it.each([
@@ -129,15 +123,13 @@ describe('a task holding values the editor does not read', () => {
         ['alarms that are not a mapping', 'task:\n    status: {kind: todo}\n    deadline: 2026-11-20\n    alarms: -1d\n', 'alarms'],
         ['an alarm that is not one', 'task:\n    status: {kind: todo}\n    deadline: 2026-11-20\n    alarms:\n        deadline: [-1d, soon]\n', 'alarms'],
         ['alarms for something else', 'task:\n    status: {kind: todo}\n    alarms:\n        start: [-1d]\n', 'alarms'],
-    ])('keeps %s as written', async (_, yaml, key) => {
+    ])('asks nothing of %s', async (_, yaml, key) => {
         const markdown = `---\n${yaml.includes('task:') ? '' : 'task:\n    status: {kind: todo}\n'}${yaml}---\n\n# Title\n\nBody\n`;
         client.get.mockResolvedValue({ status: 200, data: markdown, headers: { etag: '"v1"' } });
         const [, task] = await getTask(PATH);
         expect(Object.keys(task?.unread ?? {})).toEqual([key]);
-        const written = render({ ...task!, title: 'Title, revised', status: { kind: 'in_progress' } });
-        const before = YAML.parse(markdown.split(/^---$/m)[1]);
-        const after = YAML.parse(written.split(/^---$/m)[1]);
-        expect(after).toEqual({ ...before, created_at: after.created_at, tags: before.tags ?? [], task: { ...before.task, status: { kind: 'in_progress' } } });
+        expect(changeOf(task!, { ...task!, title: 'Title, revised', status: { kind: 'in_progress' } }))
+            .toEqual({ title: 'Title, revised', status: { kind: 'in_progress' } });
     });
 
     it('reads every value it can as it did', async () => {
@@ -163,14 +155,12 @@ describe('the alarms of a date a task does not have', () => {
     it.each([
         ['no date', '    deadline: 2026-11-20\n    alarms:\n        due_by: [-1d]\n        deadline: [-2d]\n'],
         ['a date the editor does not read', '    due_by: [2026-11-20]\n    alarms:\n        due_by: [-1d]\n'],
-    ])('are kept as written by a save that leaves it %s', async (_, lines) => {
+    ])('are asked nothing of by a save that leaves it %s', async (_, lines) => {
         const markdown = `---\ntask:\n    status: {kind: todo}\n${lines}---\n\n# Title\n`;
         client.get.mockResolvedValue({ status: 200, data: markdown, headers: { etag: '"v1"' } });
         const [, task] = await getTask(PATH);
-        const written = render({ ...task!, alarms: alarmsTheEditorWrites(task!), status: { kind: 'in_progress' } });
-        expect(written).toContain(lines.slice(lines.indexOf('    alarms:')));
-        const before = YAML.parse(markdown.split(/^---$/m)[1]);
-        expect(YAML.parse(written.split(/^---$/m)[1]).task).toEqual({ ...before.task, status: { kind: 'in_progress' } });
+        expect(changeOf(task!, { ...task!, alarms: alarmsTheEditorWrites(task!), status: { kind: 'in_progress' } }))
+            .toEqual({ status: { kind: 'in_progress' } });
     });
 
     it('go with the date the editor clears', async () => {
@@ -178,8 +168,8 @@ describe('the alarms of a date a task does not have', () => {
         client.get.mockResolvedValue({ status: 200, data: markdown, headers: { etag: '"v1"' } });
         const [, task] = await getTask(PATH);
         const cleared = { ...task!, due_by: undefined };
-        const written = render({ ...cleared, alarms: alarmsTheEditorWrites(cleared) });
-        expect(YAML.parse(written.split(/^---$/m)[1]).task).toEqual({ status: { kind: 'todo' } });
+        expect(changeOf(task!, { ...cleared, alarms: alarmsTheEditorWrites(cleared) }))
+            .toEqual({ clear: ['due_by', 'due_by_alarms'] });
     });
 });
 

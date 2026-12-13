@@ -197,7 +197,7 @@ test('keeps a title\'s Markdown, on one line', async ({ context, page }) => {
     await save.click();
 
     await expect.poll(() => repository.writes.length).toBe(1);
-    expect(repository.writes[0].content).toContain('\n# Buy *the* `milk` and eggs\n\n');
+    expect(repository.taskChanges).toEqual([{ path: `.tasks/${ERRAND}.md`, change: { title: 'Buy *the* `milk` and eggs' } }]);
     await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
     await expect(title(page)).toHaveValue('Buy *the* `milk` and eggs');
     await expect(save).toBeDisabled();
@@ -206,7 +206,7 @@ test('keeps a title\'s Markdown, on one line', async ({ context, page }) => {
 // What was typed after Save was pressed is not in the note, and is still there to save.
 test('keeps what is typed while a save runs', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
-    await page.route(`${API_URL}notes/**`, async (route) => {
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         await route.fallback();
     });
@@ -239,7 +239,7 @@ test('keeps what is typed while a save runs', async ({ context, page }) => {
 // was: the save is no edit of its own to keep unsaved, and its form takes the note as saved.
 test('settles a save in the editor opened again while it ran', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
-    await page.route(`${API_URL}notes/**`, async (route) => {
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         await route.fallback();
     });
@@ -266,8 +266,8 @@ test('settles a save in the editor opened again while it ran', async ({ context,
 test('says so when a saved task cannot be read again', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     let written = false;
-    await page.route(`${API_URL}notes/**`, async (route) => {
-        written ||= route.request().method() === 'PUT';
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        written ||= route.request().method() === 'POST';
         await route.fallback();
     });
     await page.route(`${API_URL}v2/files/**`, (route) => written && route.request().method() === 'GET' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
@@ -408,7 +408,7 @@ test('quick adds from the toolbar under the selected task after the editor', asy
 test('keeps the editor open when a save fails', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     let failing = true;
-    await page.route(`${API_URL}notes/**`, (route) => failing && route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+    await page.route(`${API_URL}v2/task-changes`, (route) => failing && route.request().method() === 'POST' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
     await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
     await listed(page, 'Step').click();
     await title(page).fill('First step');
@@ -496,8 +496,8 @@ test('refuses a save over a change that landed while the last one was read back'
 test('saves again after a save it could not read back', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     let written = false;
-    await page.route(`${API_URL}notes/**`, async (route) => {
-        written ||= route.request().method() === 'PUT';
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        written ||= route.request().method() === 'POST';
         await route.fallback();
     });
     await page.route(`${API_URL}v2/files/**`, (route) => written && route.request().method() === 'GET' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
@@ -700,7 +700,7 @@ test('deletes a task opened from a list, and goes back to the list', async ({ co
 // editor then reads the note again from that path.
 test('moves no task while its save runs', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
-    await page.route(`${API_URL}notes/**`, async (route) => {
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         await route.fallback();
     });

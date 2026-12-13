@@ -178,7 +178,7 @@
             <v-card-actions>
                 <!-- Why Add is disabled, when the task saying so is scrolled out of sight. -->
                 <span
-                    v-if="pending === null && outline.problems.length > 0"
+                    v-if="outline.problems.length > 0"
                     class="text-error text-body-2 ms-2"
                 >
                     {{ problemsText }} to fix
@@ -188,7 +188,7 @@
                     v-bind:disabled="saving"
                     v-on:click="isOpen = false"
                 >
-                    {{ pending === null ? 'Cancel' : 'Skip the rest' }}
+                    Cancel
                 </v-btn>
                 <v-btn
                     color="primary"
@@ -238,7 +238,7 @@ import { mdiFileTreeOutline, mdiNoteTextOutline } from '@mdi/js';
 import Editor from '@/components/Editor.vue';
 import ParentSelectionDialog from '@/components/ParentSelectionDialog.vue';
 import { STATUS_LABEL, type UUID } from '@/task';
-import { type OutlineTask, type TaskWrite, countTasks, parseOutline, writesOf } from '@/task-outline';
+import { type OutlineTask, countTasks, parseOutline, writesOf } from '@/task-outline';
 import { statusColor } from '@/status-color';
 import { statusIcon } from '@/status-icon';
 import { isTasksRoute, listViewModeOf, taskRoute, tasksRoute, treeViewOf } from '@/task-route';
@@ -283,14 +283,6 @@ const parent = ref<UUID | null>(null);
 const parentDialogIsVisible = ref(false);
 const saving = ref(false);
 const errorText = ref('');
-// The writes of an attempt that failed part way, and how many of them landed. Kept, and the
-// outline locked, so that trying again writes the rest under the same names rather than every
-// task a second time.
-const pending = ref<TaskWrite[] | null>(null);
-const written = ref(0);
-// Where the parent's file was when they were rendered: the rest go in its directory, so they are
-// not written once it has moved or gone.
-const pendingParentPath = ref<string | null>(null);
 const successMessage = ref(false);
 const successText = ref('');
 // Where Open goes: the list of the task it all went under, or the first at the top in its editor.
@@ -368,16 +360,13 @@ const problemsText = computed<string>(() => {
     return count === 1 ? '1 problem' : `${count} problems`;
 });
 
-const locked = computed(() => saving.value || pending.value !== null);
+const locked = computed(() => saving.value);
 
 const canAdd = computed(() => {
-    return !saving.value && (pending.value !== null || (count.value > 0 && outline.value.problems.length === 0));
+    return !saving.value && count.value > 0 && outline.value.problems.length === 0;
 });
 
 const addLabel = computed(() => {
-    if (pending.value !== null) {
-        return `Add the remaining ${pending.value.length - written.value}`;
-    }
     if (count.value === 0) {
         return 'Add tasks';
     }
@@ -392,9 +381,6 @@ watch(isOpen, (open) => {
         previewOnFirstTask.value = true;
         parent.value = props.initialParent ?? null;
         errorText.value = '';
-        pending.value = null;
-        written.value = 0;
-        pendingParentPath.value = null;
     }
 });
 
@@ -402,33 +388,20 @@ async function add(): Promise<void> {
     if (!canAdd.value) {
         return;
     }
-    const parentPath = placedUnder.value === null ? null : tasks.node(placedUnder.value)?.path ?? null;
-    if (pending.value !== null && parentPath !== pendingParentPath.value) {
-        errorText.value = `"${parentTitle.value}" has moved or gone since, so the rest cannot go under it.`;
-        return;
-    }
-    const writes = pending.value ?? writesOf(outline.value.tasks, (id) => tasks.pathUnder(placedUnder.value, id));
-    pending.value = writes;
-    pendingParentPath.value = parentPath;
+    const writes = writesOf(outline.value.tasks, (id) => tasks.pathUnder(placedUnder.value, id));
     saving.value = true;
     errorText.value = '';
-    let failure: unknown = null;
     try {
-        await tasks.saveAll(writes.slice(written.value), () => { written.value += 1; });
+        // moried makes them all in one commit or makes none, so a failure leaves the outline as
+        // it is, to be tried again whole.
+        await tasks.createAll(writes);
     }
     catch (e) {
-        failure = e;
+        errorText.value = `Could not add ${writes.length === 1 ? `"${writes[0].title}"` : `the ${writes.length} tasks`}: ${e instanceof Error ? e.message : String(e)}`;
+        return;
     }
     finally {
         saving.value = false;
-    }
-    if (written.value < writes.length) {
-        const reason = failure instanceof Error ? failure.message : String(failure);
-        errorText.value = `Added ${written.value} of ${writes.length} tasks; "${writes[written.value].title}" failed: ${reason}`;
-        // The ones that landed belong in the tree meanwhile, rather than waiting for whatever
-        // syncs next; if this fails too, that is all it costs.
-        tasks.refresh().catch(() => undefined);
-        return;
     }
     // Every task landed. A sync that failed after them only leaves the tree behind until the next.
     // In the view the task view lists them in, as the saved search its sidebar lists, which keeps it
@@ -441,7 +414,6 @@ async function add(): Promise<void> {
         : tasksRoute(placedUnder.value, viewMode, { view });
     successText.value = writes.length === 1 ? `Added "${writes[0].title}".` : `Added ${writes.length} tasks.`;
     successMessage.value = true;
-    pending.value = null;
     isOpen.value = false;
 }
 
