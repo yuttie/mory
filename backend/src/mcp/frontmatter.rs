@@ -1497,8 +1497,9 @@ mod tests {
     }
 }
 
-/// Stamp a new note, or carry an existing creation time into a full replacement.
-/// The in-place editor preserves every other frontmatter byte.
+/// Where the frontmatter of `text` is: the length of its opening fence, the block between the
+/// fences, and the note's line ending. `None` where the note opens with no fence, or never closes
+/// the one it opens with.
 fn creation_block(text: &str) -> Option<(usize, &str, &str)> {
     let opening = if text.starts_with("---\r\n") { 5 } else if text.starts_with("---\n") { 4 } else { return None; };
     let rest = &text[opening..];
@@ -1512,11 +1513,17 @@ fn creation_block(text: &str) -> Option<(usize, &str, &str)> {
     None
 }
 
-pub fn with_created_at(text: &str, existing: Option<&str>) -> Result<String, EditError> {
+/// The frontmatter block of `text`, between its fences, where it has one that is closed.
+pub fn block_of(text: &str) -> Option<&str> {
+    creation_block(text).map(|(_, block, _)| block)
+}
+
+/// `text` with `created_at: <timestamp>` as its first key, every other byte kept: comments, the
+/// layout and the line endings of a note written by hand. A note that has the key is returned as
+/// it is, and one without frontmatter gains a block. Which time a note is given, and when one is
+/// refused, is `creation::held`'s to say.
+pub fn with_created_at(text: &str, timestamp: Value) -> Result<String, EditError> {
     check_fences(text)?;
-    let timestamp = existing.and_then(value)
-        .and_then(|root| root.get("created_at").cloned())
-        .unwrap_or_else(|| crate::note_time::now_local().into());
     if let Some((opening, block, eol)) = creation_block(text) {
         let before: Value = serde_yaml::from_str(block).map_err(|error| refuse(format!("Invalid frontmatter: {error}")))?;
         let mut expected = match before {
@@ -1545,28 +1552,28 @@ pub fn with_created_at(text: &str, existing: Option<&str>) -> Result<String, Edi
 mod creation_tests {
     use super::*;
 
+    const NOW: &str = "2026-10-04 14:05:12+09:00";
+
     #[test]
     fn creation_preserves_crlf_frontmatter_and_refuses_unclosed_fences() {
         let before = "---\r\n# Keep\r\ntags: [work]\r\n---\r\n\r\n# Body\r\n";
-        let after = with_created_at(before, None).unwrap();
+        let after = with_created_at(before, NOW.into()).unwrap();
         assert!(after.ends_with(&before[5..]));
         assert_eq!(value(&after).unwrap()["tags"], value(before).unwrap()["tags"]);
-        assert_eq!(with_created_at(&after, None).unwrap(), after);
-        assert!(with_created_at("---\nmissing fence\n", None).is_err());
+        assert_eq!(with_created_at(&after, "another".into()).unwrap(), after);
+        assert!(with_created_at("---\nmissing fence\n", NOW.into()).is_err());
         assert!(apply(before, &[Change::set(&["tags"], "other")]).is_err());
     }
 
     #[test]
-    fn a_replacement_carries_the_original_creation_time() {
+    fn a_creation_time_is_written_as_the_first_key() {
         let original = "---\ncreated_at: 2026-10-04 14:05:12+09:00\n---\nOld\n";
         let replacement = "---\n# Keep this comment\ntags: [work]\n---\nNew\n";
-        let stamped = with_created_at(replacement, Some(original)).unwrap();
-        assert_eq!(value(&stamped).unwrap()["created_at"], value(original).unwrap()["created_at"]);
-        assert!(stamped.contains("# Keep this comment\ntags: [work]"));
-        assert!(stamped.ends_with("New\n"));
-        assert_eq!(with_created_at(original, None).unwrap(), original);
-        assert!(with_created_at("# Plain\n", None).unwrap().starts_with("---\ncreated_at:"));
-        assert!(with_created_at("---\ntags: [\n---\n", None).is_err());
+        let stamped = with_created_at(replacement, value(original).unwrap()["created_at"].clone()).unwrap();
+        assert_eq!(stamped, "---\ncreated_at: 2026-10-04 14:05:12+09:00\n# Keep this comment\ntags: [work]\n---\nNew\n");
+        assert_eq!(with_created_at(original, NOW.into()).unwrap(), original);
+        assert_eq!(with_created_at("# Plain\n", NOW.into()).unwrap(), format!("---\ncreated_at: {NOW}\n---\n\n# Plain\n"));
+        assert!(with_created_at("---\ntags: [\n---\n", NOW.into()).is_err());
     }
 
     /// A fence the listing reads and the editor does not is refused rather than read past: an
@@ -1583,7 +1590,7 @@ mod creation_tests {
             assert_eq!(listed.unwrap()["tags"][0], "a", "the listing reads {note:?}");
             let error = apply(note, &[Change::set(&["task", "status", "kind"], "todo")]).unwrap_err();
             assert!(error.0.contains("exactly `---`"), "{note:?}: {error}");
-            assert!(with_created_at(note, None).is_err(), "{note:?}");
+            assert!(with_created_at(note, NOW.into()).is_err(), "{note:?}");
         }
         // A fence the editor reads is still edited, and a note without one gains one.
         assert!(apply("---\ntags: [a]\n---\n# T\n", &[Change::set(&["tags"], "b")]).is_ok());
@@ -1597,7 +1604,7 @@ mod creation_tests {
         let note = "---\ntags: [a]\n...\n# T\n";
         assert_eq!(crate::extract_metadata(note.as_bytes(), "text/markdown").0, None);
         assert!(apply(note, &[Change::set(&["tags"], "b")]).is_err());
-        assert!(with_created_at(note, None).is_err());
+        assert!(with_created_at(note, NOW.into()).is_err());
         assert_eq!(value(note), Some(Value::Null), "no frontmatter, as the listing reads it");
     }
 }

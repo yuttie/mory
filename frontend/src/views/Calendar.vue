@@ -289,7 +289,6 @@
 </template>
 
 <script lang="ts" setup>
-import { withCreatedAt } from '@/time';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 // Each from its own module: the dev server serves `vuetify/components` as one module importing
 // every component Vuetify has, stylesheets and all, where a build would have shaken them out.
@@ -659,8 +658,9 @@ async function convertSelected() {
         const note = canConvertSeries(series)
             ? buildSeriesNote(occurrence, series)
             : buildOccurrenceNote(occurrence, series);
-        // A new note, under a name made for it: written only where there is none.
-        await files.writeChecked(note.path, withCreatedAt(note.content), 'absent');
+        // A new note, under a name made for it: written only where there is none, with the
+        // `created_at` moried gives it.
+        await files.writeNote(note.path, note.content, 'absent');
         await settle(note.path);
 
         // `selectedEvent` holds the imported object by reference, so rebuilding `events` leaves

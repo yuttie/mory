@@ -10,7 +10,7 @@ const client = vi.hoisted(() => ({
 
 vi.mock('@/axios', () => ({ getAxios: () => client }));
 
-import { addNote, changePlans, createTasks, deleteNote, deleteTask, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
+import { addNote, changePlans, createTasks, deleteNote, deleteTask, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked, saveNoteChecked } from '@/api';
 import { getTask } from '@/api/task';
 
 // A path with the characters that end a URL's path early when they are not encoded.
@@ -117,6 +117,18 @@ describe('the requests for a note', () => {
     it('gives the version a checked save left', async () => {
         client.put.mockResolvedValue({ status: 200, data: true, headers: { etag: '"v2"' } });
         await expect(saveFileChecked('.tasks/a.md', 'text', '"v1"')).resolves.toBe('"v2"');
+    });
+
+    // moried gives a new note its `created_at`, and answers with the note where it wrote other
+    // than it was sent.
+    it('gives the note a checked save wrote, and its version', async () => {
+        const stamped = '---\ncreated_at: 2026-10-04 14:05:12+09:00\n---\n\n# Note\n';
+        client.put.mockResolvedValue({ status: 200, data: { content: stamped }, headers: { etag: 'W/"v1"' } });
+        await expect(saveNoteChecked('a.md', '# Note\n', 'absent')).resolves.toEqual({ version: '"v1"', content: stamped });
+        expect(client.put.mock.calls[0]).toEqual(['/notes/a.md', { Save: { content: '# Note\n', message: 'Update a.md', expected_etag: 'absent' } }]);
+
+        client.put.mockResolvedValue({ status: 200, data: { content: null }, headers: { etag: '"v2"' } });
+        await expect(saveNoteChecked('a.md', stamped, '"v1"')).resolves.toEqual({ version: '"v2"', content: stamped });
     });
 
     it('reads a file\'s version as the text it holds, even where that is JSON', async () => {

@@ -1,17 +1,25 @@
 import { expect, test } from '@playwright/test';
 import YAML from 'yaml';
 import { mockBackend } from './backend';
+import { CREATED_AT } from './creation';
 
 test.use({ timezoneId: 'Asia/Tokyo' });
 
-test('stamps a new note with the local creation time, and leaves a new task\'s to moried', async ({ context, page }) => {
+// When a note was made is moried's to say: the web app sends a new note and a new task without a
+// time, where the mocked backend, as moried, would refuse one that carried its own.
+test('leaves a new note\'s creation time, and a new task\'s, to moried', async ({ context, page }) => {
     await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
     const repository = await mockBackend(context, { 'meeting.template': '# Meeting\n' });
     await page.goto('/create?from=meeting.template');
     await expect(page).toHaveURL(/\/note\/[0-9a-f-]{36}\.md\?mode=create/);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await save.click();
     await expect.poll(() => repository.writes.length).toBe(1);
-    expect(YAML.parse(repository.writes[0].content.split('---')[1]).created_at).toBe('2026-10-04 14:05:12+09:00');
+    expect(YAML.parse(repository.writes[0].content.split('---')[1]).created_at).toBe(CREATED_AT);
+    // The editor holds the note as moried wrote it, with nothing left to save.
+    await expect(page.locator('.cm-content')).toContainText(`created_at: ${CREATED_AT}`);
+    // A `v-icon-btn` says it is disabled with a class alone.
+    await expect(save).toHaveClass(/v-icon-btn--disabled/);
     await page.goto('/tasks-next');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByRole('textbox', { name: 'Title', exact: true }).fill('New task');
@@ -27,11 +35,47 @@ test('reports malformed new-note frontmatter and allows a corrected save', async
     await page.goto('/create?from=broken.template');
     const save = page.getByRole('button', { name: 'Save', exact: true });
     await save.click();
-    await expect(page.getByRole('status').filter({ hasText: 'YAMLParseError' })).toBeVisible();
+    // moried refuses it, having no frontmatter to write the time into, and says so.
+    await expect(page.getByRole('status').filter({ hasText: 'its frontmatter is not YAML' })).toBeVisible();
     await expect(save).toBeEnabled();
     expect(repository.writes).toEqual([]);
     await page.getByRole('textbox').first().fill('# Repaired\n');
     await save.click();
     await expect.poll(() => repository.writes.length).toBe(1);
     expect(repository.writes[0].content).toContain('created_at:');
+});
+
+const MADE = '---\ncreated_at: 2026-10-04 14:05:12+09:00\n---\n\n# Made\n';
+
+// Rewritten whole without the line, as a paste over the note is, it is saved with the time it had.
+test('puts back the creation time a save left out', async ({ context, page }) => {
+    const repository = await mockBackend(context, { 'made.md': MADE });
+    await page.goto('/note/made.md');
+    await expect(page.getByRole('heading', { name: 'Made' })).toBeVisible();
+    await page.getByRole('button', { name: 'Editor and viewer' }).click();
+    await page.locator('.cm-content').fill('# Made, rewritten\n');
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect.poll(() => repository.writes.map((write) => write.content))
+        .toEqual(['---\ncreated_at: 2026-10-04 14:05:12+09:00\n---\n\n# Made, rewritten\n']);
+    await expect(page.locator('.cm-content')).toContainText('created_at: 2026-10-04 14:05:12+09:00');
+    // A `v-icon-btn` says it is disabled with a class alone.
+    await expect(save).toHaveClass(/v-icon-btn--disabled/);
+});
+
+test('says why a note is not saved with another creation time', async ({ context, page }) => {
+    const repository = await mockBackend(context, { 'made.md': MADE });
+    await page.goto('/note/made.md');
+    await expect(page.getByRole('heading', { name: 'Made' })).toBeVisible();
+    await page.getByRole('button', { name: 'Editor and viewer' }).click();
+    await page.locator('.cm-content').fill(MADE.replace('2026-10-04', '2020-01-01'));
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect(page.getByRole('status').filter({ hasText: 'It is `2026-10-04 14:05:12+09:00`' })).toBeVisible();
+    expect(repository.writes).toEqual([]);
+    // Still to save, once the time is put back.
+    await expect(save).not.toHaveClass(/v-icon-btn--disabled/);
+    await page.locator('.cm-content').fill(MADE.replace('# Made', '# Made, edited'));
+    await save.click();
+    await expect.poll(() => repository.writes.map((write) => write.content)).toEqual([MADE.replace('# Made', '# Made, edited')]);
 });

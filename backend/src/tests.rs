@@ -3674,10 +3674,46 @@ fn commit_save_replaces_the_blob_and_leaves_the_rest_alone() {
 fn commit_save_creates_a_path_that_did_not_exist() {
     let fixture = write_fixture();
 
-    let commit = crate::models::commit_save(&fixture.repo, "deep/new.md", b"new\n", "Add")
+    let commit = crate::models::commit_save(&fixture.repo, "deep/new.txt", b"new\n", "Add")
         .expect("the save should succeed");
 
-    assert_eq!(fixture.blob_at(commit, "deep/new.md").as_deref(), Some("new\n"));
+    assert_eq!(fixture.blob_at(commit, "deep/new.txt").as_deref(), Some("new\n"));
+}
+
+/// Every save goes through `creation::held`, so a note is given its time as it is made, keeps it
+/// through a save that leaves it out, and is not saved with another.
+#[test]
+fn commit_save_gives_a_note_its_creation_time_and_keeps_it() {
+    use crate::models::{commit_save, commit_save_checked, written_in};
+    let fixture = write_fixture();
+    let time_of = |text: &str| crate::mcp::frontmatter::value(text).unwrap()["created_at"].clone();
+
+    let made = commit_save_checked(&fixture.repo, "deep/new.md", b"# New\n", "Add", "absent").unwrap().unwrap();
+    let (version, written) = written_in(&fixture.repo, made, "deep/new.md").unwrap();
+    let written = String::from_utf8(written).unwrap();
+    assert!(written.starts_with("---\ncreated_at: ") && written.ends_with("---\n\n# New\n"), "{written:?}");
+    assert_eq!(crate::entry_blob(&fixture.repo, "deep/new.md").unwrap().0, version);
+    let time = time_of(&written);
+    assert!(time.is_string());
+
+    // Replaced whole by text that never had the line, as a model or an editor sends one.
+    let edited = commit_save(&fixture.repo, "deep/new.md", b"---\ntags: [a]\n---\n\n# New, edited\n", "Edit").unwrap();
+    let kept = fixture.blob_at(edited, "deep/new.md").unwrap();
+    assert_eq!(time_of(&kept), time);
+    assert!(kept.ends_with("\ntags: [a]\n---\n\n# New, edited\n"), "{kept:?}");
+
+    let before = head_of(&fixture);
+    for sent in ["---\ncreated_at: 2020-01-01 00:00:00+09:00\n---\n# Backdated\n", "---\ncreated_at:\n---\n# Emptied\n"] {
+        let refused = commit_save(&fixture.repo, "deep/new.md", sent.as_bytes(), "Edit").unwrap_err();
+        assert!(refused.downcast_ref::<crate::creation::Refused>().is_some(), "{refused:#}");
+    }
+    let refused = commit_save_checked(&fixture.repo, "other.md", kept.as_bytes(), "Copy", "absent").unwrap_err();
+    assert!(refused.downcast_ref::<crate::creation::Refused>().is_some(), "{refused:#}");
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // The fixture's own note was committed without one, and is given none by a later save.
+    let old = commit_save(&fixture.repo, "note.md", b"second\n", "Edit").unwrap();
+    assert_eq!(fixture.blob_at(old, "note.md").as_deref(), Some("second\n"));
 }
 
 #[test]
@@ -3821,7 +3857,7 @@ fn commit_save_checked_takes_the_weak_etag_a_compressing_proxy_passes_on() {
     let weak = format!("W/\"{version}\"");
 
     assert!(commit_save_checked(&fixture.repo, path, b"# Task, edited\n", "Edit task", &weak).unwrap().is_some());
-    assert_eq!(crate::entry_blob(&fixture.repo, path).unwrap().1, b"# Task, edited\n");
+    assert!(crate::entry_blob(&fixture.repo, path).unwrap().1.ends_with(b"---\n\n# Task, edited\n"));
 
     // Still a version: the one read before the edit is stale, weak or not, and `absent` is no
     // entity tag a proxy could have weakened.
@@ -4006,6 +4042,7 @@ fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
     crate::models::commit_save(&fixture.repo, "dir.md", b"dir\n", "Add").unwrap();
     crate::models::commit_save(&fixture.repo, "home.md", b"home\n", "Add").unwrap();
     let before = head_of(&fixture);
+    let dir = fixture.blob_at(before, "dir.md");
 
     let moved = crate::models::commit_note_move(&fixture.repo, "dir.md", Some("home.md"), None, false)
         .expect("the move should succeed")
@@ -4016,7 +4053,7 @@ fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
         ("dir.md".to_owned(), "home/dir.md".to_owned()),
         ("dir/other.md".to_owned(), "home/dir/other.md".to_owned()),
     ]);
-    assert_eq!(fixture.blob_at(commit, "home/dir.md").as_deref(), Some("dir\n"));
+    assert_eq!(fixture.blob_at(commit, "home/dir.md"), dir);
     assert_eq!(fixture.blob_at(commit, "home/dir/other.md").as_deref(), Some("other\n"));
     assert_eq!(fixture.blob_at(commit, "dir.md"), None);
     assert_eq!(fixture.blob_at(commit, "dir/other.md"), None);
@@ -4039,6 +4076,8 @@ fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
     crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}.md"), b"b\n", "Add").unwrap();
     crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}/{c}.md"), b"c\n", "Add").unwrap();
     let before = head_of(&fixture);
+    // As they were saved, each with the creation time a save gives a note.
+    let (task, subtask) = (fixture.blob_at(before, &format!(".tasks/{b}.md")), fixture.blob_at(before, &format!(".tasks/{b}/{c}.md")));
 
     let moved = crate::models::commit_move(
         &fixture.repo,
@@ -4052,8 +4091,8 @@ fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
         .expect("the task exists");
 
     let commit = moved.commit.expect("a commit is made");
-    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}.md")).as_deref(), Some("b\n"));
-    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}/{c}.md")).as_deref(), Some("c\n"));
+    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}.md")), task);
+    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}/{c}.md")), subtask);
     assert_eq!(fixture.blob_at(commit, &format!(".tasks/{b}.md")), None);
     let made = fixture.repo.find_commit(commit).unwrap();
     assert_eq!(made.parent_ids().collect::<Vec<_>>(), [before], "one commit for the whole move");
