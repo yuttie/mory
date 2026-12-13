@@ -319,6 +319,42 @@ pub async fn complete_task(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DeleteTaskArgs {
+    /// The task's exact repository path.
+    pub path: String,
+    /// The commit message. Say why it went.
+    pub message: String,
+}
+
+/// Deletes a task as the web app's task views do (`AppState::delete_task`), so that neither
+/// leaves a task's subtasks behind without it.
+pub async fn delete_task(
+    state: &AppState,
+    args: DeleteTaskArgs,
+) -> Result<CallToolResult, ErrorData> {
+    let path = match safe_path(&args.path) {
+        Ok(path) => path,
+        Err(message) => return Ok(tool_error(message)),
+    };
+    match state.delete_task(&path, &args.message).await {
+        Ok(Some(commit)) => json_result(&WriteOutput {
+            path,
+            commit: commit.to_string(),
+            message: args.message,
+        }),
+        Ok(None) => Ok(tool_error(format!("No file at {path:?}, so nothing was deleted."))),
+        Err(e) if e.downcast_ref::<crate::note_moves::Refused>().is_some() => {
+            Ok(tool_error(format!("{path:?} was not deleted. {e}")))
+        },
+        Err(e) => {
+            tracing::error!("MCP delete_task failed for {}: {:?}", path, e);
+            Ok(tool_error(format!("{path:?} could not be deleted: {e:#}")))
+        },
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CancelTaskArgs {
     /// The note's exact repository path.
     pub path: String,

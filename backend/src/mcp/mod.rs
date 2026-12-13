@@ -418,7 +418,12 @@ impl Mory {
         description = "Delete a note and commit the deletion. Requires the notes:write \
                        scope.\n\nThe content stays in the Git history, so this is recoverable, \
                        but the note leaves the app. Ask before deleting anything you were not \
-                       explicitly told to delete.",
+                       explicitly told to delete.\n\nDo not delete a task with this: use \
+                       delete_task, which refuses one that still has subtasks. This deletes the \
+                       file whatever is under it, which would leave a task's subtasks at the top \
+                       of the tree with nothing to say what they were part of. It is for \
+                       ordinary notes, and for a file under `.tasks/` named outside the \
+                       convention, which is in no tree and which delete_task does not take.",
         annotations(title = "Delete a note", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -431,6 +436,33 @@ impl Mory {
             return Ok(needs_write_scope());
         }
         tools::delete_note(&self.state, args).await
+    }
+
+    #[tool(
+        name = "delete_task",
+        description = "Delete a task and commit the deletion. Requires the notes:write \
+                       scope.\n\nThis is how a task is deleted, as the web app deletes one. A \
+                       task that still has subtasks, or any other file in the directory named \
+                       by its UUID, is refused: delete them first, or move them elsewhere with \
+                       move_task. The day plans that name it are left as they are, as the \
+                       record of what was planned, and list_plan reports the task as unknown \
+                       from then on. A task that is over is usually better completed or \
+                       cancelled, with complete_task or cancel_task, than deleted: it then \
+                       stays as a record. The content stays in the Git history, so this is \
+                       recoverable, but the task leaves the app. Ask before deleting anything \
+                       you were not explicitly told to delete.",
+        annotations(title = "Delete a task", read_only_hint = false, destructive_hint = true,
+                    idempotent_hint = true, open_world_hint = false)
+    )]
+    pub async fn delete_task(
+        &self,
+        Parameters(args): Parameters<task_tools::DeleteTaskArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        task_tools::delete_task(&self.state, args).await
     }
 
     #[tool(
@@ -872,7 +904,7 @@ from the note's own directory without one. Never write the web app's address for
 
 Tasks and calendar entries are YAML frontmatter on an ordinary note -- a `task:` block or an \
 `events:` map -- never separate records. Change them with the task tools (create_task, \
-update_task, complete_task, cancel_task, set_task_dates) and the event tools (add_event, \
+update_task, complete_task, cancel_task, set_task_dates, move_task, delete_task) and the event tools (add_event, \
 update_event, remove_event): they check what they write and change only the keys they are \
 given, leaving the rest of the note as it was. update_note rewrites the whole file without \
 those checks, so keep it for what those tools cannot do. Day plans are the one exception: \
