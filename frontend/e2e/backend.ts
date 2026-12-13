@@ -38,6 +38,8 @@ function mimeTypeOf(path: string): string {
 export interface Repository {
     writes: { path: string; content: string }[];
     renames: { from: string; to: string }[];
+    // The renames made together, as one commit: those of each request for several.
+    moves: { from: string; to: string }[][];
     deletes: string[];
 }
 
@@ -59,7 +61,7 @@ export async function mockBackend(
     options: MockOptions = {},
 ): Promise<Repository> {
     const files = new Map(Object.entries(notes));
-    const repository: Repository = { writes: [], renames: [], deletes: [] };
+    const repository: Repository = { writes: [], renames: [], moves: [], deletes: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
     const etagOf = (content: string) => `"${createHash('sha1').update(content).digest('hex')}"`;
@@ -126,6 +128,33 @@ export async function mockBackend(
                     ? { status: 304, headers: { etag, 'access-control-expose-headers': 'ETag' } }
                     : { body: content, headers: { etag, 'access-control-expose-headers': 'ETag' }, contentType: 'text/plain' });
             }
+            return;
+        }
+        // All of the renames or none, each made after the ones before it, as moried makes them.
+        if (path === '/api/v2/renames' && request.method() === 'POST') {
+            const renames = request.postDataJSON().renames as { from: string; to: string }[];
+            const moved = new Map(files);
+            for (const { from, to } of renames) {
+                const content = moved.get(from);
+                if (content === undefined) {
+                    await route.fulfill({ status: 404, json: {} });
+                    return;
+                }
+                moved.delete(from);
+                if (moved.has(to)) {
+                    await route.fulfill({ status: 409, body: `There is already a file at ${to}`, contentType: 'text/plain' });
+                    return;
+                }
+                moved.set(to, content);
+            }
+            files.clear();
+            for (const [name, content] of moved) {
+                files.set(name, content);
+            }
+            repository.renames.push(...renames);
+            repository.moves.push(renames);
+            commit += 1;
+            await route.fulfill({ json: true });
             return;
         }
         if (path.startsWith('/api/notes/')) {

@@ -325,6 +325,17 @@ export const useFilesStore = defineStore('files', () => {
         ));
     }
 
+    // Renames several files as one change, all of them or none, each after the ones before it.
+    async function renameAll(renames: readonly (readonly [string, string])[]): Promise<void> {
+        await api.renameNotes(renames);
+        await patchEntries((entries) => renames.reduce(
+            (renamed, [oldPath, newPath]) => renamed.map(
+                (entry) => entry.path === oldPath ? { ...entry, path: newPath } : entry,
+            ),
+            entries,
+        ));
+    }
+
     async function remove(path: string): Promise<boolean> {
         const res = await api.deleteNote(path);
         const deleted = res.data === true;
@@ -409,6 +420,7 @@ export const useFilesStore = defineStore('files', () => {
         writeChecked,
         write,
         rename,
+        renameAll,
         remove,
         upload,
         search,

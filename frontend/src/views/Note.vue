@@ -1388,48 +1388,42 @@ function rename() {
     }
 }
 
-// Renames the note, the first of `renames`, and then the files that go where it goes, as the
-// notes under one moved do. The view follows the note as soon as it is renamed, so a rename
-// after it that fails leaves the view on the note where it now is. `follow` is off for the rest of
-// a move whose note is renamed already.
-async function renameAll(renames: [string, string][], follow = true) {
+// Renames the note, the first of `renames`, and with it the files that go where it goes, as the
+// notes under one moved do: all of them or none, in one commit.
+async function renameAll(renames: [string, string][]) {
+    if (renames.length === 0) {
+        return;
+    }
+    const [from, to] = renames[0];
     isRenaming.value = true;
-    let done = 0;
     try {
-        for (const [from, to] of renames) {
-            await files.rename(from, to);
-            done += 1;
-            // Only from the note itself: a reader who has gone on to another while the rename was
-            // under way has its text in the view now, which would be shown as the renamed note's.
-            if (follow && done === 1 && notePath.value === from) {
-                skipNextPathWatch = true;
-                ownNavigation = true;
-                // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
-                void router.replace({
-                    name: 'Note',
-                    params: { path: to.split('/') },
-                }).finally(() => {
-                    ownNavigation = false;
-                });
-            }
+        await files.renameAll(renames);
+        // Only from the note itself: a reader who has gone on to another while the rename was
+        // under way has its text in the view now, which would be shown as the renamed note's.
+        if (notePath.value === from) {
+            skipNextPathWatch = true;
+            ownNavigation = true;
+            // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
+            void router.replace({
+                name: 'Note',
+                params: { path: to.split('/') },
+            }).finally(() => {
+                ownNavigation = false;
+            });
         }
     }
     catch (err) {
         if (axios.isAxiosError(err) && err.response?.status === 401) {
-            // Unauthorized: the renames left are made once the reader has logged in again.
+            // Unauthorized: nothing was renamed, so all of it is made once the reader has logged
+            // in again.
             emit('tokenExpired', () => {
-                void renameAll(renames.slice(done), follow && done === 0);
+                void renameAll(renames);
                 focusOrBlurEditor();
             });
             return;
         }
         error.value = true;
-        const reason = refusalOf(err) ?? String(err);
-        // Where it stopped, for the reader to move the rest by hand: they are left in a directory
-        // the note no longer covers, which the tree draws apart from it.
-        errorText.value = done === 0
-            ? reason
-            : `Moved ${done} of ${renames.length} files, then stopped at ${renames[done][0]}: ${reason}`;
+        errorText.value = refusalOf(err) ?? String(err);
     }
     finally {
         isRenaming.value = false;

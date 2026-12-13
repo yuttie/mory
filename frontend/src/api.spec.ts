@@ -3,13 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const client = vi.hoisted(() => ({
     get: vi.fn(),
     put: vi.fn(),
+    post: vi.fn(),
     head: vi.fn(),
     delete: vi.fn(),
 }));
 
 vi.mock('@/axios', () => ({ getAxios: () => client }));
 
-import { addNote, deleteNote, getFile, getNote, getTaskData, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
+import { addNote, deleteNote, getFile, getNote, getTaskData, noteExists, refusalOf, renameNote, renameNotes, saveFileChecked } from '@/api';
 import { getTask } from '@/api/task';
 
 // A path with the characters that end a URL's path early when they are not encoded.
@@ -48,6 +49,17 @@ describe('the requests for a note', () => {
     it('renames to the encoded new path and names the old one as it is', async () => {
         await renameNote('notes/old#1.md', ODD_PATH);
         expect(client.put).toHaveBeenCalledWith(`/notes/${ENCODED_ODD_PATH}`, { Rename: { from: 'notes/old#1.md' } });
+    });
+
+    // In the body, where a path is as it is, and in the order they are to be made in.
+    it('renames several files in one request', async () => {
+        await renameNotes([['a.md', 'b/a.md'], ['a/x#1.md', 'b/a/x#1.md']]);
+        expect(client.post).toHaveBeenCalledWith('/v2/renames', {
+            renames: [
+                { from: 'a.md', to: 'b/a.md' },
+                { from: 'a/x#1.md', to: 'b/a/x#1.md' },
+            ],
+        });
     });
 
     it('deletes a note by its encoded path', async () => {

@@ -34,14 +34,9 @@ test('saves a note to the path its name gives', async ({ context, page }) => {
     await expect.poll(() => repository.writes.map((write) => write.path)).toEqual([ODD_PATH]);
 });
 
-test('renames a note by the path it is renamed to', async ({ context, page }) => {
-    await mockBackend(context, { 'notes/old.md': '# Old\n' });
-    const writes: string[] = [];
-    page.on('request', (request) => {
-        if (request.method() === 'PUT') {
-            writes.push(new URL(request.url()).pathname);
-        }
-    });
+// The paths of a rename are in the request's body, where each is as it is.
+test('renames a note to the path typed, whatever its name', async ({ context, page }) => {
+    const repository = await mockBackend(context, { 'notes/old.md': '# Old\n' });
     await page.goto('/note/notes/old.md');
 
     await page.getByRole('button', { name: 'Rename' }).click();
@@ -49,7 +44,8 @@ test('renames a note by the path it is renamed to', async ({ context, page }) =>
     await field.fill(ODD_PATH);
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
 
-    await expect.poll(() => writes).toEqual([`${new URL(API_URL).pathname}notes/${ENCODED_ODD_PATH}`]);
+    await expect.poll(() => repository.moves).toEqual([[{ from: 'notes/old.md', to: ODD_PATH }]]);
+    await expect(page).toHaveURL(new RegExp(`/note/${ENCODED_ODD_PATH.replace(/[.?]/g, '\\$&')}$`));
 });
 
 test('checks the path typed in the rename dialog against the notes there are', async ({ context, page }) => {

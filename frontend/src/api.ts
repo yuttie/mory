@@ -270,6 +270,14 @@ export function renameNote(oldPath: string, newPath: string) {
   });
 }
 
+// Renames each file, all of them or none, in one commit: a note moved with the files under it is
+// one change. Each rename is made after the ones before it.
+export function renameNotes(renames: readonly (readonly [string, string])[]) {
+    return getAxios().post('/v2/renames', {
+        renames: renames.map(([from, to]) => ({ from, to })),
+    });
+}
+
 // A file's version as moried names it: its ETag, without the weak mark a proxy compressing the file
 // on its way puts on it, as nginx does whenever it gzips one. The browser's cache, revalidating a
 // file, can pass on moried's own tag instead, and one version must not read as two.

@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { API_URL, mockBackend } from './backend';
 
-// The Note view's side of a move: where it goes once the note is renamed, and what it offers while
-// the rest of the renames are under way.
+// The Note view's side of a move: where it goes once the note is moved, and what it offers while
+// the move is under way.
 
 const NOTES = {
     'projects.md': '# Projects\n',
@@ -12,16 +12,14 @@ const NOTES = {
     'ideas.md': '# Ideas\n',
 };
 
-// Holds the rename to `to` until the function it resolves to is called.
-async function holdRename(page: Page, to: string): Promise<() => void> {
+// Holds the move until the function it resolves to is called.
+async function holdMove(page: Page): Promise<() => void> {
     let release = (): void => undefined;
     const released = new Promise<void>((resolve) => {
         release = resolve;
     });
-    await page.route(`${API_URL}notes/${to}`, async (route) => {
-        if (route.request().method() === 'PUT') {
-            await released;
-        }
+    await page.route(`${API_URL}v2/renames`, async (route) => {
+        await released;
         await route.fallback();
     });
     return release;
@@ -41,7 +39,7 @@ function isDisabled(button: Locator): Promise<void> {
 
 test('stays on the note the reader went on to before the note was renamed', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
-    const release = await holdRename(page, 'ideas/plan.md');
+    const release = await holdMove(page);
     await page.goto('/note/projects/plan.md');
     await expect(page.getByRole('heading', { name: 'Plan', level: 1 })).toBeVisible();
     await moveUnder(page, 'Ideas');
@@ -62,7 +60,7 @@ test('stays on the note the reader went on to before the note was renamed', asyn
 
 test('stays on the page the reader left the note for before it was renamed', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
-    const release = await holdRename(page, 'ideas/plan.md');
+    const release = await holdMove(page);
     await page.goto('/note/projects/plan.md');
     await expect(page.getByRole('heading', { name: 'Plan', level: 1 })).toBeVisible();
     await moveUnder(page, 'Ideas');
@@ -77,31 +75,42 @@ test('stays on the page the reader left the note for before it was renamed', asy
 
 test('offers no other move or rename while a move is under way', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
-    const release = await holdRename(page, 'ideas/plan/step.md');
+    const release = await holdMove(page);
     await page.goto('/note/projects/plan.md');
     await moveUnder(page, 'Ideas');
 
-    // The note is renamed, and the files under it are not yet: moved again now, it would leave
-    // them to come after it into a directory it no longer covers.
-    await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
+    // A second move asked for now would be worked out from where the files were before the first.
     await isDisabled(page.getByRole('button', { name: 'Move', exact: true }));
     await isDisabled(page.getByRole('button', { name: 'Rename' }));
     release();
 
-    await expect.poll(() => repository.renames.length).toBe(2);
+    await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
     await expect(page.getByRole('button', { name: 'Move', exact: true })).not.toHaveClass(/v-icon-btn--disabled/);
     await expect(page.getByRole('button', { name: 'Rename' })).not.toHaveClass(/v-icon-btn--disabled/);
+    expect(repository.moves).toHaveLength(1);
 });
 
-test('says where a move it could not finish stopped', async ({ context, page }) => {
+test('moves the note and the files under it as one change', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
-    await page.route(`${API_URL}notes/ideas/plan/step.md`, async (route) => {
-        await (route.request().method() === 'PUT' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
-    });
     await page.goto('/note/projects/plan.md');
     await moveUnder(page, 'Ideas');
 
     await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
-    await expect(page.getByText('Moved 1 of 2 files, then stopped at projects/plan/step.md:')).toBeVisible();
-    expect(repository.renames).toEqual([{ from: 'projects/plan.md', to: 'ideas/plan.md' }]);
+    expect(repository.moves).toEqual([[
+        { from: 'projects/plan.md', to: 'ideas/plan.md' },
+        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
+    ]]);
+});
+
+test('moves nothing where the move is refused', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/renames`, async (route) => {
+        await route.fulfill({ status: 409, body: 'There is already a file at ideas/plan/step.md', contentType: 'text/plain' });
+    });
+    await page.goto('/note/projects/plan.md');
+    await moveUnder(page, 'Ideas');
+
+    await expect(page.getByText('There is already a file at ideas/plan/step.md')).toBeVisible();
+    await expect(page).toHaveURL(/\/note\/projects\/plan\.md$/);
+    expect(repository.renames).toEqual([]);
 });
