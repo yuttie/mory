@@ -10,6 +10,7 @@ Layout of the tracked sources:
 - `backend/src/ical.rs` — parsing subscribed iCal feeds and expanding their recurrences.
 - `backend/src/note_events.rs` — expanding the events a note declares, the Rust twin of `eventsFromEntries`, for event alarms and the occurrences `list_agenda` and `list_events` return.
 - `backend/src/note_moves.rs` — where a note goes in the note tree: the renames that put it under another note or at the top level, for the web app's Move and the `move_note` tool alike.
+- `backend/src/uploads.rs` — a file sent through MCP: the base64 `upload_file` decodes, and the broken or misplaced file it refuses before the web app's upload commit takes it.
 - `backend/src/task_moves.rs` — where a task goes in the task tree, as `note_moves.rs` says it of a note, and whether one can be deleted, for the web app's task views and the `move_task` and `delete_task` tools alike.
 - `backend/src/agenda.rs` — what is on over some days: the occurrences the notes declare, the imported events no note claims, and the task dates, in one zone, for `list_agenda`.
 - `backend/src/alarms.rs` — when each alarm rings: the `alarms:` grammar, the defaults `.mory/calendars.yaml` sets, and a task's dates.
@@ -236,6 +237,15 @@ a model cannot have read that one whole, so what it sent back would delete the r
 `create_note` also refuse a `.mory/calendars.yaml` holding a value moried or the web app leaves
 out, naming each: written, it would look set and do nothing. `rename_note` refuses to move such a
 file there.
+
+`upload_file` puts a file that is not a note in the repository, through the upload the web app
+makes (`AppState::save_files`), so a file is written only where there is none, by either. What it
+adds is for the way the bytes arrive, in base64 written out by a model: a payload cut short or
+altered would be stored under its name and only fail to draw, so `uploads::check` holds a PNG to
+its chunks' checksums and a JPEG, GIF, WebP or PDF to how it begins and ends, and a file is at
+most 1024 KiB. It takes no note, which `create_note` writes, and nothing under `.tasks/`,
+`.events/` or `.mory/`. There is no fetching a file by URL: the web app has none, and it would
+have moried ask for whatever address a model was handed.
 
 **OAuth artefacts are stateless JWTs** signed with `MORIED_SECRET` and told apart by a `typ`
 claim (`mcp_client`, `mcp_code`, `mcp_access`, `mcp_refresh`). A registered `client_id` is itself
