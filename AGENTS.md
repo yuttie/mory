@@ -235,7 +235,11 @@ whole file, with what a model read some turns ago, so it asks for the `version` 
 with that -- the blob's ID -- and is refused, through the same checked save, where the note is no
 longer at it; `create_note` and `update_note` answer with the version they left. The web app's
 note view saves the same way, over the version it read (`files.writeNote`), and asks its reader
-only once moried has refused. `update_note` also refuses a file `read_note` does
+only once moried has refused. A deletion names the version as well, where whoever asks has read
+the file -- `delete_note` and `delete_task` given the `version` `read_note` gave, the task editor
+with the task it shows, the settings with the prompt they hold -- and `commit_delete` and
+`commit_task_delete` leave a file at another version (`models::Stale`, a 412); a deletion from a
+listing, as the Files view makes one, names none and removes what is there. `update_note` also refuses a file `read_note` does
 not return whole -- one longer than it returns (`MAX_NOTE_BYTES`), an image, or text not in UTF-8:
 a model cannot have read that one whole, so what it sent back would delete the rest. It and
 `create_note` also refuse a `.mory/calendars.yaml` holding a value moried or the web app leaves
