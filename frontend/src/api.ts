@@ -294,8 +294,8 @@ async function moveInTree(url: string, path: string, parent: string | null, dryR
 
 // Deletes a task, as moried deletes one for `delete_task`: it answers 409, with why, for one that
 // still has anything under it, and 404 where there is no such file.
-export async function deleteTask(path: string): Promise<void> {
-    await getAxios().post('/v2/task-deletions', { path });
+export async function deleteTask(path: string, version?: string): Promise<void> {
+    await getAxios().post('/v2/task-deletions', { path, version });
 }
 
 // A task as moried wrote it: its path, the note there, and that note's version, which the next
@@ -401,8 +401,11 @@ export async function noteExists(path: string): Promise<boolean> {
   return res.status !== 404;
 }
 
-export function deleteNote(path: string) {
-  return getAxios().delete(`/notes/${encodePath(path)}`);
+// Deletes a file, and only at `version` where one is given: moried answers 412 for a file that
+// has changed since, and leaves it. The version goes in the query, since a browser on another
+// origin may send only the headers moried lists.
+export function deleteNote(path: string, version?: string) {
+  return getAxios().delete(`/notes/${encodePath(path)}`, version === undefined ? undefined : { params: { version } });
 }
 
 export function uploadFiles(fd: FormData) {

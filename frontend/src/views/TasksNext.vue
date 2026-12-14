@@ -1382,7 +1382,7 @@ async function onTaskStatusChange(task: TaskNode, status: Status) {
     }
 }
 
-async function onEditedTaskDelete(path: string) {
+async function onEditedTaskDelete(path: string, version?: string) {
     const uuid = store.idByPath(path);
     if (!uuid) {
         return;
@@ -1390,7 +1390,7 @@ async function onEditedTaskDelete(path: string) {
     // The view the sidebar lists the task in, which it leaves once deleted.
     const view = treeViewName.value;
     try {
-        await store.remove(path);
+        await store.remove(path, version);
     }
     catch (e) {
         error.value = `Could not delete "${editedNode.value?.title || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`;
