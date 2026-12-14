@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, note_to_edit, safe_path, write_note, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_note, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -491,6 +491,9 @@ pub async fn complete_task(
 pub struct DeleteTaskArgs {
     /// The task's exact repository path.
     pub path: String,
+    /// The `version` read_note gave for the task, if you read it: one changed since is then
+    /// left, rather than deleted with a change you have not seen.
+    pub version: Option<String>,
     /// The commit message. Say why it went.
     pub message: String,
 }
@@ -505,13 +508,18 @@ pub async fn delete_task(
         Ok(path) => path,
         Err(message) => return Ok(tool_error(message)),
     };
-    match state.delete_task(&path, &args.message).await {
+    match state.delete_task(&path, &args.message, version_tag(args.version.as_deref()).as_deref()).await {
         Ok(Some(commit)) => json_result(&WriteOutput {
             path,
             commit: commit.to_string(),
             message: args.message,
         }),
         Ok(None) => Ok(tool_error(format!("No file at {path:?}, so nothing was deleted."))),
+        Err(e) if e.downcast_ref::<crate::models::Stale>().is_some() => Ok(tool_error(format!(
+            "{path:?} is not at that version: it has changed since it was read, or the version \
+             is not one read_note gave for it. Nothing was deleted. Read it again with read_note, \
+             and delete it with the version that gives if it should still go.",
+        ))),
         Err(e) if e.downcast_ref::<crate::note_moves::Refused>().is_some() => {
             Ok(tool_error(format!("{path:?} was not deleted. {e}")))
         },
