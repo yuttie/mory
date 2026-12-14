@@ -330,12 +330,18 @@ export const useTasksStore = defineStore('tasks', () => {
     // of the repository as it stands: a view left open syncs only as it mounts, and a subtask
     // added since, through MCP or on another device, is not in the listing it holds. Asked once
     // any move is done, as a move still under way may be about to change the task's path.
-    async function remove(path: string): Promise<boolean> {
+    //
+    // With a `version`, as the editor has of the task it shows, only that version is deleted: one
+    // saved since holds a change its reader has not seen. A deletion from a list names none.
+    async function remove(path: string, version?: string): Promise<boolean> {
         await renaming;
         try {
-            await files.removeTask(path);
+            await files.removeTask(path, version);
         }
         catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 412) {
+                throw new Error('The task changed elsewhere since it was opened. Open it again, and delete it then if it should still go.', { cause: error });
+            }
             const why = refusalOf(error);
             if (why !== undefined) {
                 throw new Error(why, { cause: error });
