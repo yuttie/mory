@@ -1445,7 +1445,7 @@ pub async fn update_note(
     // Only over the version the caller read. This replaces the whole file, so over any other it
     // would take back whatever had been saved since -- in the web app, by another tool -- without
     // either side being told. The version is the blob's ID, as an ETag spells one.
-    let expected = format!("\"{}\"", args.version.trim().trim_matches('"'));
+    let expected = version_tag(Some(&args.version)).unwrap_or_default();
     match state.save_note_checked(&path, args.content.as_bytes(), &args.message, &expected).await {
         Ok(Some(commit)) => NoteWritten::of(state, path, commit, args.message, &args.content),
         Ok(None) => Ok(tool_error(format!(
@@ -1466,8 +1466,17 @@ pub async fn update_note(
 pub struct DeleteNoteArgs {
     /// The exact repository path of the note to delete.
     pub path: String,
+    /// The `version` read_note gave for the note, if you read it: one changed since is then
+    /// left, rather than deleted with a change you have not seen.
+    pub version: Option<String>,
     /// The commit message. Say why it went.
     pub message: String,
+}
+
+/// A `version` as a tool is given one, spelt as the ETag the checked writes compare: the blob's
+/// ID in quotes, whether or not it came with them.
+pub fn version_tag(version: Option<&str>) -> Option<String> {
+    version.map(|version| format!("\"{}\"", version.trim().trim_matches('"')))
 }
 
 pub async fn delete_note(
@@ -1481,13 +1490,18 @@ pub async fn delete_note(
         Err(message) => return Ok(tool_error(message)),
     };
 
-    match state.delete_note(&path, &args.message).await {
+    match state.delete_note(&path, &args.message, version_tag(args.version.as_deref()).as_deref()).await {
         Ok(Some(commit)) => json_result(&WriteOutput {
             path,
             commit: commit.to_string(),
             message: args.message,
         }),
         Ok(None) => Ok(tool_error(format!("No file at {path:?}, so nothing was deleted."))),
+        Err(e) if e.downcast_ref::<crate::models::Stale>().is_some() => Ok(tool_error(format!(
+            "{path:?} is not at that version: it has changed since it was read, or the version \
+             is not one read_note gave for it. Nothing was deleted. Read it again with read_note, \
+             and delete it with the version that gives if it should still go.",
+        ))),
         Err(e) => {
             tracing::error!("MCP delete_note failed for {}: {:?}", path, e);
             Ok(tool_error(format!("{path:?} could not be deleted: {e:#}")))
