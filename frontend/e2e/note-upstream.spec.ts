@@ -129,3 +129,48 @@ test('asks before saving a new note over one made there meanwhile', async ({ con
     await expect.poll(() => repository.writes).toHaveLength(2);
     expect(repository.writes[1].content).toContain('Mine.');
 });
+
+// A save answered once the reader has left for another note is of the note they left: the view
+// holds the other one by then, read at its own version, which that answer says nothing of.
+test('leaves the note moved to as it was read when the one left is saved meanwhile', async ({ context, page }) => {
+    const other = 'notes/other.md';
+    const repository = await mockBackend(context, { [PATH]: '# Note\n', [other]: '# Other\n' });
+    let answer = (): void => {};
+    const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+    });
+    await page.route(URL, async (route) => {
+        if (route.request().method() === 'PUT') {
+            await answered;
+        }
+        await route.fallback();
+    });
+    await open(page);
+    await type(page, 'Mine.');
+    await page.getByTitle('Save').click();
+
+    // A move within the app, as a link in the note makes, while the save is under way.
+    await page.evaluate((to) => {
+        const app = document.querySelector('#app') as unknown as {
+            __vue_app__: { config: { globalProperties: { $router: { push: (to: string) => Promise<unknown> } } } },
+        };
+        void app.__vue_app__.config.globalProperties.$router.push(to);
+    }, `/note/${other}`);
+    await page.getByRole('dialog').filter({ hasText: 'Leave without saving?' }).getByRole('button', { name: 'Leave' }).click();
+    await expect(page.getByRole('heading', { name: 'Other' })).toBeVisible();
+    answer();
+    await expect.poll(() => repository.writes).toHaveLength(1);
+    expect(repository.writes[0]).toEqual({ path: PATH, content: '# Note\nMine.' });
+
+    // Nothing to save in it, and an edit is saved over the version it was read as, unasked.
+    const save = page.getByTitle('Save');
+    await page.waitForTimeout(300);
+    await expect(save).toHaveClass(/v-icon-btn--disabled/);
+    await page.getByRole('button', { name: 'Editor and viewer' }).click();
+    await type(page, 'Theirs.');
+    await save.click();
+    await expect.poll(() => repository.writes).toHaveLength(2);
+    expect(repository.writes[1].path).toBe(other);
+    expect(repository.writes[1].content).toContain('Theirs.');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+});

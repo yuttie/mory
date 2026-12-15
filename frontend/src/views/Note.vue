@@ -1291,11 +1291,18 @@ function save(expected: string): void {
     isSaving.value = true;
     const path = notePath.value;
     let content = text.value;
+    // The view reads another note in over this one once its reader agrees to leave, save or not:
+    // whatever this save then comes to is of a note the view no longer holds, and its text, version
+    // and address are not that note's to take.
+    const read = latestRead;
     void Promise.resolve().then(() => {
         content = noteHasUpstream.value ? text.value : withCreatedAt(text.value);
         text.value = content;
         return files.writeChecked(path, content, expected);
     }).then((written) => {
+        if (read !== latestRead) {
+            return;
+        }
         initialText.value = content;
         // moried says which version it left. One that did not would be a save that the next
         // could not be checked against, so that one is refused and the reader asked.
@@ -1314,6 +1321,10 @@ function save(expected: string): void {
             });
         }
     }).catch(async (failure) => {
+        // Left without saving, as its reader agreed to: nothing to retry or ask about here.
+        if (read !== latestRead) {
+            return;
+        }
         if (failure.response?.status === 401) {
             emit('tokenExpired', () => {
                 save(expected);
@@ -1325,6 +1336,9 @@ function save(expected: string): void {
             // there was none. Nothing was written, and whether to write over it is the reader's
             // to say, knowing which.
             const state = await checkUpstreamState();
+            if (read !== latestRead) {
+                return;
+            }
             if (state === 'same' && upstreamVersion !== expected) {
                 // The same text all the same, as a note made elsewhere with what this one holds:
                 // nothing there to lose.
