@@ -363,8 +363,3 @@ export function changeOf(before: Task | undefined, after: Task): TaskChange {
     }
     return clear.length > 0 ? { ...change, clear } : change;
 }
-
-// Whether a change asks for nothing.
-export function changesNothing(change: TaskChange): boolean {
-    return Object.keys(change).length === 0;
-}
