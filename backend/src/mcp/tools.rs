@@ -1322,6 +1322,21 @@ pub async fn upload_file(
     }
 }
 
+/// Where `create_note` writes a new note: the path asked for, held to the rules for a destination,
+/// else `<uuid>.md` at the root.
+fn new_note_path(path: Option<&str>) -> Result<String, String> {
+    // UUIDv4, as the web app's `crypto.randomUUID()` names a new note.
+    let Some(path) = path else {
+        return Ok(format!("{}.md", uuid::Uuid::new_v4()));
+    };
+    // Before the naming rules of the task tree, which a note there would only be told to follow
+    // to be refused on its next call.
+    if let Some(why) = made_by_another_tool(&safe_path(path)?) {
+        return Err(why);
+    }
+    writable_path(path)
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateNoteArgs {
     /// The full Markdown source, YAML frontmatter included.
@@ -1329,7 +1344,7 @@ pub struct CreateNoteArgs {
     /// The commit message. Say what changed and why.
     pub message: String,
     /// Where to put it. Omit for `<uuid>.md` at the repository root, which is what the web app
-    /// does. A path under `.tasks/` must follow the UUID naming the task tree is built from.
+    /// does. A path under `.tasks/` is refused: a note there is a task, which create_task makes.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -1338,18 +1353,10 @@ pub async fn create_note(
     state: &AppState,
     mut args: CreateNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
-    // UUIDv4, as the web app's `crypto.randomUUID()` names a new note, and as the task tree
-    // requires of a task.
-    let path = match args.path {
-        Some(path) => match writable_path(&path) {
-            Ok(path) => path,
-            Err(message) => return Ok(tool_error(message)),
-        },
-        None => format!("{}.md", uuid::Uuid::new_v4()),
+    let path = match new_note_path(args.path.as_deref()) {
+        Ok(path) => path,
+        Err(message) => return Ok(tool_error(message)),
     };
-    if let Some(why) = made_by_another_tool(&path) {
-        return Ok(tool_error(why));
-    }
 
     // Creating over an existing note would be a silent overwrite; update_note is the tool that
     // says it is replacing something.
@@ -1649,6 +1656,19 @@ async fn move_in_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A note under `.tasks/` is made with create_task, whatever it is named: told first how to
+    /// name it, a model renames it, calls again and only then hears to use another tool.
+    #[test]
+    fn a_note_under_tasks_is_sent_to_create_task_whatever_its_name() {
+        for path in [".tasks/report.md", ".tasks/notes/a.md", ".tasks/00000001-0000-4000-8000-000000000000.md"] {
+            let refused = new_note_path(Some(path)).unwrap_err();
+            assert!(refused.contains("create_task"), "{path}: {refused}");
+        }
+        assert_eq!(new_note_path(Some(" ideas/draft.md ")), Ok("ideas/draft.md".to_owned()));
+        assert!(new_note_path(Some("../a.md")).is_err());
+        assert!(new_note_path(None).unwrap().ends_with(".md"));
+    }
 
     #[test]
     fn a_task_is_not_made_as_a_note() {
