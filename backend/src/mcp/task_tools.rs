@@ -29,7 +29,7 @@ pub struct UpdateTaskArgs {
     /// Changing it replaces the whole status, so the fields the new one needs must come with it.
     /// Setting the status the task already has changes only the fields given. A field that
     /// belongs to a status, such as waiting_for or completed_at, is written only with `status`,
-    /// and only for the status it names; any other is not written.
+    /// and only for the status it names; one given otherwise is refused.
     #[serde(default)]
     pub status: Option<String>,
     /// Required by `waiting`, and not blank: what is being waited for.
@@ -101,6 +101,53 @@ pub struct UpdateTaskArgs {
     /// of its tags, else that file's default, else an hour.
     #[serde(default)]
     pub clear_estimate: Option<bool>,
+}
+
+/// The fields each status carries besides its kind, as `frontend/src/metadata-schema.json` has
+/// them. `backlog`, `todo` and `in_progress` carry none.
+const STATUS_FIELDS: [(&str, &[&str]); 5] = [
+    ("waiting", &["waiting_for", "expected_by", "contact", "follow_up_at"]),
+    ("blocked", &["blocked_by"]),
+    ("on_hold", &["hold_reason", "review_at"]),
+    ("done", &["completed_at", "completion_note"]),
+    ("canceled", &["canceled_at", "cancel_reason"]),
+];
+
+/// Refuses a field of a status that `kind`, the status a call names, does not carry, or any for a
+/// call that names none: it would not be written, though the call would say it was made. A blank
+/// one asks nothing, so it passes.
+fn check_status_fields(args: &UpdateTaskArgs, kind: Option<&str>) -> Result<(), String> {
+    for (key, value) in [
+        ("waiting_for", &args.waiting_for),
+        ("expected_by", &args.expected_by),
+        ("contact", &args.contact),
+        ("follow_up_at", &args.follow_up_at),
+        ("blocked_by", &args.blocked_by),
+        ("hold_reason", &args.hold_reason),
+        ("review_at", &args.review_at),
+        ("completed_at", &args.completed_at),
+        ("completion_note", &args.completion_note),
+        ("canceled_at", &args.canceled_at),
+        ("cancel_reason", &args.cancel_reason),
+    ] {
+        if value.as_deref().is_none_or(|value| value.trim().is_empty()) {
+            continue;
+        }
+        let owner = STATUS_FIELDS.iter().find(|(_, keys)| keys.contains(&key)).map_or("", |(owner, _)| owner);
+        match kind {
+            Some(kind) if kind == owner => {},
+            Some(kind) => return Err(format!(
+                "{key} belongs to a `{owner}` status, not `{kind}`, so it would not be written. \
+                 Leave it out, or pass status `{owner}` with it. Nothing was written.",
+            )),
+            None => return Err(format!(
+                "{key} belongs to a `{owner}` status, and is written only with `status`: pass \
+                 status `{owner}` with it, even if the task has that status already. Nothing was \
+                 written.",
+            )),
+        }
+    }
+    Ok(())
 }
 
 /// The `status:` mapping a kind and its companions make, or why they do not make one.
@@ -334,6 +381,11 @@ pub fn changed(
 ) -> Result<String, String> {
     // Before reading the status or the alarms, which a block these do not read would hide.
     frontmatter::check_fences(text).map_err(|error| error.to_string())?;
+    // A tool is given a status's fields beside it, where one can be misplaced; the web app sends
+    // the status it holds, whole, and what that holds of another kind it has not been shown.
+    if given == StatusGiven::Merged {
+        check_status_fields(update, update.status.as_deref())?;
+    }
     let mut changes = measure_changes(update)?;
     if let Some(kind) = update.status.as_deref() {
         let current = frontmatter::value(text);
@@ -887,6 +939,7 @@ pub fn composed(args: &CreateTaskArgs) -> Result<String, String> {
     // The title and the body laid out as a change would leave them, and held to the same checks:
     // a title Markdown reads as something else is refused here too.
     let body = retitled("", Some(&args.title), args.body.as_deref())?;
+    check_status_fields(&update, update.status.as_deref())?;
     let mut changes = measure_changes(&update)?;
     changes.push(Change::set(&["created_at"], now_local()));
     changes.extend(status_changes(&update, update.status.as_deref().unwrap_or(NEW_TASK_STATUS), None)?);
@@ -1042,6 +1095,37 @@ mod tests {
         let bare = UpdateTaskArgs { status: Some("waiting".to_owned()), ..empty_update() };
         assert!(changed(before, &bare, None, StatusGiven::Merged).is_ok());
         assert!(changed(before, &bare, None, StatusGiven::Whole).unwrap_err().contains("needs waiting_for"));
+    }
+
+    /// A field of one status given with another, or with none, would not be written, though the
+    /// call reported it made: `completed_at` alone, for work done yesterday, made a task in the
+    /// backlog.
+    #[test]
+    fn a_field_of_another_status_is_refused_not_left_out() {
+        let create = |json: serde_json::Value| {
+            let mut args = json;
+            args["title"] = "T".into();
+            args["message"] = "m".into();
+            composed(&serde_json::from_value(args).unwrap())
+        };
+        let refused = create(serde_json::json!({"completed_at": "2026-12-14"})).unwrap_err();
+        assert!(refused.contains("completed_at") && refused.contains("`done`"), "{refused}");
+        assert!(create(serde_json::json!({"status": "todo", "waiting_for": "a reply"})).unwrap_err().contains("waiting_for"));
+        assert!(create(serde_json::json!({"status": "done", "completed_at": "2026-12-14"})).is_ok());
+
+        let before = "---\ntask:\n    status: {kind: waiting, waiting_for: a reply}\n---\n\n# T\n";
+        let change = |update: UpdateTaskArgs| changed(before, &update, None, StatusGiven::Merged);
+        for update in [
+            UpdateTaskArgs { contact: Some("the vendor".into()), importance: Some(Importance::High), ..empty_update() },
+            UpdateTaskArgs { status: Some("blocked".into()), blocked_by: Some("x".into()), contact: Some("the vendor".into()), ..empty_update() },
+            UpdateTaskArgs { status: Some("waiting".into()), review_at: Some("2026-12-20".into()), ..empty_update() },
+        ] {
+            let refused = change(update).unwrap_err();
+            assert!(refused.contains("belongs to"), "{refused}");
+        }
+        // Blank, one asks nothing of a status it does not belong to.
+        assert!(change(UpdateTaskArgs { status: Some("done".into()), contact: Some(String::new()), ..empty_update() }).is_ok());
+        assert!(change(UpdateTaskArgs { status: Some("waiting".into()), contact: Some("the vendor".into()), ..empty_update() }).is_ok());
     }
 
     #[test]
