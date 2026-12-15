@@ -4194,6 +4194,26 @@ fn commit_plan_changes_collects_from_every_month_that_reads() {
     assert_eq!((again.commit, again.left_out), (None, vec!["2026-08".to_owned()]));
 }
 
+/// Collecting onto a day that already holds the task leaves that day's month unwritten when the
+/// entry missed is in another month, and what the day holds is still said: `collect_undone`
+/// answers with it.
+#[test]
+fn commit_plan_changes_says_what_a_day_holds_in_a_month_it_did_not_write() {
+    use crate::plans::{Change, Entry, Origin};
+    let fixture = write_fixture();
+    let task = "00000001-0000-4000-8000-000000000000";
+    let open = |_: &str| Some("todo".to_owned());
+    let plan = |date: &str| Change::Plan { date: date.into(), task: task.into(), origin: Origin::Planned, position: None };
+    crate::models::commit_plan_changes(&fixture.repo, &[plan("2026-10-31"), plan("2026-11-01")], &open).unwrap();
+
+    let collect = [Change::Collect { today: "2026-11-01".into() }];
+    let changed = crate::models::commit_plan_changes(&fixture.repo, &collect, &open).unwrap();
+
+    assert!(changed.commit.is_some());
+    assert_eq!(changed.months.keys().collect::<Vec<_>>(), ["2026-10"]);
+    assert_eq!(changed.days.get("2026-11-01"), Some(&vec![Entry { task: task.into(), origin: Origin::Planned, result: None }]));
+}
+
 #[test]
 fn commit_note_move_makes_no_commit_where_there_is_nothing_to_move() {
     let fixture = write_fixture();

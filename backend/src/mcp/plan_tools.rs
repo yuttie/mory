@@ -163,9 +163,9 @@ fn answered(change: &Change, changed: anyhow::Result<crate::models::PlansChanged
     }
 }
 
-/// What a day holds once a change is committed. Every day a change names is in a month it wrote.
+/// What a day holds once a change is committed, whether or not its month was written.
 fn entries_on<'a>(changed: &'a crate::models::PlansChanged, day: &str) -> Option<&'a Vec<plans::Entry>> {
-    changed.months.get(day.get(..7)?)?.get(day)
+    changed.days.get(day)
 }
 
 /// Whether `task` names no task in the tree, which a plan may still hold: said, not refused.
@@ -237,6 +237,7 @@ mod tests {
             commit: None,
             months: BTreeMap::new(),
             left_out: left_out.iter().map(|month| (*month).to_owned()).collect(),
+            days: BTreeMap::new(),
         });
         let refused = answered(&collect, nothing(&[])).expect_err("nothing was committed");
         assert_eq!(text_of(&refused), "Nothing was left undone, so nothing was committed.");

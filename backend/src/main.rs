@@ -3924,6 +3924,10 @@ mod models {
         pub months: std::collections::BTreeMap<String, crate::plans::Month>,
         /// The months before today's that collecting passed over, since they do not read.
         pub left_out: Vec<String>,
+        /// What each day the changes name holds once they are made, written or not: collecting
+        /// onto a day that already holds a task missed in another month leaves the day's own
+        /// month as it was. A day holding nothing is left out.
+        pub days: std::collections::BTreeMap<String, Vec<crate::plans::Entry>>,
     }
 
     /// A change to the day plans that was not made, and why: a day that is no date, a task not
@@ -3993,6 +3997,12 @@ mod models {
             .filter(|(month, read)| read.is_err() && today.is_some_and(|today| month.as_str() < &today[..7]))
             .map(|(month, _)| month.clone())
             .collect();
+        // Every day named was checked to be a date before any month was read.
+        let days = changes
+            .iter()
+            .flat_map(plans::Change::days)
+            .filter_map(|day| Some((day.to_owned(), months.get(&day[..7])?.as_ref().ok()?.get(day)?.clone())))
+            .collect();
         let mut written = std::collections::BTreeMap::new();
         for (month, plan) in &months {
             let Ok(plan) = plan else { continue; };
@@ -4022,7 +4032,7 @@ mod models {
         else {
             Some(commit_index(repo, &mut index, &head_commit, &plans::message(changes))?)
         };
-        Ok(PlansChanged { commit, months: written, left_out })
+        Ok(PlansChanged { commit, months: written, left_out, days })
     }
 
     /// Remove the blob at `path`. `None` when it is not in HEAD.
