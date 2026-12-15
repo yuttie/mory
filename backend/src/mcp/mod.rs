@@ -792,8 +792,9 @@ impl Mory {
                        plan once, after what is there. An entry with a result is left alone, so \
                        a task worked on and not finished is not brought forward: plan it again \
                        with plan_task. An entry naming no task is left alone too. A past month \
-                       whose file cannot be read is passed over and named in `left_out`; \
-                       today's must read. With nothing left undone, nothing is committed.",
+                       whose file cannot be read is passed over and named in `left_out`, or in \
+                       the refusal when nothing else is left undone; today's must read. With \
+                       nothing left undone, nothing is committed.",
         annotations(title = "Collect undone tasks", read_only_hint = false,
                     destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
