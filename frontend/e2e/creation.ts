@@ -41,7 +41,8 @@ function stamped(text: string, time: unknown): string {
 
 // What is written at `path` for `content`, over `existing`, or why nothing is.
 export function held(path: string, content: string, existing: string | undefined): { content: string } | { refused: string } {
-    if (!path.endsWith('.md') || path.startsWith('.mory/')) {
+    // A note by its type, `text/markdown`, as moried tells one by its extension.
+    if (!/\.(?:md|markdown)$/i.test(path) || path.startsWith('.mory/')) {
         return { content };
     }
     const after = said(content);
