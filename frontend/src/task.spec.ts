@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Status, type Task, STATUS_KINDS, changeOf, changesNothing, hasFields, makeDefaultStatus, withoutBlanks } from '@/task';
+import { type Status, type Task, STATUS_KINDS, changeOf, hasFields, makeDefaultStatus, withoutBlanks } from '@/task';
 
 function task(overrides: Partial<Task> = {}): Task {
     return {
@@ -34,7 +34,6 @@ describe('changeOf', () => {
 
     it('asks for nothing of a task the editor left as it read it', () => {
         expect(changeOf(task(), task())).toEqual({});
-        expect(changesNothing(changeOf(task(), task()))).toBe(true);
         // A blank the form holds for a field the note leaves out is no change, and neither is the
         // order a status's fields are held in.
         const read = task({ status: { kind: 'waiting', contact: 'Alice', waiting_for: 'the figures' } });
