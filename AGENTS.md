@@ -387,7 +387,10 @@ browser: the editor's save, a board's change of status or estimate and the quick
 moried (`frontend/src/stores/tasks.ts`), which edits the note in place, so a save from the editor
 changes only what the reader changed. A key the editor does not read, the text before a title and
 the alarms of a date a note never gave are kept by not being asked for. Several tasks made
-together, as the quick add makes an outline, are one commit or none (`commit_new_files`).
+together, as the quick add makes an outline, are one commit or none (`commit_new_files`), and a
+task is made under another only while that one is there, in HEAD or before it among them
+(`task_moves::making`), so an editor for a new subtask left open while its parent is deleted or
+moved cannot leave the subtask at the top of the tree.
 
 A note in the task tree is a task by its path alone, whatever its frontmatter holds: the tree,
 `TaskHierarchy`, the plans and `fixtures/urgency/hierarchy.json` count one without a `task:` block

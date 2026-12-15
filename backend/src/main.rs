@@ -4232,18 +4232,25 @@ mod models {
 
     /// Write every one of `files` where nothing is, in one commit, or none of them: what several
     /// new notes made together, as a task and its subtasks are, come to. A `PathConflict` names
-    /// the first whose path is taken, by a file of HEAD or by one before it in `files`.
+    /// the first whose path is taken, by a file of HEAD or by one before it in `files`, and a
+    /// `note_moves::Refused` the first task under one that is neither (`task_moves::making`).
     pub(crate) fn commit_new_files(
         repo: &Repository,
         files: &[(String, Vec<u8>)],
         message: &str,
     ) -> Result<Oid> {
         let (mut index, head_commit) = head_index(repo)?;
+        let mut there: std::collections::BTreeSet<String> = index
+            .iter()
+            .filter_map(|entry| String::from_utf8(entry.path).ok())
+            .collect();
         for (path, content) in files {
             check_path(path.as_bytes())?;
             if let Some(taken) = path_taken(&index, path.as_bytes()) {
                 return Err(conflict(path.as_bytes(), &taken).into());
             }
+            crate::task_moves::making(&there, path)?;
+            there.insert(path.clone());
             let blob_oid = repo.blob(content).context("failed to write the blob")?;
             index
                 .add(&blob_index_entry(path.as_bytes(), blob_oid))

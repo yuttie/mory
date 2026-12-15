@@ -4424,6 +4424,51 @@ fn commit_new_files_writes_all_or_none() {
     assert_eq!(message_of(&fixture, commit), "Add two");
 }
 
+/// A subtask is made only under a task that is there, in HEAD or before it among the files made
+/// with it, as quick add makes a task and then what is under it. One made under a task deleted
+/// since, from an editor left open, would be drawn at the top of the tree with nothing to say what
+/// it was part of: what deleting a task with subtasks is refused for.
+#[test]
+fn commit_new_files_makes_a_subtask_only_under_a_task_that_is_there() {
+    use crate::models::{commit_delete, commit_new_files};
+    let fixture = write_fixture();
+    let a = "00000001-0000-4000-8000-000000000000";
+    let b = "00000002-0000-4000-8000-000000000000";
+    let c = "00000003-0000-4000-8000-000000000000";
+    let d = "00000004-0000-4000-8000-000000000000";
+    let task = |path: String| (path, b"# Task\n".to_vec());
+    let before = head_of(&fixture);
+
+    for files in [
+        vec![task(format!(".tasks/{a}/{b}.md"))],
+        // After the task it would be under, which would be made too late to hold it.
+        vec![task(format!(".tasks/{a}/{b}.md")), task(format!(".tasks/{a}.md"))],
+        // A file of that UUID elsewhere has another directory.
+        vec![task(format!(".tasks/{d}.md")), task(format!(".tasks/{d}/{a}.md")), task(format!(".tasks/{a}/{b}.md"))],
+    ] {
+        let refused = commit_new_files(&fixture.repo, &files, "Add").expect_err("there is no task to be under");
+        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains(&format!(".tasks/{a}/")), "{why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // Made first among them, under a readable name, and then from HEAD.
+    let made = commit_new_files(
+        &fixture.repo,
+        &[task(format!(".tasks/plan-{a}.md")), task(format!(".tasks/{a}/{b}.md")), task(format!(".tasks/{a}/{b}/{c}.md"))],
+        "Add",
+    ).unwrap();
+    assert!(fixture.blob_at(made, &format!(".tasks/{a}/{b}/{c}.md")).is_some());
+    commit_new_files(&fixture.repo, &[task(format!(".tasks/{a}/{d}.md"))], "Add").unwrap();
+
+    // Deleted since: what the web app's editor for a new subtask meets once its parent has gone.
+    commit_delete(&fixture.repo, &format!(".tasks/{a}/{d}.md"), "Delete", None).unwrap().unwrap();
+    let after = head_of(&fixture);
+    let refused = commit_new_files(&fixture.repo, &[task(format!(".tasks/{a}/{d}/x-{c}.md"))], "Add").unwrap_err();
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some(), "{refused:#}");
+    assert_eq!(head_of(&fixture), after, "HEAD must not move");
+}
+
 /// A task is deleted in one commit, and not while a subtask is under it.
 #[test]
 fn commit_task_delete_refuses_a_task_with_subtasks() {

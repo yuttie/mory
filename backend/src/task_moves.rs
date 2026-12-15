@@ -94,6 +94,41 @@ pub fn removal(files: &BTreeSet<String>, path: &str) -> Result<bool, Refused> {
     }))
 }
 
+/// Why no task is made at `path`, if none is, among `files`, the paths there are as it is made:
+/// one under another task is made only while that task is there, as a move puts a task only under
+/// one that is (`plan`). The new tasks the web app and `create_task` make are held to this, in
+/// `models::commit_new_files`, under the lock the commit is made under.
+///
+/// A subtask's directory is named by its parent's UUID, and is the parent's only while a file of
+/// that UUID stands beside it. Made under a task deleted or moved since -- from the web app's
+/// editor for a new subtask, left open meanwhile -- it would be drawn at the top of the tree with
+/// nothing to say what it was part of, which deleting a task with subtasks is refused for.
+pub fn making(files: &BTreeSet<String>, path: &str) -> Result<(), Refused> {
+    if !in_task_tree(path) {
+        return Ok(());
+    }
+    let Some((directory, _)) = path.rsplit_once('/') else {
+        return Ok(());
+    };
+    // At the top of the tree, `.tasks/<uuid>.md`, the directory names no parent.
+    let Some((parent, id)) = directory.rsplit_once('/') else {
+        return Ok(());
+    };
+    let beside = format!("{parent}/");
+    let there = files
+        .range(beside.clone()..)
+        .take_while(|file| file.starts_with(&beside))
+        .any(|file| directory_of(file).as_deref() == Some(directory));
+    if there {
+        return Ok(());
+    }
+    Err(Refused(format!(
+        "{path:?} would be a subtask of the task {id}, which is not there: no task in {beside} \
+         ends with that UUID. It may have been deleted or moved since. Nothing was written. Make \
+         it at the top of the task tree, or under a task that is there.",
+    )))
+}
+
 /// Why the file at `from` is not renamed to `to`, if it is not, among `files`, the paths HEAD
 /// holds: what a rename may not do to the task tree, which the web app's note view and the
 /// `rename_note` tool both ask through `models::commit_rename`.
