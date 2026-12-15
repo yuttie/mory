@@ -285,6 +285,11 @@ const saving = ref(false);
 const errorText = ref('');
 const successMessage = ref(false);
 const successText = ref('');
+// The UUIDs the outline's tasks are asked for under, in the order `writesOf` names them, kept from
+// one Add to the next while the dialog is open. An Add whose answer was lost may have made them
+// all the same, and asked for again under the same names they are refused as already there,
+// rather than made a second time.
+let uuids: UUID[] = [];
 // Where Open goes: the list of the task it all went under, or the first at the top in its editor.
 const createdRoute = ref<RouteLocationRaw | null>(null);
 
@@ -381,6 +386,7 @@ watch(isOpen, (open) => {
         previewOnFirstTask.value = true;
         parent.value = props.initialParent ?? null;
         errorText.value = '';
+        uuids = [];
     }
 });
 
@@ -388,7 +394,11 @@ async function add(): Promise<void> {
     if (!canAdd.value) {
         return;
     }
-    const writes = writesOf(outline.value.tasks, (id) => tasks.pathUnder(placedUnder.value, id));
+    let named = 0;
+    const writes = writesOf(outline.value.tasks, (id) => tasks.pathUnder(placedUnder.value, id), () => {
+        const at = named++;
+        return uuids[at] ??= crypto.randomUUID();
+    });
     saving.value = true;
     errorText.value = '';
     let unlisted: SavedUnlisted | null = null;
