@@ -4285,12 +4285,15 @@ fn commit_files_refuses_each_file_that_would_replace_or_remove_one() {
     let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files, None)
         .expect("the upload should succeed");
 
+    // Each says what to do instead, which only for a file in the way is to delete it.
+    let taken = "A file is uploaded only where there is none: upload it under another name, or \
+                 delete the one there first if it is meant to be replaced.";
     assert_eq!(outcomes, [
-        Refused("note.md already exists".to_owned()),
+        Refused(format!("note.md already exists. {taken}")),
         Written,
-        Refused("new.png already exists".to_owned()),
-        Refused("dir is a directory".to_owned()),
-        Refused("note.md is a file, so note.md/x.png cannot be created under it".to_owned()),
+        Refused(format!("new.png already exists. {taken}")),
+        Refused("dir is a directory. Upload it under another name.".to_owned()),
+        Refused("note.md is a file, so note.md/x.png cannot be created under it. Upload it under another path.".to_owned()),
     ]);
     let commit = commit.expect("one file was new, so there is a commit");
     assert_eq!(fixture.blob_at(commit, "new.png").as_deref(), Some("one"));
@@ -4360,6 +4363,7 @@ fn commit_files_refuses_a_bad_name_alone() {
         .expect("the upload should succeed");
 
     assert!(matches!(outcomes.as_slice(), [Refused(_), Refused(_), Refused(_), Written]), "{outcomes:?}");
+    assert_eq!(outcomes[2].reason(), Some(".git/config must not contain ., .. or .git. Upload it under another name."));
     let commit = commit.expect("one file was new, so there is a commit");
     assert_eq!(fixture.blob_at(commit, "new.png").as_deref(), Some("one"));
     assert_eq!(fixture.blob_at(commit, "note.md").as_deref(), Some("first\n"));

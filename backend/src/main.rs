@@ -4111,7 +4111,8 @@ mod models {
         Written,
         /// HEAD already held the same content there, so there was nothing to write.
         Unchanged,
-        /// Something else was there, or above it, and would have been replaced or removed: what.
+        /// Why it was not written, and what to do instead: something else was there, or above it,
+        /// and would have been replaced or removed, or the path names no file.
         Refused(String),
     }
 
@@ -4124,8 +4125,9 @@ mod models {
             }
         }
 
-        /// Why it was not written, for the upload menu to say: a red mark alone cannot tell a
-        /// name already taken, which renaming the file mends, from a failure.
+        /// Why it was not written and what to do instead, for the upload menu and `upload_file`
+        /// to say as it is: a red mark alone cannot tell a name already taken, which renaming the
+        /// file mends, from a failure, and the way out is not the same for every refusal.
         pub fn reason(&self) -> Option<&str> {
             match self {
                 Uploaded::Refused(reason) => Some(reason),
@@ -4156,7 +4158,7 @@ mod models {
                 .context("failed to hash the blob")?;
             // One bad name refuses its own file, not the whole upload.
             if let Err(bad) = check_path(path) {
-                outcomes.push(Uploaded::Refused(bad.to_string()));
+                outcomes.push(Uploaded::Refused(format!("{bad}. Upload it under another name.")));
                 continue;
             }
             let outcome = match path_taken(&index, path) {
@@ -4168,7 +4170,18 @@ mod models {
                     Uploaded::Written
                 },
                 Some(Taken::File(existing)) if existing == blob_oid => Uploaded::Unchanged,
-                Some(taken) => Uploaded::Refused(conflict(path, &taken).to_string()),
+                Some(taken) => {
+                    // Replacing the file there is a way out only where one is there: a file above
+                    // the path is no file in the way to delete.
+                    let instead = match &taken {
+                        Taken::File(_) => "A file is uploaded only where there is none: upload it \
+                                           under another name, or delete the one there first if it \
+                                           is meant to be replaced.",
+                        Taken::Directory => "Upload it under another name.",
+                        Taken::FileAbove(_) => "Upload it under another path.",
+                    };
+                    Uploaded::Refused(format!("{}. {instead}", conflict(path, &taken)))
+                },
             };
             outcomes.push(outcome);
         }

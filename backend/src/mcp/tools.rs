@@ -1309,10 +1309,8 @@ pub async fn upload_file(
         },
     };
     match outcomes.first() {
-        Some(crate::models::Uploaded::Refused(why)) => Ok(tool_error(format!(
-            "Nothing was written: {why}. A file is uploaded only where there is none; choose \
-             another path, or delete what is there first if it is meant to be replaced.",
-        ))),
+        // The reason says what to do instead, which is not the same for every refusal.
+        Some(crate::models::Uploaded::Refused(why)) => Ok(tool_error(format!("Nothing was written: {why}"))),
         Some(outcome) => json_result(&FileUploaded {
             link: crate::uploads::link_of(&path),
             path,
