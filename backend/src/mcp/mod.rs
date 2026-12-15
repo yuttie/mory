@@ -548,8 +548,9 @@ impl Mory {
                        hand-formatting included: this, with set_task_dates for its dates and \
                        alarms, changes everything the web app's task editor does, so a task \
                        needs no update_note. title replaces the note's first `#` heading; body \
-                       replaces everything under it, whole, so read the note first; tags \
-                       replaces the list. Changing \
+                       replaces everything under it, whole, so read the note first and pass the \
+                       `version` read_note gave, and a body made of a note changed since is \
+                       refused; tags replaces the list. Changing \
                        status replaces the whole status block, so the keys the new one requires \
                        must come with it: `waiting` needs waiting_for, `blocked` needs \
                        blocked_by, `on_hold` needs hold_reason, `canceled` needs cancel_reason, \
