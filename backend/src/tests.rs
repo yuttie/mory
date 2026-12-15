@@ -4016,6 +4016,39 @@ fn commit_rename_makes_no_note_of_a_file_carrying_a_time() {
     assert_eq!(fixture.blob_at(moved, "draft.yaml").as_deref(), Some(carried));
 }
 
+/// A file renamed into `.tasks/` from elsewhere would be a task none of the checks a task is made
+/// with had read, which is why `create_note` makes nothing there. Within `.tasks/`, a file named
+/// outside the convention is renamed into it: that is how such a file is mended.
+#[test]
+fn commit_rename_brings_no_file_into_the_task_tree() {
+    use crate::models::{commit_rename, commit_save};
+    let fixture = write_fixture();
+    let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
+    commit_save(&fixture.repo, task, b"# Task\n", "Add").unwrap();
+    commit_save(&fixture.repo, "plot.png", b"png", "Add").unwrap();
+    commit_save(&fixture.repo, ".tasks/misnamed.md", b"# Misnamed\n", "Add").unwrap();
+    let before = head_of(&fixture);
+
+    for (from, to) in [
+        ("note.md", ".tasks/00000002-0000-4000-8000-000000000000.md"),
+        ("note.md", ".tasks/notes.md"),
+        ("plot.png", ".tasks/00000001-0000-4000-8000-000000000000/plot.png"),
+    ] {
+        let refused = commit_rename(&fixture.repo, from, to, "Rename").expect_err("nothing enters the task tree by a rename");
+        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains("create_task") && why.0.contains("New task"), "{why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    let mended = commit_rename(&fixture.repo, ".tasks/misnamed.md", ".tasks/misnamed-00000003-0000-4000-8000-000000000000.md", "Rename")
+        .unwrap()
+        .unwrap();
+    assert_eq!(fixture.blob_at(mended, ".tasks/misnamed.md"), None);
+    // Out of the tree, a task with nothing under it is an ordinary note.
+    let out = commit_rename(&fixture.repo, task, "done/task.md", "Rename").unwrap().unwrap();
+    assert!(fixture.blob_at(out, "done/task.md").is_some());
+}
+
 /// A note moved with the notes under it is one commit, on top of the HEAD it started from.
 #[test]
 fn commit_renames_moves_every_file_in_one_commit() {

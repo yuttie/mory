@@ -374,9 +374,11 @@ result is parsed again and refused unless it reads back as asked, which is what 
 Markdown reads as something else. `create_task` takes what a new task can hold in the editor,
 the alarms and every field of a status included, and is the one tool that makes a task:
 `create_note` refuses a path under `.tasks/`, since a note there is a task and nothing it writes
-is checked as one. `update_note` still replaces a task whole, as the way to mend one the task
-tools refuse to edit, and the web app's note view still opens one as text for the same reason.
-A body replaces what was under the title when the model read it, whole, as `update_note`
+is checked as one, and for the same reason no rename, the note view's or `rename_note`, brings a
+file into `.tasks/` from outside it (`task_moves::entering`); within it, a file named outside the
+convention is renamed into it to mend it. `update_note` still replaces a task whole, as the way
+to mend one the task tools refuse to edit, and the web app's note view still opens one as text
+for the same reason. A body replaces what was under the title when the model read it, whole, as `update_note`
 replaces a note, so `update_task` takes one only with the `version` `read_note` gave, and
 refuses it for a note changed since.
 

@@ -1546,10 +1546,18 @@ pub async fn rename_note(
     // The source is only checked for safety -- renaming a badly-named task into a conforming
     // name is the other way to repair a broken tree -- but it is still checked, because renaming
     // *out of* a read-only path removes it just as surely as deleting it. The destination is
-    // where content lands, so it gets the full rules.
-    let (from, to) = match (safe_path(&args.from), writable_path(&args.to)) {
+    // where content lands, so it gets the full rules: after a move into the task tree is refused,
+    // which a model told the naming there would only meet on its next call.
+    let (from, to) = match (safe_path(&args.from), safe_path(&args.to)) {
         (Ok(from), Ok(to)) => (from, to),
         (Err(message), _) | (_, Err(message)) => return Ok(tool_error(message)),
+    };
+    if let Err(refused) = crate::task_moves::entering(&from, &to) {
+        return Ok(tool_error(refused.0));
+    }
+    let to = match writable_path(&to) {
+        Ok(to) => to,
+        Err(message) => return Ok(tool_error(message)),
     };
     if from == to {
         return Ok(tool_error("The source and destination are the same path."));
@@ -1579,7 +1587,9 @@ pub async fn rename_note(
             message,
         }),
         Ok(None) => Ok(tool_error(format!("No file at {from:?}, so nothing was renamed."))),
-        Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some() => {
+        Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some()
+            || e.downcast_ref::<crate::note_moves::Refused>().is_some() =>
+        {
             tracing::info!("MCP rename_note refused {} -> {}: {:#}", from, to, e);
             Ok(tool_error(e.to_string()))
         },
