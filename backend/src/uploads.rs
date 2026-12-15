@@ -55,6 +55,30 @@ pub fn misplaced(path: &str) -> Option<String> {
     })
 }
 
+/// How a note names the file at `path`, wherever the note is: from the root, as GitHub and the web
+/// app's `linkedFile` read a link, with each character percent-encoded that would end the link or
+/// change what it names. A space ends one, `#` and `?` start what follows the path, `%` starts an
+/// escape, `&` an entity, and a parenthesis or bracket can close the destination. Letters in any
+/// script are left as written, which every reader takes, so a link stays legible in the note.
+pub fn link_of(path: &str) -> String {
+    let mut link = String::with_capacity(path.len() + 1);
+    link.push('/');
+    for character in path.chars() {
+        let kept = character.is_ascii_alphanumeric()
+            || "/-._~!$'*+,;=:@".contains(character)
+            || !(character.is_ascii() || character.is_control());
+        if kept {
+            link.push(character);
+            continue;
+        }
+        let mut bytes = [0; 4];
+        for byte in character.encode_utf8(&mut bytes).bytes() {
+            link.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    link
+}
+
 /// Whether `bytes` are a whole file of the kind `name` says, for the kinds whose shape says so.
 /// A kind not known here is not checked.
 pub fn check(name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -167,6 +191,26 @@ mod tests {
         assert!(misplaced(".tasks/00000001-0000-4000-8000-000000000000/plot.png").unwrap().contains("under .tasks/"));
         assert!(misplaced(".events/plot.png").is_some());
         assert!(misplaced(".mory/calendars.yaml").is_some());
+    }
+
+    /// As a note writes the link, and as `linkedFile` in `frontend/src/note-links.ts` reads it
+    /// back: percent-decoded, and split at the first `#` or `?`.
+    #[test]
+    fn a_link_names_the_file_whatever_its_name_holds() {
+        assert_eq!(link_of("figures/plot.png"), "/figures/plot.png");
+        // A space ends a link's destination, so `![Plot](/my plot.png)` is no image at all.
+        assert_eq!(link_of("figures/my plot.png"), "/figures/my%20plot.png");
+        // Unencoded, these would name `a` with `#1.png` after it, and `b` with `?.png`.
+        assert_eq!(link_of("a#1.png"), "/a%231.png");
+        assert_eq!(link_of("b?.png"), "/b%3F.png");
+        // A `%` the reader would take for an escape, a parenthesis or bracket that would close
+        // the destination, and `&`, which begins an entity there.
+        assert_eq!(link_of("50%20off.png"), "/50%2520off.png");
+        assert_eq!(link_of("a(.png"), "/a%28.png");
+        assert_eq!(link_of("a<b>.png"), "/a%3Cb%3E.png");
+        assert_eq!(link_of("R&D.pdf"), "/R%26D.pdf");
+        // A name in another script is kept as written, which every reader takes.
+        assert_eq!(link_of("図/プロット 1.png"), "/図/プロット%201.png");
     }
 
     #[test]

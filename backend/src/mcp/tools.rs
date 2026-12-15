@@ -1314,7 +1314,7 @@ pub async fn upload_file(
              another path, or delete what is there first if it is meant to be replaced.",
         ))),
         Some(outcome) => json_result(&FileUploaded {
-            link: format!("/{path}"),
+            link: crate::uploads::link_of(&path),
             path,
             commit: commit.map(|commit| commit.to_string()),
             message: match outcome {
