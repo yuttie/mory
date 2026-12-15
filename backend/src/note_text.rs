@@ -114,9 +114,10 @@ pub fn with_body(text: &str, body: &str) -> Result<String, String> {
         (true, false) => format!("{body}\n"),
         (false, false) => format!("{head}\n\n{body}\n"),
     };
+    let after = self::layout(&edited)?;
     // A body that begins with a heading of its own, under a note without a title, would become
     // the title; so would one whose first line underlines the line above it.
-    if self::title(&edited)? != title {
+    if after.heading.map(|(_, _, written)| written).unwrap_or_default() != title {
         return Err(
             "That body would change the task's title: its text is read as part of the first \
              level-1 heading. Pass the title as `title`, and start the body below it. Nothing was \
@@ -124,8 +125,18 @@ pub fn with_body(text: &str, body: &str) -> Result<String, String> {
                 .to_owned(),
         );
     }
-    if edited.get(..layout.frontmatter_end) != text.get(..layout.frontmatter_end) {
-        return Err("That body would change the note's frontmatter. Nothing was written.".to_owned());
+    // And one that begins the note, where it has neither frontmatter nor a title, would be read as
+    // frontmatter if it opens with a fence: a block no check was made of.
+    if after.frontmatter_end != layout.frontmatter_end
+        || edited.get(..layout.frontmatter_end) != text.get(..layout.frontmatter_end)
+    {
+        return Err(
+            "That body would change the note's frontmatter: a note with neither frontmatter nor a \
+             title begins with its body, and a body opening with a `---` line would be read as \
+             frontmatter. Give the task a title with `title`, or start the body another way. \
+             Nothing was written."
+                .to_owned(),
+        );
     }
     Ok(edited)
 }
@@ -208,5 +219,20 @@ mod tests {
         assert!(refused.starts_with("That body would change the task's title"));
         // Under a title, a level-1 heading in the body is only the second one.
         assert_eq!(with_body("# T\n\nOld.\n", "# Heading\n").unwrap(), "# T\n\n# Heading\n");
+    }
+
+    /// A note with neither frontmatter nor a title is all body, so a body opening with a fence
+    /// would begin the note with one: the listing would read a `task:` block no check was made of.
+    #[test]
+    fn a_body_that_would_become_frontmatter_is_refused() {
+        for note in ["Old.\n", "", "#\n\nOld.\n"] {
+            for body in ["---\ntask:\n    status: {kind: done}\n---\n\nText", "--- \ntags: [a]\n---\n"] {
+                let refused = with_body(note, body).expect_err(&format!("{note:?} took {body:?}"));
+                assert!(refused.contains("frontmatter"), "{refused}");
+            }
+        }
+        // Below frontmatter or a title, the same lines are only body.
+        assert!(with_body("# T\n", "---\ntags: [a]\n---\n").is_ok());
+        assert!(with_body("---\ntask: {}\n---\n", "---\ntags: [a]\n---\n").is_ok());
     }
 }
