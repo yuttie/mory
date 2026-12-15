@@ -268,6 +268,8 @@ export const useTasksStore = defineStore('tasks', () => {
 
     // Make new tasks, each after the one it sits under, and wait for the listing to hold them
     // all. moried makes them in one commit or makes none, so a failure leaves nothing half made.
+    // Rejects with `SavedUnlisted` when they were made, but the listing could not be refreshed: a
+    // caller offering them to be made again would make every one of them twice.
     async function createAll(tasks: readonly { path: string; task: TaskChange }[]): Promise<void> {
         if (tasks.length === 0) {
             return;
@@ -279,7 +281,12 @@ export const useTasksStore = defineStore('tasks', () => {
             throw refused(error);
         }
         // The listing is of a commit, so the one holding the last task holds the rest.
-        await subset.settle(tasks[tasks.length - 1].path, true);
+        try {
+            await subset.settle(tasks[tasks.length - 1].path, true);
+        }
+        catch (error) {
+            throw new SavedUnlisted(undefined, error);
+        }
     }
 
     // Change the status alone, of the note as it stands: a board holds no note to have changed.
