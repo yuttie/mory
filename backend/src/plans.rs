@@ -80,10 +80,11 @@ pub fn read(text: &str, month: &str) -> Result<Month, String> {
     Ok(plan)
 }
 
-/// A month as the web app writes it: days in date order, entries in theirs, under the four-space
-/// indent `YAML.stringify` gives a sequence. `serde_yaml` puts a sequence's items at its key's
-/// column instead, so each side rewrote the whole file after the other had touched it.
-/// `fixtures/plans/written.json` holds this to `writePlan` in `frontend/src/plans.ts`.
+/// A month as moried writes it: days in date order, entries in theirs, under the four-space indent
+/// `YAML.stringify` gave a sequence when the web app wrote the months too, so a month written then
+/// keeps its lines where a change leaves them. `serde_yaml` would put a sequence's items at its
+/// key's column instead, and rewrite every line. `fixtures/plans/written.json` holds this, and
+/// holds `readPlan` in `frontend/src/plans.ts` to reading it.
 ///
 /// Written by hand because every value is one `read` accepts -- a date, a UUID, or one of the two
 /// enums -- and each of those is a plain scalar that needs no quoting.
