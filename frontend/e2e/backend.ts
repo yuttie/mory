@@ -2,7 +2,7 @@ import type { BrowserContext } from '@playwright/test';
 import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
-import { type TaskBody, changed as changedTask, composed as composedTask } from './task-changes';
+import { type TaskBody, changed as changedTask, composed as composedTask, unreadChange, unreadCreation } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
 // VITE_APP_API_URL of its own: `playwright.config.ts` hands this value to the dev
@@ -209,6 +209,11 @@ export async function mockBackend(
         }
         // A task changed as moried changes one: only what is named, of the version named.
         if (path === '/api/v2/task-changes' && request.method() === 'POST') {
+            const unread = unreadChange(request.postDataJSON());
+            if (unread !== undefined) {
+                await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
+                return;
+            }
             const { path: task, version, change } = request.postDataJSON() as { path: string; version?: string; change: TaskBody };
             const current = files.get(task);
             if (current === undefined) {
@@ -233,6 +238,11 @@ export async function mockBackend(
         }
         // Tasks made as moried makes them: all of them in one commit, or none where one is taken.
         if (path === '/api/v2/tasks' && request.method() === 'POST') {
+            const unread = unreadCreation(request.postDataJSON());
+            if (unread !== undefined) {
+                await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
+                return;
+            }
             const { tasks } = request.postDataJSON() as { tasks: { path: string; task: TaskBody }[] };
             const taken = tasks.find((task) => files.has(task.path));
             if (taken !== undefined) {

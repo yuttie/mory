@@ -320,11 +320,12 @@ export async function changeTask(
 }
 
 // Makes tasks, all of them in one commit or none, each at the path given: a task after another
-// may be under it. 409 says why they were refused.
+// may be under it. 409 says why they were refused. Each is sent as its path and its task alone,
+// whatever else a caller holds of it, since moried refuses the whole request over any other key.
 export async function createTasks(
     tasks: readonly { path: string; task: TaskChange }[],
 ): Promise<{ commit: string; tasks: TaskWritten[] }> {
-    const response = await getAxios().post('/v2/tasks', { tasks });
+    const response = await getAxios().post('/v2/tasks', { tasks: tasks.map(({ path, task }) => ({ path, task })) });
     return response.data;
 }
 

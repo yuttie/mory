@@ -10,7 +10,7 @@ const client = vi.hoisted(() => ({
 
 vi.mock('@/axios', () => ({ getAxios: () => client }));
 
-import { addNote, changePlans, deleteNote, deleteTask, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
+import { addNote, changePlans, createTasks, deleteNote, deleteTask, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
 import { getTask } from '@/api/task';
 
 // A path with the characters that end a URL's path early when they are not encoded.
@@ -80,6 +80,17 @@ describe('the requests for a note', () => {
         client.post.mockResolvedValueOnce({ data: { commit: 'c' } });
         await deleteTask('.tasks/a#1.md');
         expect(client.post).toHaveBeenLastCalledWith('/v2/task-deletions', { path: '.tasks/a#1.md' });
+    });
+
+    // moried reads each task of the request as its path and its task, and refuses the whole
+    // request over any other key: the quick add hands it the writes of an outline, which name
+    // their UUID and title besides.
+    it('asks for new tasks by each one\'s path and what it is to hold, and nothing else', async () => {
+        client.post.mockResolvedValueOnce({ data: { commit: 'c', tasks: [] } });
+        const task = { title: 'Step', status: { kind: 'todo' } } as const;
+        const write = { uuid: '00000000-0000-4000-8000-000000000001', path: '.tasks/00000000-0000-4000-8000-000000000001.md', title: 'Step', task };
+        await createTasks([write]);
+        expect(client.post).toHaveBeenLastCalledWith('/v2/tasks', { tasks: [{ path: write.path, task }] });
     });
 
     it('deletes a note by its encoded path', async () => {
