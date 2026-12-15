@@ -327,6 +327,8 @@ test('leaves a task as it was when it cannot be set down for the day and planned
     expect(repository.writes).toEqual([]);
 });
 
+// A colour may be a palette name, which CSS does not read, and a pale one: each is drawn as the
+// calendar draws it, with what is written on it in whichever of black and white stands out.
 test('draws events in their colours, written on legibly', async ({ context, page }) => {
     await page.clock.setFixedTime(MORNING);
     await mockBackend(context, {
