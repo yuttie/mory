@@ -4697,6 +4697,29 @@ fn commit_files_refuses_a_bad_name_alone() {
     assert_eq!(fixture.blob_at(commit, "note.md").as_deref(), Some("first\n"));
 }
 
+/// An upload makes no file in the task tree, as a save and a rename make none: the browser names
+/// a file by its base name, but the name is whatever the request says, and a task made of one
+/// would be a task nothing had checked.
+#[test]
+fn commit_files_makes_no_file_in_the_task_tree() {
+    use crate::models::Uploaded::{Refused, Written};
+    let fixture = write_fixture();
+
+    let files = vec![
+        (b".tasks/00000001-0000-4000-8000-000000000000.md".to_vec(), b"---\ntask:\n    status: done\n---\n# T\n".to_vec()),
+        (b".tasks/00000001-0000-4000-8000-000000000000/plot.png".to_vec(), b"png".to_vec()),
+        (b".tasksx.png".to_vec(), b"one".to_vec()),
+    ];
+    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files, None)
+        .expect("the upload should succeed");
+
+    assert!(matches!(outcomes.as_slice(), [Refused(_), Refused(_), Written]), "{outcomes:?}");
+    assert!(outcomes[0].reason().is_some_and(|reason| reason.contains("New task")), "{outcomes:?}");
+    let commit = commit.expect("one file was new, so there is a commit");
+    assert_eq!(fixture.blob_at(commit, ".tasks/00000001-0000-4000-8000-000000000000.md"), None);
+    assert_eq!(fixture.blob_at(commit, ".tasksx.png").as_deref(), Some("one"));
+}
+
 
 
 

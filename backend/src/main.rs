@@ -4377,7 +4377,8 @@ mod models {
     ///
     /// A note is held to `creation::held` as a save of a new one is: written with the time it is
     /// uploaded as its `created_at`, and refused where it carries one of its own, or frontmatter
-    /// that does not read. The rule is the note's, whatever door it came in by.
+    /// that does not read. The rule is the note's, whatever door it came in by. Nothing is made
+    /// in `.tasks/`, as a save makes nothing there (`task_moves::saving`).
     ///
     /// Paths are bytes because they come from a multipart filename, which git stores verbatim
     /// and which need not be UTF-8.
@@ -4394,6 +4395,12 @@ mod models {
             // One bad name refuses its own file, not the whole upload.
             if let Err(bad) = check_path(path) {
                 outcomes.push(Uploaded::Refused(format!("{bad}. Upload it under another name.")));
+                continue;
+            }
+            // The browser sends a base name, but a request names its file as it likes: nothing
+            // is made in the task tree by an upload either.
+            if let Err(refused) = crate::task_moves::saving(&String::from_utf8_lossy(path)) {
+                outcomes.push(Uploaded::Refused(refused.to_string()));
                 continue;
             }
             let outcome = match path_taken(&index, path) {

@@ -375,7 +375,7 @@ Markdown reads as something else. `create_task` takes what a new task can hold i
 the alarms and every field of a status included, and is the one tool that makes a task:
 `create_note` refuses a path under `.tasks/`, since a note there is a task and nothing it writes
 is checked as one, and for the same reason no save, the note view's or a tool's, makes a file
-there (`task_moves::saving`, in `commit_save`), and no rename, the note view's or `rename_note`,
+there (`task_moves::saving`, in `commit_save`), no upload does (the same, in `commit_files`), and no rename, the note view's or `rename_note`,
 brings a file into `.tasks/` from outside it (`task_moves::entering`); within it, a file named
 outside the convention is renamed into it to mend it. `update_note` still replaces a task whole,
 as the way to mend one the task tools refuse to edit, and the web app's note view still opens and
