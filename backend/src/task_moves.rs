@@ -191,6 +191,25 @@ pub fn entering(from: &str, to: &str) -> Result<(), Refused> {
     )))
 }
 
+/// Why a save does not make a file at `path`, where there is none, if it does not: nothing is made
+/// in `.tasks/` by a save, as nothing is brought into it by a rename (`entering`). Asked by
+/// `models::commit_save`, which the web app's note editor and every MCP tool that writes a note
+/// save through, and by `create_note` before anything is read.
+///
+/// A save writes whatever it is sent, so a task it made would be one none of the checks a task is
+/// made with had read. A file already there is still replaced by one: that is how a task the task
+/// tools refuse to edit is mended.
+pub fn saving(path: &str) -> Result<(), Refused> {
+    if !path.starts_with(TASKS_DIR) {
+        return Ok(());
+    }
+    Err(Refused(format!(
+        "{path:?} was not made: a file in {TASKS_DIR} is read as part of the task tree, and a task \
+         is made as one, which checks what it holds: with New task in the web app, or create_task. \
+         Make the task so, and copy into it what this was to hold.",
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
