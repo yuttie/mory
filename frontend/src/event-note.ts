@@ -104,7 +104,9 @@ function render(
             .join('\n'));
     }
 
-    // Same shape as `render()` in `task.ts`, so a note written here reads like one written there.
+    // Nested by four spaces, the house style moried's frontmatter editor writes where a note shows
+    // none of its own (`DEFAULT_INDENT` in `backend/src/mcp/frontmatter.rs`), so a note written here
+    // reads like a task moried made, and the event tools edit it in the same style.
     const frontmatter = '---\n' + stringifyQuotingIndented(metadata, { indent: 4 }) + '---\n';
     // On one line: a line break would end the heading there, and leave the rest to the body.
     const heading = `\n# ${asText(name).replace(/\s*[\r\n]+\s*/g, ' ')}\n`;
