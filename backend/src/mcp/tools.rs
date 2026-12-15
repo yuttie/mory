@@ -1565,6 +1565,10 @@ pub async fn rename_note(
             message,
         }),
         Ok(None) => Ok(tool_error(format!("No file at {from:?}, so nothing was renamed."))),
+        Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some() => {
+            tracing::info!("MCP rename_note refused {} -> {}: {:#}", from, to, e);
+            Ok(tool_error(e.to_string()))
+        },
         Err(e) => {
             tracing::error!("MCP rename_note failed for {} -> {}: {:?}", from, to, e);
             Ok(tool_error(format!("{from:?} could not be renamed: {e:#}")))

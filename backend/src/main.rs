@@ -3946,14 +3946,26 @@ mod models {
         commit_save(repo, path, content, message).map(Some)
     }
 
-    /// Move the blob at `from` to `to`, keeping its mode. `None` when `from` is not in HEAD, and a
+    /// Move the blob at `from` to `to`, keeping its mode: the one rename the web app's note view
+    /// and the `rename_note` tool both make. `None` when `from` is not in HEAD, and a
     /// `PathConflict` when anything but `from` itself is at `to` or above it.
+    ///
+    /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
+    /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
+    /// (`creation::moved`). Checked against HEAD under the lock the caller holds, as the commit is.
     pub(crate) fn commit_rename(
         repo: &Repository,
         from: &str,
         to: &str,
         message: &str,
     ) -> Result<Option<Oid>> {
+        check_path(to.as_bytes())?;
+        let (index, _) = head_index(repo)?;
+        if let Some(entry) = find_index_entry(&index, from) {
+            if let Ok(blob) = repo.find_blob(entry.id) {
+                crate::creation::moved(from, to, blob.content())?;
+            }
+        }
         commit_renames(repo, &[(from.to_owned(), to.to_owned())], message)
     }
 

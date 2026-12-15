@@ -3954,6 +3954,38 @@ fn commit_rename_lets_a_file_take_the_place_it_leaves() {
     assert_eq!(fixture.blob_at(commit, "dir").as_deref(), Some("other\n"));
 }
 
+/// A rename writes nothing, so it gives no note its `created_at`, and a file that was no note,
+/// such as a text file or a settings file under `.mory/`, holds whatever time it was saved with.
+/// Moved to a note's path, it would be a note carrying a time moried never gave it.
+#[test]
+fn commit_rename_makes_no_note_of_a_file_carrying_a_time() {
+    use crate::models::{commit_rename, commit_save};
+    let fixture = write_fixture();
+    let carried = "---\ncreated_at: 2001-01-01 00:00:00+09:00\n---\n\n# Backdated\n";
+    commit_save(&fixture.repo, "draft.txt", carried.as_bytes(), "Add").unwrap();
+    commit_save(&fixture.repo, ".mory/draft.md", carried.as_bytes(), "Add").unwrap();
+    let before = head_of(&fixture);
+
+    for (from, to) in [("draft.txt", "draft.md"), (".mory/draft.md", "draft.md"), ("draft.txt", "ideas/draft.markdown")] {
+        let refused = commit_rename(&fixture.repo, from, to, "Rename").expect_err("no note is made with that time");
+        let why = refused.downcast_ref::<crate::creation::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains("2001-01-01 00:00:00+09:00") && why.0.contains("Remove the key"), "{why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // Without the key it becomes a note without a time, as a note moried did not make is.
+    commit_save(&fixture.repo, "plain.txt", b"---\ntags: [a]\n---\n# Plain\n", "Add").unwrap();
+    let moved = commit_rename(&fixture.repo, "plain.txt", "plain.md", "Rename").unwrap().unwrap();
+    assert_eq!(fixture.blob_at(moved, "plain.md").as_deref(), Some("---\ntags: [a]\n---\n# Plain\n"));
+    // A note moves as it is, its time with it, and so does a file that stays no note.
+    let made = commit_save(&fixture.repo, "made.md", b"# Made\n", "Add").unwrap();
+    let text = fixture.blob_at(made, "made.md");
+    let moved = commit_rename(&fixture.repo, "made.md", "ideas/made.md", "Rename").unwrap().unwrap();
+    assert_eq!(fixture.blob_at(moved, "ideas/made.md"), text);
+    let moved = commit_rename(&fixture.repo, "draft.txt", "draft.yaml", "Rename").unwrap().unwrap();
+    assert_eq!(fixture.blob_at(moved, "draft.yaml").as_deref(), Some(carried));
+}
+
 /// A note moved with the notes under it is one commit, on top of the HEAD it started from.
 #[test]
 fn commit_renames_moves_every_file_in_one_commit() {

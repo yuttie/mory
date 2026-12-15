@@ -101,6 +101,29 @@ fn spelt(time: &Value) -> String {
     serde_yaml::to_string(time).map(|text| text.trim().to_owned()).unwrap_or_default()
 }
 
+/// Why the file at `from`, holding `content`, is not renamed to `to`, if it is not.
+///
+/// A rename writes nothing, so it gives a note no time and changes none, and a note moved to
+/// another note's path keeps what it holds. But a file that is no note, a text file or a setting
+/// under `.mory/`, holds whatever it was saved with, `created_at` included: made a note by a
+/// rename, it would be one carrying a time moried never gave it. So that rename is refused while
+/// the listing would read a time in it, rather than the file rewritten, which a rename is not.
+pub fn moved(from: &str, to: &str, content: &[u8]) -> Result<(), Refused> {
+    if applies(from) || !applies(to) {
+        return Ok(());
+    }
+    let Some(Ok(Said::Time(time))) = std::str::from_utf8(content).ok().map(said) else {
+        return Ok(());
+    };
+    Err(Refused(format!(
+        "{from:?} was not renamed: it carries `created_at: {}`, which moried did not give it, and \
+         at {to:?} it would be a note holding that time. moried gives a note its `created_at` only \
+         as it makes the note, and a rename makes nothing. Remove the key from {from:?} first, and \
+         then rename it.",
+        spelt(&time),
+    )))
+}
+
 /// The content to write at `path`, given `content` for it over `existing`, the file there now.
 ///
 /// A note being made is given the present time, and is refused if it carries a `created_at` of
@@ -320,6 +343,25 @@ mod tests {
             let why = held_text(path, &MADE.replace("14:05:12", "14:05:13"), Some(MADE)).unwrap_err();
             assert!(why.contains("It is `2026-10-04 14:05:12+09:00`"), "{path}: {why}");
         }
+    }
+
+    /// A rename writes nothing, so only one that would make a note holding a time it was not given
+    /// is refused: a note moved keeps its own, and a time the listing does not read is none.
+    #[test]
+    fn a_rename_makes_no_note_of_a_file_carrying_a_time() {
+        let why = moved("draft.txt", "draft.md", MADE.as_bytes()).unwrap_err().0;
+        assert!(why.contains("`created_at: 2026-10-04 14:05:12+09:00`") && why.contains("Remove the key"), "{why}");
+        assert!(moved(".mory/x.md", "x.MD", MADE.as_bytes()).is_err());
+        // Behind a fence the listing reads, the time is read as any other.
+        assert!(moved("draft.txt", "draft.md", format!("\u{feff}{MADE}").as_bytes()).is_err());
+
+        for (from, to) in [("n.md", "ideas/n.md"), ("n.md", "n.txt"), ("n.md", ".mory/n.md"), ("a.txt", "a.yaml")] {
+            assert!(moved(from, to, MADE.as_bytes()).is_ok(), "{from} to {to}");
+        }
+        for content in ["# Plain\n", "---\ntags: [a]\n---\n# Tagged\n", "---\ncreated_at:\n---\n# Empty\n", "---\ncreated_at: [\n---\n# Broken\n"] {
+            assert!(moved("draft.txt", "draft.md", content.as_bytes()).is_ok(), "{content:?}");
+        }
+        assert!(moved("draft.bin", "draft.md", b"\xff\xfe").is_ok());
     }
 
     /// Settings, templates and other files hold whatever they are given.
