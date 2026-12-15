@@ -599,7 +599,7 @@ import {
     mdiTrafficLightOutline,
 } from '@mdi/js';
 
-import { assessTask, type TaskAssessmentResponse } from '@/api';
+import { assessTask, type TaskAssessmentResponse, type TaskWritten } from '@/api';
 
 import { alarmProblems, sameTaskAlarms, taskAlarmsToWrite } from '@/alarms';
 import EditableViewer from '@/components/EditableViewer.vue';
@@ -710,9 +710,11 @@ const statusOptionRestricted = ref(true);
 // What the editor last gave its host to save, and whether the status was unlocked for it, for
 // `saved` to tell its own save from one an earlier editor gave.
 let emitted: { task: Task; unlocked: boolean } | null = null;
-// The ETag of the note the form counts from, which a save is checked against. Kept apart from the
-// task read, which after a save can be a change that landed since rather than the save itself.
+// The ETag of the note the form counts from, which a save is checked against, and that note, which
+// a save names what differs from. Kept apart from the task read, which after a save can be a change
+// that landed since rather than the save itself, or, where the read failed, the note before it.
 let formEtag: string | undefined;
+let formSource: string | undefined;
 // Kept across tasks and visits, as one way of working with notes rather than a property of a task.
 const notePanes = useLocalStorage<'viewer' | 'both' | 'editor'>('task-editor-note-panes', 'both');
 const lockScroll = useConfigValue('lock-scroll', false);
@@ -980,6 +982,7 @@ function resetFromTask(t?: Task | undefined | null): void {
     filledFrom = t ? props.taskPath : null;
     emitted = null;
     formEtag = t?.etag;
+    formSource = t?.source;
     Object.assign(form, formOf(t));
 
     // Automatically assess the task for existing tasks
@@ -995,22 +998,24 @@ function resetFromTask(t?: Task | undefined | null): void {
 // it saved; this one opened since, on the note as it was before the save landed, and its form
 // takes the saved note too, unless something has been typed into it.
 //
-// The form counts from the note its own save wrote, by the ETag the save gave, whatever the read
-// then finds: a change landing between the two is refused by the next save rather than put back,
-// and a read that fails leaves the next save to go ahead. A form left on another editor's save
-// keeps counting from the note before it.
-async function saved(written: Task, writtenEtag?: string): Promise<void> {
+// The form counts from the note its own save wrote, as moried gave it back, whatever the read then
+// finds: a change landing between the two is refused by the next save rather than put back, and a
+// read that fails leaves the next save to go ahead, naming what differs from the note written. A
+// form left on another editor's save keeps counting from the note before it.
+async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
     const own = emitted?.task === written ? emitted : null;
     emitted = null;
     const base = initialForm.value;
-    if (own && writtenEtag !== undefined) {
-        formEtag = writtenEtag;
+    if (own && writtenNote !== undefined) {
+        formEtag = writtenNote.version;
+        formSource = writtenNote.content;
     }
     if (!(await reread())) {
         return;
     }
-    if (own && writtenEtag === undefined) {
+    if (own && writtenNote === undefined) {
         formEtag = task.value?.etag;
+        formSource = task.value?.source;
     }
     // As the save would read the form: a blank it trims away is no change.
     if (own ? differs(formOf(taskOf(written)), formOf(written)) : differs(form, base)) {
@@ -1022,6 +1027,7 @@ async function saved(written: Task, writtenEtag?: string): Promise<void> {
     }
     Object.assign(form, formOf(task.value));
     formEtag = task.value?.etag;
+    formSource = task.value?.source;
 }
 
 function onBeforeunload(e: any) {
@@ -1078,11 +1084,11 @@ async function onSave(): Promise<void> {
     emit('save', emitted.task);
 }
 
-// The task the form holds, written over the note `base` was read from.
+// The task the form holds, as a change of the note it counts from.
 function taskOf(base: Task | null | undefined): Task {
     const alarms = taskAlarmsToWrite(form);
     return {
-        source: base?.source,
+        source: formSource,
         etag: formEtag,
         created_at: base?.created_at,
         uuid: uuid.value,

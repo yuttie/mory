@@ -515,6 +515,34 @@ test('saves again after a save it could not read back', async ({ context, page }
     expect(repository.writes[1].content).toContain('# First step, again\n');
 });
 
+// moried edits the note in place, from what the save names, so the next save names what differs
+// from the note the last one wrote, not from the one opened: a field set back as it was opened is
+// a change of the note that save left.
+test('saves a field set back as it was opened after a save it could not read back', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    let written = false;
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        written ||= route.request().method() === 'POST';
+        await route.fallback();
+    });
+    await page.route(`${API_URL}v2/files/**`, (route) => written && route.request().method() === 'GET' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect(page.getByText('Saved "First step", but could not read it again')).toBeVisible();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+
+    await title(page).fill('Step');
+    await dialog(page).locator('.cm-content').click();
+    await page.keyboard.type('Ask for the figures.');
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(2);
+    expect(repository.writes[1].content).toContain('# Step\n');
+    expect(repository.writes[1].content).toContain('Ask for the figures.');
+});
+
 // Opened by its address, the dialog has no button of its own for Vuetify to give focus back to.
 test('gives focus back to the task it was opened from once closed', async ({ context, page }) => {
     await mockBackend(context, NOTES);
