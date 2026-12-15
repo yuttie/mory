@@ -10,8 +10,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::mcp::task_tools::{
-    changed, create_tasks, CreateTaskArgs, Importance, NotCreated, SetTaskDatesArgs, StatusGiven,
-    UpdateTaskArgs,
+    changed, create_tasks, task_path, CreateTaskArgs, Importance, NotCreated, SetTaskDatesArgs,
+    StatusGiven, UpdateTaskArgs,
 };
 use crate::models::AppState;
 
@@ -185,18 +185,17 @@ pub enum Refusal {
     Failed(anyhow::Error),
 }
 
-/// Changes the task at `path` as `body` asks, if it is still at `version`, or as it stands for
-/// `None`. The commit is `None` for a task that already says all of it.
-pub async fn change(
-    state: &AppState,
+/// What `change` makes of the blob `found` at `path`: the version it was read at, its text, and
+/// the text `body` leaves, or why there is nothing to change.
+fn edit(
     path: &str,
+    found: Option<(git2::Oid, Vec<u8>)>,
     version: Option<&str>,
     body: &TaskBody,
-) -> Result<(Option<git2::Oid>, Written), Refusal> {
-    if !crate::tasks::in_task_tree(path) {
-        return Err(Refusal::Refused(format!("{path} is not in the task tree.")));
-    }
-    let Some((oid, bytes)) = crate::find_entry_blob(state, path).await else {
+) -> Result<(String, String, String), Refusal> {
+    // As the tools hold one: in the task tree, and a note rather than any other file there.
+    task_path(path.to_owned()).map_err(Refusal::Refused)?;
+    let Some((oid, bytes)) = found else {
         return Err(Refusal::Missing);
     };
     let read = format!("\"{oid}\"");
@@ -206,6 +205,18 @@ pub async fn change(
     let text = String::from_utf8(bytes)
         .map_err(|_| Refusal::Refused(format!("{path} is not UTF-8 text, so it holds no task to change.")))?;
     let edited = body.applied(&text).map_err(Refusal::Refused)?;
+    Ok((read, text, edited))
+}
+
+/// Changes the task at `path` as `body` asks, if it is still at `version`, or as it stands for
+/// `None`. The commit is `None` for a task that already says all of it.
+pub async fn change(
+    state: &AppState,
+    path: &str,
+    version: Option<&str>,
+    body: &TaskBody,
+) -> Result<(Option<git2::Oid>, Written), Refusal> {
+    let (read, text, edited) = edit(path, crate::find_entry_blob(state, path).await, version, body)?;
     if edited == text {
         return Ok((None, Written { path: path.to_owned(), version: read, content: text }));
     }
@@ -315,6 +326,25 @@ mod tests {
         assert!(refused(serde_json::json!({"title": " "})).starts_with("A task needs a title"));
         assert!(serde_json::from_value::<TaskBody>(serde_json::json!({"urgency": 3})).is_err());
         assert!(serde_json::from_value::<TaskBody>(serde_json::json!({"importance": "urgent"})).is_err());
+    }
+
+    /// The tree takes a file of any type named for it, as `update_task` says, but a task is a note:
+    /// a board's change of status to an SVG there would put frontmatter above the image.
+    #[test]
+    fn only_a_note_is_changed_as_a_task() {
+        let todo = body(serde_json::json!({"status": {"kind": "todo"}}));
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n".to_vec();
+        let found = |bytes: &[u8]| Some((git2::Oid::hash_object(git2::ObjectType::Blob, bytes).unwrap(), bytes.to_vec()));
+        let uuid = "00000001-0000-4000-8000-000000000000";
+        for path in [format!(".tasks/{uuid}.svg"), format!(".tasks/{uuid}")] {
+            let refused = edit(&path, found(&svg), None, &todo);
+            assert!(matches!(&refused, Err(Refusal::Refused(why)) if why.contains("not a note")), "{path}: {refused:?}");
+        }
+        assert!(matches!(edit("notes/a.md", found(b"# T\n"), None, &todo), Err(Refusal::Refused(_))));
+        let (_, _, edited) = edit(&format!(".tasks/{uuid}.md"), found(b"# T\n"), None, &todo).unwrap();
+        assert!(edited.contains("kind: todo"));
+        assert!(matches!(edit(&format!(".tasks/{uuid}.md"), None, None, &todo), Err(Refusal::Missing)));
+        assert!(matches!(edit(&format!(".tasks/{uuid}.md"), found(b"# T\n"), Some("\"0\""), &todo), Err(Refusal::Stale)));
     }
 
     #[test]
