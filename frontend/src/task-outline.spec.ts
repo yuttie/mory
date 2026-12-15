@@ -1,8 +1,12 @@
+import Ajv from 'ajv';
 import { describe, expect, it } from 'vitest';
 
+import metadataSchema from '@/metadata-schema.json';
 
+import { estimateMinutes } from '@/estimate';
+import type { TaskChange } from '@/task';
 import { type OutlineTask, countTasks, parseOutline, writesOf } from '@/task-outline';
-import { taskInstant } from '@/urgency';
+import { isWrittenTaskDate, leadTimeDays, taskInstant } from '@/urgency';
 
 // moried's zone, which a time typed without an offset is in.
 const ZONE = 'Asia/Tokyo';
@@ -267,6 +271,24 @@ describe('writesOf', () => {
             ['title', 'status'],
             ['title', 'status'],
         ]);
+        // Each value as moried takes it, and the note it would write as the schema does: one it
+        // refused would refuse the whole outline.
+        const validate = new Ajv().compile(metadataSchema);
+        for (const { title, task } of writes) {
+            const { status, tags, importance, lead_time, estimate, available_from, due_by, deadline } = task as Required<TaskChange>;
+            for (const date of [available_from, due_by, deadline, (status as { completed_at?: string }).completed_at]) {
+                expect(date === undefined || isWrittenTaskDate(date), `${title}: ${date}`).toBe(true);
+            }
+            expect(lead_time === undefined || leadTimeDays(lead_time) !== undefined, `${title}: ${lead_time}`).toBe(true);
+            expect(estimate === undefined || estimateMinutes(estimate) !== undefined, `${title}: ${estimate}`).toBe(true);
+            const metadata = {
+                created_at: '2026-10-04 14:05:12+09:00',
+                ...(tags === undefined ? {} : { tags }),
+                task: Object.fromEntries(Object.entries({ status, importance, lead_time, estimate, available_from, due_by, deadline })
+                    .filter(([, value]) => value !== undefined)),
+            };
+            expect(validate(metadata), `${title}: ${JSON.stringify(validate.errors)}`).toBe(true);
+        }
     });
 
     it('marks a task done when it is written', () => {
