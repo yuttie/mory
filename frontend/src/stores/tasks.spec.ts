@@ -639,6 +639,16 @@ describe('createAll', () => {
         await store.createAll([]);
         expect(apiMocks.createTasks).not.toHaveBeenCalled();
     });
+
+    // Only the listing failed to follow. Taken for a failure to make them, the quick add offered
+    // the outline again, and adding it made every task a second time.
+    it('says they were made when the listing cannot be refreshed', async () => {
+        const { store, SavedUnlisted } = await storeWith([]);
+        apiMocks.getEntries.mockRejectedValue(new Error('offline'));
+
+        await expect(store.createAll([make(`.tasks/${uuid(1)}.md`)])).rejects.toBeInstanceOf(SavedUnlisted);
+        expect(apiMocks.createTasks).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('setStatus', () => {

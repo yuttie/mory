@@ -243,7 +243,7 @@ import { statusColor } from '@/status-color';
 import { statusIcon } from '@/status-icon';
 import { isTasksRoute, listViewModeOf, taskRoute, tasksRoute, treeViewOf } from '@/task-route';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
-import { useTasksStore } from '@/stores/tasks';
+import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
 
 const EXAMPLE = [
@@ -391,14 +391,19 @@ async function add(): Promise<void> {
     const writes = writesOf(outline.value.tasks, (id) => tasks.pathUnder(placedUnder.value, id));
     saving.value = true;
     errorText.value = '';
+    let unlisted: SavedUnlisted | null = null;
     try {
         // moried makes them all in one commit or makes none, so a failure leaves the outline as
         // it is, to be tried again whole.
         await tasks.createAll(writes);
     }
     catch (e) {
-        errorText.value = `Could not add ${writes.length === 1 ? `"${writes[0].title}"` : `the ${writes.length} tasks`}: ${e instanceof Error ? e.message : String(e)}`;
-        return;
+        if (!(e instanceof SavedUnlisted)) {
+            errorText.value = `Could not add ${writes.length === 1 ? `"${writes[0].title}"` : `the ${writes.length} tasks`}: ${e instanceof Error ? e.message : String(e)}`;
+            return;
+        }
+        // Made all the same, so they are not offered to be made again.
+        unlisted = e;
     }
     finally {
         saving.value = false;
@@ -412,7 +417,8 @@ async function add(): Promise<void> {
     createdRoute.value = placedUnder.value === null
         ? taskRoute(writes[0].uuid, undefined, view)
         : tasksRoute(placedUnder.value, viewMode, { view });
-    successText.value = writes.length === 1 ? `Added "${writes[0].title}".` : `Added ${writes.length} tasks.`;
+    const added = writes.length === 1 ? `Added "${writes[0].title}"` : `Added ${writes.length} tasks`;
+    successText.value = unlisted === null ? `${added}.` : `${added}, but ${unlisted.message}`;
     successMessage.value = true;
     isOpen.value = false;
 }
