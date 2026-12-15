@@ -26,8 +26,12 @@ impl std::error::Error for Refused {}
 /// Whether the file at `path` is a note, which carries a creation time: Markdown, and not one of
 /// the files under `.mory/`, which are settings even when written as Markdown, as the task
 /// assessment's prompt is.
+///
+/// Markdown by its type, as the web app opens a note and `note_moves` takes one, so `.markdown`
+/// and `.MD` as well as `.md`: a note under either that kept a time sent with it would be one made
+/// through moried with whatever time its author chose.
 pub fn applies(path: &str) -> bool {
-    path.ends_with(".md") && !path.starts_with(".mory/")
+    crate::guess_mime_from_path(path) == "text/markdown" && !path.starts_with(".mory/")
 }
 
 /// What a note says of when it was made.
@@ -255,6 +259,20 @@ mod tests {
         }
         assert_eq!(held(".x.md", b"\xff\xfe", Some(MADE.as_bytes())).unwrap().as_ref(), b"\xff\xfe");
         assert_eq!(held("n.md", MADE.as_bytes(), Some(b"\xff\xfe")).unwrap().as_ref(), MADE.as_bytes());
+    }
+
+    /// A note is what the web app opens as one, and what moried's other code takes for one: a file
+    /// of the type `text/markdown`, whichever extension gives it that.
+    #[test]
+    fn a_note_by_any_markdown_extension_is_held_to_it() {
+        for path in ["ideas/draft.markdown", "Draft.MD", "notes/x.Markdown"] {
+            assert_eq!(crate::guess_mime_from_path(path), "text/markdown", "{path}");
+            assert!(applies(path), "{path}");
+            let why = held_text(path, MADE, None).unwrap_err();
+            assert!(why.contains("given its `created_at` by moried"), "{path}: {why}");
+            let why = held_text(path, &MADE.replace("14:05:12", "14:05:13"), Some(MADE)).unwrap_err();
+            assert!(why.contains("It is `2026-10-04 14:05:12+09:00`"), "{path}: {why}");
+        }
     }
 
     /// Settings, templates and other files hold whatever they are given.
