@@ -443,8 +443,9 @@ impl Mory {
         description = "Delete a task and commit the deletion. Requires the notes:write \
                        scope.\n\nThis is how a task is deleted, as the web app deletes one. A \
                        task that still has subtasks, or any other file in the directory named \
-                       by its UUID, is refused: delete them first, or move them elsewhere with \
-                       move_task. The day plans that name it are left as they are, as the \
+                       by its UUID, is refused: delete each first, or move it elsewhere -- a \
+                       subtask with delete_task or move_task, any other file with delete_note or \
+                       rename_note, as neither task tool takes a file that is no task. The day plans that name it are left as they are, as the \
                        record of what was planned, and list_plan reports the task as unknown \
                        from then on. A task that is over is usually better completed or \
                        cancelled, with complete_task or cancel_task, than deleted: it then \
