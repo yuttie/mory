@@ -540,15 +540,15 @@ describe('save over a note', () => {
         isAxiosError: true,
         response: { status: 412 },
     });
-    const written = (version: string) => ({ commit: 'c', task: { path: '', version, content: '' } });
+    const written = (version: string) => ({ commit: 'c', task: { path: `.tasks/${uuid(3)}.md`, version, content: `---\ntask:\n    status:\n        kind: todo\n---\n\n# Written ${version}\n` } });
 
     it('asks only for what the editor changed, of the note it was read from', async () => {
         const { store } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
         apiMocks.changeTask.mockResolvedValueOnce(written('"as-written"'));
 
-        // The version it left, for the editor's next save to count from.
-        await expect(store.save(read(uuid(3)), path)).resolves.toBe('"as-written"');
+        // The note it left, as moried wrote it, for the editor's next save to count from.
+        await expect(store.save(read(uuid(3)), path)).resolves.toEqual(written('"as-written"').task);
 
         // The note reads as "Alpha", a to-do without tags: only the title differs.
         expect(apiMocks.changeTask).toHaveBeenCalledWith(path, '"as-read"', { title: 'Written' });
@@ -561,7 +561,7 @@ describe('save over a note', () => {
         const path = `.tasks/${uuid(3)}.md`;
         apiMocks.changeTask.mockResolvedValueOnce({ commit: null, task: { path, version: '"as-read"', content: '' } });
 
-        await expect(store.save({ ...read(uuid(3)), title: 'Alpha' }, path)).resolves.toBe('"as-read"');
+        await expect(store.save({ ...read(uuid(3)), title: 'Alpha' }, path)).resolves.toMatchObject({ version: '"as-read"' });
 
         expect(apiMocks.changeTask).toHaveBeenCalledWith(path, '"as-read"', {});
     });
@@ -602,7 +602,7 @@ describe('save over a note', () => {
         const saving = store.save(read(uuid(3)), `.tasks/${uuid(3)}.md`);
 
         await expect(saving).rejects.toBeInstanceOf(SavedUnlisted);
-        await expect(saving).rejects.toMatchObject({ written: '"as-written"' });
+        await expect(saving).rejects.toMatchObject({ written: written('"as-written"').task });
     });
 });
 

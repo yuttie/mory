@@ -493,6 +493,7 @@ import {
 } from '@/task-route';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
+import type { TaskWritten } from '@/api';
 
 import { type UUID, type Status, type StatusKind, type Task, STATUS_KINDS, STATUS_LABEL } from '@/task';
 import axios from 'axios';
@@ -1332,7 +1333,7 @@ async function onEditedTaskSave(task: Task) {
         return;
     }
     saving.value = true;
-    let written: string | undefined;
+    let written: TaskWritten | undefined;
     try {
         // The forest is derived from the file listing, so there is nothing to update by hand:
         // saving waits until the write is visible in the listing, and the tree follows from that.

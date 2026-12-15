@@ -5,7 +5,7 @@ import { onScopeDispose, ref, computed } from 'vue';
 import { defineStore } from 'pinia';
 import axios from 'axios';
 
-import { refusalOf, type UUID } from '@/api';
+import { type TaskWritten, refusalOf, type UUID } from '@/api';
 import {
     ancestors,
     childNodes,
@@ -42,9 +42,9 @@ import { tagsOf } from '@/tags';
 
 // A save that landed, though the listing could not be brought to show it. No failed save: one tried
 // again would be checked against the version read before it, find this one there, and be refused
-// as a change made elsewhere. `written` is the ETag the save left, as `save` resolves to.
+// as a change made elsewhere. `written` is the note the save left, as `save` resolves to.
 export class SavedUnlisted extends Error {
-    constructor(readonly written: string | undefined, cause: unknown) {
+    constructor(readonly written: TaskWritten | undefined, cause: unknown) {
         super(
             `the task list could not be refreshed: ${cause instanceof Error ? cause.message : String(cause)}`,
             { cause },
@@ -223,13 +223,14 @@ export const useTasksStore = defineStore('tasks', () => {
         return why === undefined ? error : new Error(why, { cause: error });
     }
 
-    // Resolves to the version of the note it left, for the editor's next save to be made of.
-    // Rejects with `SavedUnlisted` when it wrote, but the listing could not be refreshed.
+    // Resolves to the note it left, as moried wrote it, and its version: the editor's next save is
+    // made of that, and names what differs from it. Rejects with `SavedUnlisted` when it wrote, but
+    // the listing could not be refreshed.
     //
     // moried writes the note: a new task whole, and of one read from a note only what the editor
     // changed (`changeOf`), in place, so a save cannot rewrite what the reader did not touch.
-    async function save(task: Task, path: string): Promise<string | undefined> {
-        let written: string | undefined;
+    async function save(task: Task, path: string): Promise<TaskWritten | undefined> {
+        let written: TaskWritten | undefined;
         // Only over the note it was read from. The editor stays open after a save, so the note can
         // move on while it is -- completed through MCP, its dates set on another device -- and
         // changing that note as the form reads would undo it unannounced. A note read without a
@@ -239,12 +240,12 @@ export const useTasksStore = defineStore('tasks', () => {
         try {
             if (task.source === undefined) {
                 const created = await files.createTasks([{ path, task: changeOf(undefined, task) }]);
-                written = created.tasks[0]?.version;
+                written = created.tasks[0];
             }
             else {
                 const before = await taskOfNote(path, task.source, task.etag);
                 const changed = await files.changeTask(path, task.etag ?? 'absent', changeOf(before, task));
-                written = changed.task.version;
+                written = changed.task;
             }
         }
         catch (error) {
