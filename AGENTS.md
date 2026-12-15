@@ -341,7 +341,10 @@ below, spelt as every reader of one takes it -- no fraction of a second, which t
 alarms draw nowhere, no year before 1000, since they or the task editor's date field read one before
 100 in the 1900s and the calendar draws a bare date in the rest nowhere, and no white space around
 it, which hides a bare date from the calendar or makes it midnight in that field; the task editor
-holds a date changed in it to its twin, `isWrittenTaskDate`, the same way. `urgency::instant`,
+holds a date changed in it to its twin, `isWrittenTaskDate`, the same way. A status the editor
+sends whole, as it does when any field of it changes, keeps a date the note's status of that kind
+already holds, spelt as the note spells it, rather than refusing an edit of its other fields over
+a time the reader did not touch (`status_changes` in `mcp/task_tools.rs`). `urgency::instant`,
 which urgency is worked out with, reads one written without an offset too, in moried's zone, as
 `taskInstant` does, and those other spellings as well.
 An event's `end` may also be a time of day or a duration, as `normalizeEndTime` reads one. An

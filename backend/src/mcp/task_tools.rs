@@ -158,16 +158,34 @@ fn check_status_fields(args: &UpdateTaskArgs, kind: Option<&str>) -> Result<(), 
 /// and replacing the mapping wholesale does that while leaving `status:` where the author put it
 /// among its siblings.
 ///
-/// Setting the kind the task already has changes only what `args` gives, and keeps the rest of
-/// `current`: completing a done task again must not move its `completed_at` to now and drop its
-/// `completion_note`, which is the record of when and how it was done.
-fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml::Mapping>) -> Result<Vec<Change>, String> {
+/// Given `Merged`, setting the kind the task already has changes only what `args` gives, and
+/// keeps the rest of `current`, the note's status: completing a done task again must not move its
+/// `completed_at` to now and drop its `completion_note`, which is the record of when and how it
+/// was done.
+///
+/// Given `Whole`, a date the note's status of the same kind already holds, spelt as it holds it,
+/// is kept as written rather than checked: the web app's editor sends every field of a status
+/// when one of them changes, and many older notes write a time without an offset, which every
+/// reader takes and no tool writes, so a change to a `completion_note` would otherwise be refused
+/// for a `completed_at` the reader did not touch. A date that differs, or any under another kind,
+/// is new, and checked as a tool's is.
+fn status_changes(
+    args: &UpdateTaskArgs,
+    kind: &str,
+    current: Option<&serde_yaml::Mapping>,
+    given: StatusGiven,
+) -> Result<Vec<Change>, String> {
     if !STATUS_KINDS.contains(&kind) {
         return Err(format!(
             "{kind:?} is not a task status. Use one of: {}.",
             STATUS_KINDS.join(", "),
         ));
     }
+    let same_kind = current.filter(|current| current.get("kind").and_then(Value::as_str) == Some(kind));
+    let held = |key: &str, value: &str| {
+        given == StatusGiven::Whole
+            && same_kind.and_then(|current| current.get(key)).and_then(Value::as_str) == Some(value)
+    };
     for (key, value) in [
         ("completed_at", &args.completed_at),
         ("canceled_at", &args.canceled_at),
@@ -177,14 +195,16 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
     ] {
         // Blank removes an optional one, below, and is refused for the two a status requires.
         if let Some(value) = value.as_deref().filter(|value| !value.trim().is_empty()) {
-            validate_task_date(key, value)?;
+            if !held(key, value) {
+                validate_task_date(key, value)?;
+            }
         }
     }
 
     // Insertion order is the order these appear in the file, so `kind` leads.
     let mut status = serde_yaml::Mapping::new();
     status.insert("kind".into(), kind.into());
-    if let Some(current) = current.filter(|current| current.get("kind").and_then(Value::as_str) == Some(kind)) {
+    if let Some(current) = same_kind.filter(|_| given == StatusGiven::Merged) {
         status.extend(current.iter().map(|(key, value)| (key.clone(), value.clone())));
     }
     // The web app's task editor refuses to save a status whose required field is blank
@@ -389,11 +409,8 @@ pub fn changed(
     let mut changes = measure_changes(update)?;
     if let Some(kind) = update.status.as_deref() {
         let current = frontmatter::value(text);
-        let current = current
-            .as_ref()
-            .and_then(|root| root.get("task")?.get("status")?.as_mapping())
-            .filter(|_| given == StatusGiven::Merged);
-        changes.extend(status_changes(update, kind, current)?);
+        let current = current.as_ref().and_then(|root| root.get("task")?.get("status")?.as_mapping());
+        changes.extend(status_changes(update, kind, current, given)?);
     }
     if let Some(tags) = &update.tags {
         changes.push(Change::set(&["tags"], tag_list(tags)?));
@@ -942,7 +959,9 @@ pub fn composed(args: &CreateTaskArgs) -> Result<String, String> {
     check_status_fields(&update, update.status.as_deref())?;
     let mut changes = measure_changes(&update)?;
     changes.push(Change::set(&["created_at"], now_local()));
-    changes.extend(status_changes(&update, update.status.as_deref().unwrap_or(NEW_TASK_STATUS), None)?);
+    let kind = update.status.as_deref().unwrap_or(NEW_TASK_STATUS);
+    // A new task has no status of its own to keep.
+    changes.extend(status_changes(&update, kind, None, StatusGiven::Merged)?);
     if let Some(tags) = &args.tags {
         changes.push(Change::set(&["tags"], tag_list(tags)?));
     }
@@ -1261,7 +1280,7 @@ mod tests {
     /// `waiting` to `todo` carrying its old `waiting_for` is not a valid task.
     #[test]
     fn changing_status_takes_the_old_status_keys_with_it() {
-        let changes = status_changes(&args("t.md"), "todo", None).expect("todo needs nothing");
+        let changes = status_changes(&args("t.md"), "todo", None, StatusGiven::Merged).expect("todo needs nothing");
         let edited = apply(TASK, &changes);
         assert!(edited.contains("        kind: todo\n"), "{edited}");
         assert!(!edited.contains("waiting_for"), "{edited}");
@@ -1280,15 +1299,15 @@ mod tests {
             ("on_hold", "hold_reason"),
             ("canceled", "cancel_reason"),
         ] {
-            let error = status_changes(&args("t.md"), kind, None)
+            let error = status_changes(&args("t.md"), kind, None, StatusGiven::Merged)
                 .expect_err("{kind} should require its companion");
             assert!(error.contains(wanted), "{kind}: {error}");
         }
         // And the three that need nothing.
-        assert!(status_changes(&args("t.md"), "backlog", None).is_ok());
-        assert!(status_changes(&args("t.md"), "todo", None).is_ok());
-        assert!(status_changes(&args("t.md"), "in_progress", None).is_ok());
-        assert!(status_changes(&args("t.md"), "procrastinating", None).is_err());
+        assert!(status_changes(&args("t.md"), "backlog", None, StatusGiven::Merged).is_ok());
+        assert!(status_changes(&args("t.md"), "todo", None, StatusGiven::Merged).is_ok());
+        assert!(status_changes(&args("t.md"), "in_progress", None, StatusGiven::Merged).is_ok());
+        assert!(status_changes(&args("t.md"), "procrastinating", None, StatusGiven::Merged).is_err());
     }
 
     /// The task editor will not save a status whose required field is blank, so neither given
@@ -1301,15 +1320,15 @@ mod tests {
             ("on_hold", UpdateTaskArgs { hold_reason: Some("\t".into()), ..args("t.md") }),
             ("canceled", UpdateTaskArgs { cancel_reason: Some(String::new()), ..args("t.md") }),
         ] {
-            let error = status_changes(&blank, kind, None).expect_err(kind);
+            let error = status_changes(&blank, kind, None, StatusGiven::Merged).expect_err(kind);
             assert!(error.contains("blank"), "{kind}: {error}");
         }
         let waiting = "---\ntask:\n    status:\n        kind: waiting\n        waiting_for: ''\n---\n";
         let current = frontmatter::value(waiting).unwrap()["task"]["status"].as_mapping().cloned();
-        let error = status_changes(&args("t.md"), "waiting", current.as_ref()).expect_err("kept blank");
+        let error = status_changes(&args("t.md"), "waiting", current.as_ref(), StatusGiven::Merged).expect_err("kept blank");
         assert!(error.contains("waiting_for"), "{error}");
         let given = UpdateTaskArgs { waiting_for: Some("the parts".into()), ..args("t.md") };
-        assert!(status_changes(&given, "waiting", current.as_ref()).is_ok());
+        assert!(status_changes(&given, "waiting", current.as_ref(), StatusGiven::Merged).is_ok());
     }
 
     /// Completing a done task again, or cancelling a canceled one, keeps the record of when and
@@ -1318,18 +1337,18 @@ mod tests {
     fn setting_the_status_a_task_has_keeps_its_record() {
         let done = "---\ntask:\n    status:\n        kind: done\n        completed_at: 2020-01-01 10:00:00+09:00\n        completion_note: shipped\n---\n";
         let current = |text: &str| frontmatter::value(text).unwrap()["task"]["status"].as_mapping().cloned();
-        let again = status_changes(&args("t.md"), "done", current(done).as_ref()).expect("done again");
+        let again = status_changes(&args("t.md"), "done", current(done).as_ref(), StatusGiven::Merged).expect("done again");
         assert_eq!(apply(done, &again), done, "nothing to change");
         let noted = UpdateTaskArgs { completion_note: Some("shipped twice".into()), ..args("t.md") };
-        let edited = apply(done, &status_changes(&noted, "done", current(done).as_ref()).unwrap());
+        let edited = apply(done, &status_changes(&noted, "done", current(done).as_ref(), StatusGiven::Merged).unwrap());
         assert_eq!(edited, done.replace("note: shipped", "note: shipped twice"));
 
         let canceled = "---\ntask:\n    status:\n        kind: canceled\n        canceled_at: 2020-01-01\n        cancel_reason: moot\n---\n";
-        assert!(status_changes(&args("t.md"), "canceled", current(canceled).as_ref()).is_ok(), "the reason is kept");
+        assert!(status_changes(&args("t.md"), "canceled", current(canceled).as_ref(), StatusGiven::Merged).is_ok(), "the reason is kept");
         let at = UpdateTaskArgs { canceled_at: Some("2020-01-02".into()), ..args("t.md") };
-        assert_eq!(apply(canceled, &status_changes(&at, "canceled", current(canceled).as_ref()).unwrap()), canceled.replace("2020-01-01", "2020-01-02"));
+        assert_eq!(apply(canceled, &status_changes(&at, "canceled", current(canceled).as_ref(), StatusGiven::Merged).unwrap()), canceled.replace("2020-01-01", "2020-01-02"));
         // Another kind still starts afresh.
-        let reopened = apply(done, &status_changes(&args("t.md"), "todo", current(done).as_ref()).unwrap());
+        let reopened = apply(done, &status_changes(&args("t.md"), "todo", current(done).as_ref(), StatusGiven::Merged).unwrap());
         assert!(!reopened.contains("completed_at"), "{reopened}");
     }
 
@@ -1353,15 +1372,15 @@ mod tests {
             ("waiting", UpdateTaskArgs { waiting_for: Some("a reply".into()), follow_up_at: Some("next week".into()), ..args("t.md") }),
             ("on_hold", UpdateTaskArgs { hold_reason: Some("later".into()), review_at: Some("soon".into()), ..args("t.md") }),
         ] {
-            assert!(status_changes(&bad, kind, None).is_err(), "{kind}");
+            assert!(status_changes(&bad, kind, None, StatusGiven::Merged).is_err(), "{kind}");
         }
         let good = UpdateTaskArgs { waiting_for: Some("a reply".into()), expected_by: Some("2026-03-15".into()), follow_up_at: Some("2026-03-16 09:00:00+09:00".into()), ..args("t.md") };
-        assert!(status_changes(&good, "waiting", None).is_ok());
+        assert!(status_changes(&good, "waiting", None, StatusGiven::Merged).is_ok());
     }
 
     #[test]
     fn done_and_canceled_stamp_themselves_when_no_time_is_given() {
-        let changes = status_changes(&args("t.md"), "done", None).expect("done defaults its time");
+        let changes = status_changes(&args("t.md"), "done", None, StatusGiven::Merged).expect("done defaults its time");
         let edited = apply(TASK, &changes);
         let stamped = edited
             .lines()

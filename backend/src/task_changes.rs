@@ -328,6 +328,44 @@ mod tests {
         assert!(serde_json::from_value::<TaskBody>(serde_json::json!({"importance": "urgent"})).is_err());
     }
 
+    /// Many older notes write a time without an offset, which every reader takes and no tool
+    /// writes. The editor sends a status whole when any field of it changes, so such a time comes
+    /// back with an edit of the note it was read from: it is kept as written, not refused for a
+    /// spelling the reader did not touch.
+    #[test]
+    fn a_status_keeps_what_it_held_as_written() {
+        const DONE: &str = "---\ntask:\n    status:\n        kind: done\n        completed_at: 2024-03-01 10:00\n---\n\n# Done\n";
+        let note = |completed_at: &str| serde_json::json!({
+            "status": {"kind": "done", "completed_at": completed_at, "completion_note": "Shipped."},
+        });
+        let noted = body(note("2024-03-01 10:00")).applied(DONE).unwrap();
+        assert_eq!(noted, DONE.replace("10:00\n", "10:00\n        completion_note: Shipped.\n"));
+        let flow = "---\ntask:\n    status: {kind: done, completed_at: 2024-03-01 10:00}\n---\n\n# Done\n";
+        // A status set whole is laid out as a block, whatever it was, but the time is as written.
+        let noted = body(note("2024-03-01 10:00")).applied(flow).unwrap();
+        assert!(noted.contains("        completed_at: 2024-03-01 10:00\n"), "{noted}");
+
+        // A time the reader changed is theirs, and checked as a tool's is; so is one under another
+        // kind, or under another key, though the note holds the same text elsewhere.
+        assert!(body(note("2024-03-01 11:00")).applied(DONE).unwrap_err().starts_with("completed_at"));
+        let canceled = serde_json::json!({
+            "status": {"kind": "canceled", "canceled_at": "2024-03-01 10:00", "cancel_reason": "Dropped."},
+        });
+        assert!(body(canceled).applied(DONE).unwrap_err().starts_with("canceled_at"));
+        let waiting = "---\ntask:\n    status: {kind: waiting, waiting_for: parts, follow_up_at: 2024-03-01 10:00}\n---\n\n# W\n";
+        let expected = serde_json::json!({
+            "status": {"kind": "waiting", "waiting_for": "parts", "expected_by": "2024-03-01 10:00"},
+        });
+        assert!(body(expected).applied(waiting).unwrap_err().starts_with("expected_by"));
+
+        // A tool names only what it changes, so the time it does not name is not checked either.
+        let update: crate::mcp::task_tools::UpdateTaskArgs = serde_json::from_value(serde_json::json!({
+            "path": ".tasks/t.md", "message": "Note it", "status": "done", "completion_note": "Shipped.",
+        })).unwrap();
+        let noted = changed(DONE, &update, None, StatusGiven::Merged).unwrap();
+        assert_eq!(noted, DONE.replace("10:00\n", "10:00\n        completion_note: Shipped.\n"));
+    }
+
     /// The tree takes a file of any type named for it, as `update_task` says, but a task is a note:
     /// a board's change of status to an SVG there would put frontmatter above the image.
     #[test]
