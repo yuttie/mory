@@ -1375,7 +1375,7 @@ async fn put_notes_path(
             tracing::info!("Refused to write {}: {:#}", path, e);
             (StatusCode::BAD_REQUEST, e.to_string()).into_response()
         },
-        // A rename that would change the task tree as only the task tools do.
+        // A save or a rename that would change the task tree as only the task tools do.
         Err(e) if e.downcast_ref::<note_moves::Refused>().is_some() => {
             tracing::info!("Refused to write {}: {:#}", path, e);
             (StatusCode::CONFLICT, e.to_string()).into_response()
@@ -3877,6 +3877,9 @@ mod models {
     /// Commit one blob at `path`, replacing the file HEAD held there. A path that is a directory,
     /// or lies under a file, is refused with a `PathConflict`.
     ///
+    /// Nothing is made in the task tree, which only the task tools and the web app's new task do,
+    /// as they check what a task holds: a `note_moves::Refused` from `task_moves::saving`.
+    ///
     /// What is written is what `creation::held` makes of `content`: a note being made is given
     /// its `created_at`, and one being replaced keeps the one it has, or the save is refused with
     /// a `creation::Refused`. It is applied here, under the lock and against the blob being
@@ -3895,7 +3898,10 @@ mod models {
         check_path(path.as_bytes())?;
         let (mut index, head_commit) = head_index(repo)?;
         let content = match path_taken(&index, path.as_bytes()) {
-            None => crate::creation::held(path, content, None)?,
+            None => {
+                crate::task_moves::saving(path)?;
+                crate::creation::held(path, content, None)?
+            },
             // Anything at the path that is not a blob, such as a submodule, is no note to keep
             // the time of.
             Some(Taken::File(existing)) => match repo.find_blob(existing) {

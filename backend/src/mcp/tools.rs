@@ -1257,8 +1257,11 @@ pub async fn write_note(
 /// under `.tasks/` is a task, which has a shape a note written free-hand is not held to, so only
 /// `create_task`, which checks every value of one, makes it. `update_note` still replaces a task
 /// whole: it is the way to mend one the task tools refuse to edit.
+///
+/// The save would refuse it as well (`task_moves::saving`), which decides it here too. This says
+/// so before anything is read, and in a model's terms: it can pass its `path` to `create_task`.
 pub fn made_by_another_tool(path: &str) -> Option<String> {
-    path.starts_with(TASKS_DIR).then(|| format!(
+    crate::task_moves::saving(path).is_err().then(|| format!(
         "{path:?} is in the task tree, so a note there is a task. Make one with create_task, \
          which takes its title, body, tags, status, dates and the rest as arguments and checks \
          each. It names the file itself, at the top of the tree; to put the task under another, \

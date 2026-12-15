@@ -3578,6 +3578,13 @@ fn head_of(fixture: &RepoFixture) -> Oid {
         .id()
 }
 
+/// Commit `content` at `path`, where there is no file, as a task is made: a save makes nothing in
+/// the task tree (`task_moves::saving`), so a fixture puts a task there as the task tools do.
+fn add_new(fixture: &RepoFixture, path: &str, content: &[u8]) -> Oid {
+    crate::models::commit_new_files(&fixture.repo, &[(path.to_owned(), content.to_vec())], "Add")
+        .unwrap_or_else(|e| panic!("{path} should be made: {e:#}"))
+}
+
 fn message_of(fixture: &RepoFixture, commit: Oid) -> String {
     fixture
         .repo
@@ -3759,7 +3766,7 @@ fn a_deletion_leaves_a_file_that_is_not_the_version_named() {
     use crate::models::{commit_delete, commit_save, commit_task_delete, Stale};
     let fixture = write_fixture();
     let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
-    commit_save(&fixture.repo, task, b"# Task\n", "Add").unwrap();
+    add_new(&fixture, task, b"# Task\n");
     let version = |path: &str| format!("\"{}\"", crate::entry_blob(&fixture.repo, path).unwrap().0);
     let (read_note, read_task) = (version("note.md"), version(task));
 
@@ -3879,15 +3886,15 @@ fn commit_save_refuses_a_path_under_a_file_or_on_a_directory() {
 /// `W/"<oid>"` and sends that back to check its save against.
 #[test]
 fn commit_save_checked_takes_the_weak_etag_a_compressing_proxy_passes_on() {
-    use crate::models::{commit_save, commit_save_checked};
+    use crate::models::commit_save_checked;
     let fixture = write_fixture();
     let path = ".tasks/00000000-0000-4000-8000-000000000001.md";
-    commit_save(&fixture.repo, path, b"# Task\n", "Add task").unwrap();
+    add_new(&fixture, path, b"# Task\n");
     let (version, _) = crate::entry_blob(&fixture.repo, path).unwrap();
     let weak = format!("W/\"{version}\"");
 
     assert!(commit_save_checked(&fixture.repo, path, b"# Task, edited\n", "Edit task", &weak).unwrap().is_some());
-    assert!(crate::entry_blob(&fixture.repo, path).unwrap().1.ends_with(b"---\n\n# Task, edited\n"));
+    assert!(crate::entry_blob(&fixture.repo, path).unwrap().1 == b"# Task, edited\n");
 
     // Still a version: the one read before the edit is stale, weak or not, and `absent` is no
     // entity tag a proxy could have weakened.
@@ -3950,6 +3957,41 @@ fn commit_save_checked_refuses_to_create_over_a_submodule() {
 
     assert_eq!(written, None);
     assert_eq!(head_of(&fixture), before, "HEAD must not move");
+}
+
+/// A save writes whatever it is sent, so a task it made would be one none of the checks a task is
+/// made with had read: from the web app's note editor at a typed address, a task with no `task:`
+/// block or one the task editor refuses to open. A file already there is still replaced by one,
+/// which is how a task the task tools refuse to edit is mended.
+#[test]
+fn commit_save_makes_no_file_in_the_task_tree() {
+    use crate::models::{commit_new_files, commit_save, commit_save_checked};
+    let fixture = write_fixture();
+    let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
+    commit_new_files(&fixture.repo, &[(task.to_owned(), b"# Task\n".to_vec())], "Add").unwrap();
+    let before = head_of(&fixture);
+
+    for path in [
+        ".tasks/00000002-0000-4000-8000-000000000000.md",
+        ".tasks/00000001-0000-4000-8000-000000000000/00000002-0000-4000-8000-000000000000.md",
+        ".tasks/notes.md",
+        ".tasks/00000001-0000-4000-8000-000000000000/plot.png",
+    ] {
+        for refused in [
+            commit_save(&fixture.repo, path, b"# Made\n", "Add").expect_err("a save makes nothing in the task tree"),
+            commit_save_checked(&fixture.repo, path, b"# Made\n", "Add", "absent").expect_err("nor a checked one"),
+        ] {
+            let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+            assert!(why.0.contains("create_task") && why.0.contains("New task"), "{why}");
+        }
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    let mended = commit_save(&fixture.repo, task, b"# Task\n\nMended.\n", "Mend").unwrap();
+    assert_eq!(fixture.blob_at(mended, task).as_deref(), Some("# Task\n\nMended.\n"));
+    // Beside the task tree, a save makes a file as ever.
+    let beside = commit_save(&fixture.repo, ".tasksx.md", b"# Beside\n", "Add").unwrap();
+    assert!(fixture.blob_at(beside, ".tasksx.md").is_some());
 }
 
 #[test]
@@ -4024,9 +4066,9 @@ fn commit_rename_brings_no_file_into_the_task_tree() {
     use crate::models::{commit_rename, commit_save};
     let fixture = write_fixture();
     let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
-    commit_save(&fixture.repo, task, b"# Task\n", "Add").unwrap();
+    add_new(&fixture, task, b"# Task\n");
     commit_save(&fixture.repo, "plot.png", b"png", "Add").unwrap();
-    commit_save(&fixture.repo, ".tasks/misnamed.md", b"# Misnamed\n", "Add").unwrap();
+    add_new(&fixture, ".tasks/misnamed.md", b"# Misnamed\n");
     let before = head_of(&fixture);
 
     for (from, to) in [
@@ -4055,13 +4097,13 @@ fn commit_rename_brings_no_file_into_the_task_tree() {
 /// name before the UUID, where the task stands.
 #[test]
 fn commit_rename_leaves_nothing_behind_a_task() {
-    use crate::models::{commit_rename, commit_save};
+    use crate::models::commit_rename;
     let fixture = write_fixture();
     let a = "00000001-0000-4000-8000-000000000000";
     let b = "00000002-0000-4000-8000-000000000000";
     let c = "00000003-0000-4000-8000-000000000000";
     for path in [format!(".tasks/{a}.md"), format!(".tasks/{a}/{b}.md"), format!(".tasks/{b}/figure.png"), format!(".tasks/report-{b}.md"), format!(".tasks/{c}.md")] {
-        commit_save(&fixture.repo, &path, b"# Task\n", "Add").unwrap();
+        add_new(&fixture, &path, b"# Task\n");
     }
     let before = head_of(&fixture);
 
@@ -4089,7 +4131,7 @@ fn commit_rename_leaves_nothing_behind_a_task() {
     commit_rename(&fixture.repo, &format!(".tasks/{c}.md"), &format!("archive/{c}.md"), "Rename").unwrap().unwrap();
     // Nor is anything left behind where another file covers the directory too, which is how one
     // of two files sharing a UUID is renamed away.
-    commit_save(&fixture.repo, &format!(".tasks/{b}.md"), b"# Twin\n", "Add").unwrap();
+    add_new(&fixture, &format!(".tasks/{b}.md"), b"# Twin\n");
     commit_rename(&fixture.repo, &format!(".tasks/report-{b}.md"), &format!(".tasks/report-00000005-0000-4000-8000-000000000000.md"), "Rename")
         .unwrap()
         .unwrap();
@@ -4213,9 +4255,9 @@ fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
     let a = ".tasks/00000001-0000-4000-8000-000000000000";
     let b = "00000002-0000-4000-8000-000000000000";
     let c = "00000003-0000-4000-8000-000000000000";
-    crate::models::commit_save(&fixture.repo, &format!("{a}.md"), b"a\n", "Add").unwrap();
-    crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}.md"), b"b\n", "Add").unwrap();
-    crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}/{c}.md"), b"c\n", "Add").unwrap();
+    add_new(&fixture, &format!("{a}.md"), b"a\n");
+    add_new(&fixture, &format!(".tasks/{b}.md"), b"b\n");
+    add_new(&fixture, &format!(".tasks/{b}/{c}.md"), b"c\n");
     let before = head_of(&fixture);
     // As they were saved, each with the creation time a save gives a note.
     let (task, subtask) = (fixture.blob_at(before, &format!(".tasks/{b}.md")), fixture.blob_at(before, &format!(".tasks/{b}/{c}.md")));
@@ -4475,8 +4517,8 @@ fn commit_task_delete_refuses_a_task_with_subtasks() {
     let fixture = write_fixture();
     let a = ".tasks/00000001-0000-4000-8000-000000000000";
     let b = "00000002-0000-4000-8000-000000000000";
-    crate::models::commit_save(&fixture.repo, &format!("{a}.md"), b"a\n", "Add").unwrap();
-    crate::models::commit_save(&fixture.repo, &format!("{a}/{b}.md"), b"b\n", "Add").unwrap();
+    add_new(&fixture, &format!("{a}.md"), b"a\n");
+    add_new(&fixture, &format!("{a}/{b}.md"), b"b\n");
     let before = head_of(&fixture);
 
     let refused = crate::models::commit_task_delete(&fixture.repo, &format!("{a}.md"), "Delete", None)
