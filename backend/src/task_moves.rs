@@ -94,6 +94,26 @@ pub fn removal(files: &BTreeSet<String>, path: &str) -> Result<bool, Refused> {
     }))
 }
 
+/// Why a rename from `from` to `to` does not bring a file into the task tree, if it does not:
+/// nothing is renamed into `.tasks/` from outside it. The web app's note view and the
+/// `rename_note` tool both ask this, through `models::commit_rename`.
+///
+/// A file there is read as a task, and a task is made as one, by `create_task` and the web app's
+/// new task, which check every value it holds; `create_note` makes nothing there for that reason.
+/// A note renamed in would be a task none of that had read. Within `.tasks/`, a file named
+/// outside the convention is renamed into it: that is how one is mended.
+pub fn entering(from: &str, to: &str) -> Result<(), Refused> {
+    if !to.starts_with(TASKS_DIR) || from.starts_with(TASKS_DIR) {
+        return Ok(());
+    }
+    Err(Refused(format!(
+        "{from:?} was not renamed: nothing is moved into {TASKS_DIR} from outside it, as a file \
+         there is read as part of the task tree, and a task is made as one, which checks what it \
+         holds: with New task in the web app, or create_task. Make the task so, and copy into it \
+         what it needs from {from:?}.",
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
