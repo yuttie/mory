@@ -1250,7 +1250,8 @@ pub fn made_by_another_tool(path: &str) -> Option<String> {
     path.starts_with(TASKS_DIR).then(|| format!(
         "{path:?} is in the task tree, so a note there is a task. Make one with create_task, \
          which takes its title, body, tags, status, dates and the rest as arguments and checks \
-         each; pass this `path` to it to put the task here.",
+         each. It names the file itself, at the top of the tree; to put the task under another, \
+         pass it a `path` as it describes one.",
     ))
 }
 
