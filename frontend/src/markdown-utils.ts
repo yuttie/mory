@@ -94,8 +94,7 @@ export function chunkMarkdownByHeadings(markdown: string): { frontmatter: string
  *   and all, or "" if none. Top-level, as the listing's title is (`get_first_toplevel_rank1_heading`
  *   in the backend): a `# ` inside a block quote or a list item is part of the body there.
  * - before: markdown between the frontmatter and that H1, without the blank lines around it, or ""
- *   if none. A task is written back as its title and then its note, so whatever came first has to
- *   be carried apart or a save would drop it.
+ *   if none. The task editor has no field for it, so it says a note holds it.
  * - rest: markdown after that H1 block (or after frontmatter if no H1, and from an empty H1 on), with
  *   leading blank lines trimmed.
  */

@@ -56,8 +56,8 @@ export async function taskOfNote(taskPath: string, md: string, etag?: string): P
             throw new Error(`${taskPath} cannot be edited as a task: ${reading.unread} Open it as a note to fix it.`);
         }
         const meta = (metadata ?? {}) as TaskMetadata;
-        // A key the editor does not read reaches its field as unset, and `render` keeps it as
-        // written.
+        // A key the editor does not read reaches its field as unset, and a save asks nothing of
+        // it (`changeOf`), which keeps it as written.
         const unread = unreadEditorKeys(metadata);
         const block = Object.fromEntries(Object.entries(meta.task ?? {}).filter(([key]) => !(key in unread))) as NonNullable<TaskMetadata['task']>;
         const uuid = extractFileUuid(taskPath);
