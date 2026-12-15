@@ -487,7 +487,7 @@ pub async fn cancel_task(
 
 /// Refuses a path outside the task tree, where a `task:` block makes no task: neither the web app
 /// nor `list_tasks` would show it.
-fn task_path(path: String) -> Result<String, String> {
+pub(crate) fn task_path(path: String) -> Result<String, String> {
     if crate::tasks::in_task_tree(&path) {
         // The tree takes any file named for it, but a task is edited as a note: frontmatter put
         // above an SVG, which is UTF-8 too, would break the image. As the task editor reads one,
