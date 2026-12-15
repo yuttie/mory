@@ -14,6 +14,8 @@ const URL = `${API_URL}notes/${PATH}`;
 async function open(page: Page): Promise<void> {
     await page.goto(`/note/${PATH}`);
     await expect(page.getByRole('heading', { name: 'Note' })).toBeVisible();
+    // The heading shows before the load ends, and what is typed until then the load replaces.
+    await expect(page.getByRole('progressbar')).toBeHidden();
     await page.getByRole('button', { name: 'Editor and viewer' }).click();
 }
 
@@ -166,6 +168,7 @@ test('leaves the note moved to as it was read when the one left is saved meanwhi
     const save = page.getByTitle('Save');
     await page.waitForTimeout(300);
     await expect(save).toHaveClass(/v-icon-btn--disabled/);
+    await expect(page.getByRole('progressbar')).toBeHidden();
     await page.getByRole('button', { name: 'Editor and viewer' }).click();
     await type(page, 'Theirs.');
     await save.click();
