@@ -4049,6 +4049,52 @@ fn commit_rename_brings_no_file_into_the_task_tree() {
     assert!(fixture.blob_at(out, "done/task.md").is_some());
 }
 
+/// A task's subtasks, and any file kept with it, are in the directory named by its UUID: a rename
+/// that takes the task from beside that directory leaves them with nothing to say what they were
+/// part of, as a deletion would. A move takes them along; a rename may change only the readable
+/// name before the UUID, where the task stands.
+#[test]
+fn commit_rename_leaves_nothing_behind_a_task() {
+    use crate::models::{commit_rename, commit_save};
+    let fixture = write_fixture();
+    let a = "00000001-0000-4000-8000-000000000000";
+    let b = "00000002-0000-4000-8000-000000000000";
+    let c = "00000003-0000-4000-8000-000000000000";
+    for path in [format!(".tasks/{a}.md"), format!(".tasks/{a}/{b}.md"), format!(".tasks/{b}/figure.png"), format!(".tasks/report-{b}.md"), format!(".tasks/{c}.md")] {
+        commit_save(&fixture.repo, &path, b"# Task\n", "Add").unwrap();
+    }
+    let before = head_of(&fixture);
+
+    for (from, to) in [
+        // Out of the task tree.
+        format!("archive/{a}.md"),
+        // Elsewhere in it, under another task or under its own UUID in another directory.
+        format!(".tasks/{c}/{a}.md"),
+        // Another UUID, which names another directory.
+        format!(".tasks/report-00000004-0000-4000-8000-000000000000.md"),
+    ].into_iter().map(|to| (format!(".tasks/{a}.md"), to)).chain([
+        // A file under it, not a subtask, holds it as surely.
+        (format!(".tasks/report-{b}.md"), format!("archive/report-{b}.md")),
+    ]) {
+        let refused = commit_rename(&fixture.repo, &from, &to, "Rename").expect_err("nothing is left behind");
+        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains("move_task") && why.0.contains("Change Parent"), "{from} to {to}: {why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // Its readable name changed where it stands, the task keeps its directory.
+    let renamed = commit_rename(&fixture.repo, &format!(".tasks/{a}.md"), &format!(".tasks/plan-{a}.md"), "Rename").unwrap().unwrap();
+    assert!(fixture.blob_at(renamed, &format!(".tasks/plan-{a}.md")).is_some());
+    // A task with nothing under it goes anywhere a rename takes it.
+    commit_rename(&fixture.repo, &format!(".tasks/{c}.md"), &format!("archive/{c}.md"), "Rename").unwrap().unwrap();
+    // Nor is anything left behind where another file covers the directory too, which is how one
+    // of two files sharing a UUID is renamed away.
+    commit_save(&fixture.repo, &format!(".tasks/{b}.md"), b"# Twin\n", "Add").unwrap();
+    commit_rename(&fixture.repo, &format!(".tasks/report-{b}.md"), &format!(".tasks/report-00000005-0000-4000-8000-000000000000.md"), "Rename")
+        .unwrap()
+        .unwrap();
+}
+
 /// A note moved with the notes under it is one commit, on top of the HEAD it started from.
 #[test]
 fn commit_renames_moves_every_file_in_one_commit() {

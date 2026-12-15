@@ -94,9 +94,51 @@ pub fn removal(files: &BTreeSet<String>, path: &str) -> Result<bool, Refused> {
     }))
 }
 
+/// Why the file at `from` is not renamed to `to`, if it is not, among `files`, the paths HEAD
+/// holds: what a rename may not do to the task tree, which the web app's note view and the
+/// `rename_note` tool both ask through `models::commit_rename`.
+///
+/// It brings nothing in from outside (`entering`), and leaves nothing behind. A task's subtasks,
+/// and any file kept with it, are in the directory beside its file named by its UUID, so a rename
+/// that takes the task from beside that directory -- out of the tree, to another directory in it,
+/// or to another UUID -- leaves them with nothing to say what they were part of, as deleting it
+/// would (`removal`). A move takes them along (`plan`); a rename may change only the readable name
+/// before the UUID, where the task stands. Where another file covers the directory too, as one of
+/// two files sharing a UUID does, nothing is left behind, and that is how one of them is mended.
+pub fn renaming(files: &BTreeSet<String>, from: &str, to: &str) -> Result<(), Refused> {
+    entering(from, to)?;
+    let Some(directory) = directory_of(from) else {
+        return Ok(());
+    };
+    if directory_of(to).as_deref() == Some(directory.as_str()) {
+        return Ok(());
+    }
+    let prefix = format!("{directory}/");
+    if !files.range(prefix.clone()..).next().is_some_and(|file| file.starts_with(&prefix)) {
+        return Ok(());
+    }
+    // A file that covers the directory is beside it, in the directory `from` is in.
+    let beside = format!("{}/", from.rsplit_once('/').map_or("", |(parent, _)| parent));
+    let covered = files
+        .range(beside.clone()..)
+        .take_while(|file| file.starts_with(&beside))
+        .any(|file| file != from && directory_of(file).as_deref() == Some(directory.as_str()));
+    if covered {
+        return Ok(());
+    }
+    Err(Refused(format!(
+        "{from:?} was not renamed: it is a task with files under it, in {prefix}, where its \
+         subtasks are, and at {to:?} it would leave them behind with nothing to say what they \
+         were part of. To put it elsewhere in the task tree, move it with them: with Change \
+         Parent in the web app's task editor, or move_task. To take it out of the tree, move or \
+         delete what is under it first. A rename may change only the readable name before its \
+         UUID.",
+    )))
+}
+
 /// Why a rename from `from` to `to` does not bring a file into the task tree, if it does not:
-/// nothing is renamed into `.tasks/` from outside it. The web app's note view and the
-/// `rename_note` tool both ask this, through `models::commit_rename`.
+/// nothing is renamed into `.tasks/` from outside it. Apart from `renaming` for `rename_note`,
+/// which says this before the naming rules it holds a destination there to.
 ///
 /// A file there is read as a task, and a task is made as one, by `create_task` and the web app's
 /// new task, which check every value it holds; `create_note` makes nothing there for that reason.

@@ -3969,9 +3969,9 @@ mod models {
     ///
     /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
     /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
-    /// (`creation::moved`), and a `note_moves::Refused` for a file brought into the task tree
-    /// (`task_moves::entering`). Checked against HEAD under the lock the caller holds, as the
-    /// commit is.
+    /// (`creation::moved`), and a `note_moves::Refused` for a file brought into the task tree, or
+    /// a task taken from what is under it (`task_moves::renaming`). Checked against HEAD under
+    /// the lock the caller holds, as the commit is.
     pub(crate) fn commit_rename(
         repo: &Repository,
         from: &str,
@@ -3981,7 +3981,11 @@ mod models {
         check_path(to.as_bytes())?;
         let (index, _) = head_index(repo)?;
         if let Some(entry) = find_index_entry(&index, from) {
-            crate::task_moves::entering(from, to)?;
+            let files: std::collections::BTreeSet<String> = index
+                .iter()
+                .filter_map(|entry| String::from_utf8(entry.path).ok())
+                .collect();
+            crate::task_moves::renaming(&files, from, to)?;
             if let Ok(blob) = repo.find_blob(entry.id) {
                 crate::creation::moved(from, to, blob.content())?;
             }
