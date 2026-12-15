@@ -127,7 +127,7 @@ export function readStatus(metadata: unknown): StatusReading {
     return { status: status as unknown as Status };
 }
 
-// The keys the task editor has a field for and rewrites on a save, as a note names them.
+// The keys the task editor has a field for, as a note names them.
 // `start_at` is the older spelling of `available_from`, read where that is unset.
 export const EDITOR_KEYS = ['tags', 'importance', 'lead_time', 'estimate', 'available_from', 'start_at', 'due_by', 'deadline', 'alarms'] as const;
 export type EditorKey = typeof EDITOR_KEYS[number];
@@ -136,10 +136,11 @@ const ALARM_KEYS = new Set(['due_by', 'deadline']);
 
 // The keys of a note's frontmatter whose value the task editor does not read, each with the value
 // as written. Its field would show such a key as empty and the save would write that empty back,
-// so the editor shows the field empty, keeps the value as written (`render`), and refuses a save
-// that changes the field. `tags` is at the top level, the rest under `task:`. A numeric
-// `importance` is the older task model's, read as low, medium or high or as unrated, and dropped
-// on purpose, so it is not among them.
+// so the editor shows the field empty, keeps the value as written by asking moried for nothing of
+// it (`changeOf`), and refuses a save that changes the field. `tags` is at the top level, the rest
+// under `task:`. A numeric `importance` is the older task model's, read as low, medium or high or
+// as unrated, which its field shows, so it is not among them: it is replaced once that field is
+// changed.
 export function unreadEditorKeys(metadata: unknown): Partial<Record<EditorKey, string>> {
     const unread: Partial<Record<EditorKey, string>> = {};
     if (!isMapping(metadata)) {
@@ -184,8 +185,8 @@ export interface Task {
     uuid: UUID;
     title: string;
     tags: string[];
-    // Absent only for a note in the task tree that holds none yet (`readStatus`), which `render`
-    // refuses to write until one is chosen.
+    // Absent only for a note in the task tree that holds none yet (`readStatus`), which `changeOf`
+    // refuses to ask for until one is chosen.
     status?: Status;
     importance?: Importance;
     available_from?: string;
@@ -198,14 +199,14 @@ export interface Task {
     etag?: string;
     due_by?: string;
     deadline?: string;
-    // When `due_by` and `deadline` ring, where this task says so; `render` has to write it, or a
-    // save from the editor would delete it.
+    // When `due_by` and `deadline` ring, where this task says so: asked for with the date they are
+    // of (`changeOf`).
     alarms?: TaskAlarms;
-    // What the note holds between its frontmatter and its title, which the editor does not show:
-    // `render` writes the title first and then the note, so without this a save would drop it.
+    // What the note holds between its frontmatter and its title, which the editor does not show,
+    // and says a save keeps: moried changes the title and the note where they stand.
     beforeTitle?: string;
-    // The keys the note holds in a shape the editor does not read (`unreadEditorKeys`): `render`
-    // writes each as the source had it, whatever the task says.
+    // The keys the note holds in a shape the editor does not read (`unreadEditorKeys`), which
+    // `changeOf` asks nothing of, whatever the task says.
     unread?: Partial<Record<EditorKey, string>>;
     note: string;
 }
