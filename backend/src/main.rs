@@ -4307,6 +4307,10 @@ mod models {
     /// same upload, holds different content, and where `path_taken` finds anything else. `None`
     /// when nothing was written.
     ///
+    /// A note is held to `creation::held` as a save of a new one is: written with the time it is
+    /// uploaded as its `created_at`, and refused where it carries one of its own, or frontmatter
+    /// that does not read. The rule is the note's, whatever door it came in by.
+    ///
     /// Paths are bytes because they come from a multipart filename, which git stores verbatim
     /// and which need not be UTF-8.
     pub(crate) fn commit_files(
@@ -4325,12 +4329,17 @@ mod models {
                 continue;
             }
             let outcome = match path_taken(&index, path) {
-                None => {
-                    repo.blob(content).context("failed to write the blob")?;
-                    index
-                        .add(&blob_index_entry(path, blob_oid))
-                        .with_context(|| format!("failed to stage {}", String::from_utf8_lossy(path)))?;
-                    Uploaded::Written
+                // A note is made as one is made any other way: given its `created_at`, or refused,
+                // that file alone, where it carries one of its own.
+                None => match crate::creation::held(&String::from_utf8_lossy(path), content, None) {
+                    Ok(written) => {
+                        let blob = repo.blob(&written).context("failed to write the blob")?;
+                        index
+                            .add(&blob_index_entry(path, blob))
+                            .with_context(|| format!("failed to stage {}", String::from_utf8_lossy(path)))?;
+                        Uploaded::Written
+                    },
+                    Err(refused) => Uploaded::Refused(refused.to_string()),
                 },
                 Some(Taken::File(existing)) if existing == blob_oid => Uploaded::Unchanged,
                 Some(taken) => {

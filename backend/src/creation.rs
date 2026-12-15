@@ -4,8 +4,9 @@
 //! typed into it, or written by a model -- is not that: it is whatever was sent. A note made
 //! through moried is given the time moried made it, and one saved through moried keeps what it
 //! holds. `held` is that rule, and `models::commit_save` applies it to every save, whoever asks:
-//! the web app, the MCP tools, and anything added later. A file changed with Git, outside
-//! moried, is the author's own to answer for.
+//! the web app, the MCP tools, and anything added later; `models::commit_files` to every note an
+//! upload makes; and `moved` holds a rename to it. A file changed with Git, outside moried, is
+//! the author's own to answer for.
 
 use serde_yaml::Value;
 

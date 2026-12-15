@@ -4418,6 +4418,37 @@ fn commit_files_accepts_the_same_content_again_without_committing() {
     assert_eq!(head_of(&fixture), before, "HEAD must not move");
 }
 
+/// An uploaded note is made as a note is made any other way: given the time it is uploaded, and
+/// refused, that file alone and with why, where it carries a `created_at` of its own. A file that
+/// is no note is committed as it is, whatever it holds.
+#[test]
+fn commit_files_gives_an_uploaded_note_its_creation_time() {
+    use crate::models::Uploaded::{Refused, Written};
+    let fixture = write_fixture();
+    let backdated = "---\ncreated_at: 2001-01-01 00:00:00+09:00\n---\n# Backdated\n";
+    let files = vec![
+        (b"plain.md".to_vec(), b"# Plain\n".to_vec()),
+        (b"backdated.md".to_vec(), backdated.as_bytes().to_vec()),
+        (b"Backdated.markdown".to_vec(), backdated.as_bytes().to_vec()),
+        (b"backdated.txt".to_vec(), backdated.as_bytes().to_vec()),
+    ];
+    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files, None)
+        .expect("the upload should succeed");
+
+    assert!(matches!(&outcomes[..], [Written, Refused(_), Refused(_), Written]), "{outcomes:?}");
+    for outcome in &outcomes[1..3] {
+        let why = outcome.reason().unwrap();
+        assert!(why.contains("given its `created_at` by moried") && why.contains("Remove the key"), "{why}");
+    }
+    let commit = commit.expect("two files were written");
+    let plain = fixture.blob_at(commit, "plain.md").unwrap();
+    assert!(plain.starts_with("---\ncreated_at: ") && plain.ends_with("---\n\n# Plain\n"), "{plain:?}");
+    assert_eq!(fixture.blob_at(commit, "backdated.md"), None);
+    assert_eq!(fixture.blob_at(commit, "Backdated.markdown"), None);
+    assert_eq!(fixture.blob_at(commit, "backdated.txt").as_deref(), Some(backdated));
+    assert_eq!(message_of(&fixture, commit), "Upload 2 files");
+}
+
 fn assert_bad_path(result: anyhow::Result<impl std::fmt::Debug>) {
     let error = result.expect_err("the write should have been refused");
     assert!(
