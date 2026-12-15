@@ -40,7 +40,9 @@ pub fn decode(text: &str) -> Result<Vec<u8>, String> {
 /// Why `upload_file` does not put a file at `path`, if it does not: the places whose files are
 /// read as notes, tasks, events or settings each have the tool that checks what it writes there.
 pub fn misplaced(path: &str) -> Option<String> {
-    if path.to_ascii_lowercase().ends_with(".md") {
+    // A note is what the listing types as Markdown, which is what the web app's note tree takes
+    // for one: `.markdown` as well as `.md`, in any case.
+    if crate::guess_mime_from_path(path) == "text/markdown" {
         return Some(format!(
             "{path:?} is a note. Write one with create_note, or create_task for a task, which take \
              its text as it is.",
@@ -188,6 +190,12 @@ mod tests {
         assert_eq!(misplaced(".attachments/plot.png"), None);
         assert!(misplaced("ideas.md").unwrap().contains("create_note"));
         assert!(misplaced("ideas.MD").is_some());
+        // The listing types these as Markdown too, and the web app's note tree takes them for
+        // notes, reading their frontmatter, `created_at` included, as it reads a `.md` file's.
+        assert!(misplaced("ideas.markdown").unwrap().contains("create_note"));
+        assert!(misplaced("ideas.Markdown").is_some());
+        // Its own type, which the note tree does not take for a note.
+        assert_eq!(misplaced("ideas.mkd"), None);
         assert!(misplaced(".tasks/00000001-0000-4000-8000-000000000000/plot.png").unwrap().contains("under .tasks/"));
         assert!(misplaced(".events/plot.png").is_some());
         assert!(misplaced(".mory/calendars.yaml").is_some());
