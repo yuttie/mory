@@ -136,10 +136,22 @@ pub struct CollectArgs {
 /// the refusal as the tool's error. A change the plans already hold is one too: Git would take
 /// it as a commit of its own, saying nothing.
 async fn change(state: &AppState, change: &Change) -> Result<crate::models::PlansChanged, CallToolResult> {
-    match state.change_plans(std::slice::from_ref(change)).await {
+    answered(change, state.change_plans(std::slice::from_ref(change)).await)
+}
+
+/// What a tool answers for `change`, from what `change_plans` made of it.
+fn answered(change: &Change, changed: anyhow::Result<crate::models::PlansChanged>) -> Result<crate::models::PlansChanged, CallToolResult> {
+    match changed {
         Ok(changed) if changed.commit.is_some() => Ok(changed),
-        Ok(_) => Err(tool_error(match change.days().as_slice() {
+        Ok(changed) => Err(tool_error(match change.days().as_slice() {
             [day] if !change.reads_every_month() => format!("The plan for {day} already says that, so nothing was committed."),
+            // A month left out may hold what is undone, so it is named here as `left_out` names
+            // it when something is committed.
+            _ if change.reads_every_month() && !changed.left_out.is_empty() => format!(
+                "Left out {}, which could not be read, and found nothing left undone in the other months, so nothing was committed. Collect again once {}.",
+                changed.left_out.join(", "),
+                if changed.left_out.len() == 1 { "it reads" } else { "they read" },
+            ),
             _ if change.reads_every_month() => "Nothing was left undone, so nothing was committed.".to_owned(),
             _ => "The plans already say that, so nothing was committed.".to_owned(),
         })),
@@ -210,6 +222,29 @@ pub async fn collect_undone(state: &AppState, args: CollectArgs) -> Result<CallT
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn text_of(result: &CallToolResult) -> &str {
+        let [block] = result.content.as_slice() else { panic!("one block, not {:?}", result.content) };
+        &block.as_text().expect("a text block").text
+    }
+
+    /// A past month that does not read may hold what is still undone, so finding nothing in the
+    /// rest is no reason to leave it unsaid.
+    #[test]
+    fn collecting_nothing_still_names_the_months_left_out() {
+        let collect = Change::Collect { today: "2026-10-04".into() };
+        let nothing = |left_out: &[&str]| Ok(crate::models::PlansChanged {
+            commit: None,
+            months: BTreeMap::new(),
+            left_out: left_out.iter().map(|month| (*month).to_owned()).collect(),
+        });
+        let refused = answered(&collect, nothing(&[])).expect_err("nothing was committed");
+        assert_eq!(text_of(&refused), "Nothing was left undone, so nothing was committed.");
+        let refused = answered(&collect, nothing(&["2026-08"])).expect_err("nothing was committed");
+        assert_eq!(refused.is_error, Some(true));
+        assert!(text_of(&refused).contains("2026-08"), "{}", text_of(&refused));
+        assert!(!text_of(&refused).starts_with("Nothing was left undone"), "{}", text_of(&refused));
+    }
 
     #[test]
     fn a_planned_task_is_named_by_the_uuid_its_file_name_ends_with() {
