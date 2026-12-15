@@ -53,18 +53,29 @@ impl Said {
     }
 }
 
-/// What `text` says, or why its frontmatter does not read: fences the in-place editor does not
-/// take, one left open, or a block that is not a YAML mapping.
+/// The YAML of `text`'s frontmatter as the listing finds it, which is how every reader of the
+/// listing has a note's time: after a byte-order mark too, and between fences with blanks after
+/// them, which the in-place editor takes for none. Read the editor's way, a time in such a note
+/// would be no time at all, and a save could change it as if mending a note that does not read.
+fn listed_yaml(text: &str) -> Option<String> {
+    let tree = crate::markdown_tree(text).or_else(|| crate::frontmatter_tree(text))?;
+    match crate::get_frontmatter_node(&tree)? {
+        markdown::mdast::Node::Yaml(yaml) => Some(yaml.value.clone()),
+        _ => None,
+    }
+}
+
+/// What `text` says, or why its frontmatter does not read: one left open, or a block that is not
+/// a YAML mapping.
 fn said(text: &str) -> Result<Said, String> {
-    frontmatter::check_fences(text).map_err(|error| error.to_string())?;
-    let block = match frontmatter::block_of(text) {
-        Some(block) => block,
-        None if text.starts_with("---\n") || text.starts_with("---\r\n") => {
+    let Some(block) = listed_yaml(text) else {
+        let unmarked = text.strip_prefix('\u{feff}').unwrap_or(text);
+        if unmarked.split_inclusive('\n').next().is_some_and(|line| crate::is_fence(line, "---")) {
             return Err("its frontmatter opens with `---` and is never closed".to_owned());
-        },
-        None => return Ok(Said::Nothing),
+        }
+        return Ok(Said::Nothing);
     };
-    match serde_yaml::from_str::<Value>(block) {
+    match serde_yaml::from_str::<Value>(&block) {
         Ok(Value::Null) => Ok(Said::Nothing),
         Ok(Value::Mapping(keys)) => Ok(match keys.get("created_at") {
             None => Said::Nothing,
@@ -77,9 +88,13 @@ fn said(text: &str) -> Result<Said, String> {
 }
 
 /// Why the frontmatter of `text` does not read, if it does not: for a tool that writes a note
-/// whole to refuse one no reader would take the keys of.
+/// whole to refuse one no reader would take the keys of, or whose fences the other tools would not
+/// edit between.
 pub fn fault(text: &str) -> Option<String> {
-    said(text).err()
+    match frontmatter::check_fences(text) {
+        Err(error) => Some(error.to_string()),
+        Ok(()) => said(text).err(),
+    }
 }
 
 fn spelt(time: &Value) -> String {
@@ -253,12 +268,44 @@ mod tests {
     /// draft they are half way through: neither side holds a time to keep then.
     #[test]
     fn a_note_that_does_not_read_is_written_as_sent() {
-        for broken in ["---\ncreated_at: 2026-10-04 14:05:12+09:00\ntags: [\n---\n# Broken\n", "---\ncreated_at: 2026-10-04 14:05:12+09:00\n# Open\n", "\u{feff}---\ncreated_at: 2020-01-01\n---\n# Mark\n"] {
+        for broken in ["---\ncreated_at: 2026-10-04 14:05:12+09:00\ntags: [\n---\n# Broken\n", "---\ncreated_at: 2026-10-04 14:05:12+09:00\n# Open\n", "\u{feff}---\ncreated_at: 2020-01-01\n# Marked and open\n"] {
             assert_eq!(held_text("n.md", MADE, Some(broken)).unwrap(), MADE);
             assert_eq!(held_text("n.md", broken, Some(MADE)).unwrap(), broken);
         }
         assert_eq!(held(".x.md", b"\xff\xfe", Some(MADE.as_bytes())).unwrap().as_ref(), b"\xff\xfe");
         assert_eq!(held("n.md", MADE.as_bytes(), Some(b"\xff\xfe")).unwrap().as_ref(), MADE.as_bytes());
+    }
+
+    /// The listing reads frontmatter after a byte-order mark, and between fences with blanks after
+    /// them, where the in-place editor does not: a time there is one a reader takes, and is held as
+    /// any other rather than written over as frontmatter that does not read.
+    #[test]
+    fn a_time_the_listing_reads_is_held_whatever_its_fences() {
+        let other = "2020-01-01 00:00:00+09:00";
+        for fenced in [
+            format!("\u{feff}---\ncreated_at: {other}\ntags: [a]\n---\n\n# Note\n"),
+            format!("--- \ncreated_at: {other}\ntags: [a]\n---\n\n# Note\n"),
+            format!("---\ncreated_at: {other}\ntags: [a]\n--- \n\n# Note\n"),
+        ] {
+            let (listed, _) = crate::extract_metadata(fenced.as_bytes(), "text/markdown");
+            assert_eq!(listed.unwrap()["created_at"], other, "the listing reads {fenced:?}");
+
+            // Sent over a note made at another time, it would give the note this one.
+            let why = held_text("n.md", &fenced, Some(MADE)).unwrap_err();
+            assert!(why.contains("It is `2026-10-04 14:05:12+09:00`"), "{fenced:?}: {why}");
+            // Without the key, it could not be put back without changing a fence.
+            let unkeyed = fenced.replace(&format!("created_at: {other}\n"), "");
+            assert!(held_text("n.md", &unkeyed, Some(MADE)).unwrap_err().contains("was not saved"), "{unkeyed:?}");
+            // With the time it holds, it is the same time.
+            let same = fenced.replace(other, "2026-10-04 14:05:12+09:00");
+            assert_eq!(held_text("n.md", &same, Some(MADE)).unwrap(), same);
+
+            // A note holding a time so keeps it as any note does.
+            let why = held_text("n.md", MADE, Some(&fenced)).unwrap_err();
+            assert!(why.contains(&format!("It is `{other}`")), "{fenced:?}: {why}");
+            let kept = held_text("n.md", "# Rewritten\n", Some(&fenced)).unwrap();
+            assert_eq!(kept, format!("---\ncreated_at: {other}\n---\n\n# Rewritten\n"));
+        }
     }
 
     /// A note is what the web app opens as one, and what moried's other code takes for one: a file

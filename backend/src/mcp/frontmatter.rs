@@ -1513,11 +1513,6 @@ fn creation_block(text: &str) -> Option<(usize, &str, &str)> {
     None
 }
 
-/// The frontmatter block of `text`, between its fences, where it has one that is closed.
-pub fn block_of(text: &str) -> Option<&str> {
-    creation_block(text).map(|(_, block, _)| block)
-}
-
 /// `text` with `created_at: <timestamp>` as its first key, every other byte kept: comments, the
 /// layout and the line endings of a note written by hand. A note that has the key is returned as
 /// it is, and one without frontmatter gains a block. Which time a note is given, and when one is
