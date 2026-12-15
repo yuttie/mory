@@ -380,6 +380,16 @@ export async function mockBackend(
                     await route.fulfill({ status: 412, json: {} });
                     return;
                 }
+                // As moried refuses to make a file in the task tree by a save, which writes whatever
+                // it is sent (`task_moves::saving`): a task is made through `/v2/tasks`.
+                if (current === undefined && notePath.startsWith('.tasks/')) {
+                    await route.fulfill({
+                        status: 409,
+                        body: `"${notePath}" was not made: a file in .tasks/ is read as part of the task tree, and a task is made as one, which checks what it holds: with New task in the web app, or create_task. Make the task so, and copy into it what this was to hold.`,
+                        contentType: 'text/plain',
+                    });
+                    return;
+                }
                 const sent = request.postDataJSON().Save.content as string;
                 // As moried saves a note: given its `created_at` when it is made, and keeping it.
                 const saved = held(notePath, sent, current);
