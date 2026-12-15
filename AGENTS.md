@@ -376,6 +376,9 @@ the alarms and every field of a status included, and is the one tool that makes 
 `create_note` refuses a path under `.tasks/`, since a note there is a task and nothing it writes
 is checked as one. `update_note` still replaces a task whole, as the way to mend one the task
 tools refuse to edit, and the web app's note view still opens one as text for the same reason.
+A body replaces what was under the title when the model read it, whole, as `update_note`
+replaces a note, so `update_task` takes one only with the `version` `read_note` gave, and
+refuses it for a note changed since.
 
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask
