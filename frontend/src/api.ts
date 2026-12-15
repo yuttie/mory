@@ -363,13 +363,15 @@ export async function saveFileChecked(path: string, content: string, expectedETa
 }
 
 // Why moried refused a write, as it says it: a path already taken, or one that names no file.
-// Its 409 and 400 carry the reason as text, where the error's own message gives only the status.
+// Its 409 and 400 carry the reason as text, where the error's own message gives only the status,
+// and so does the 422 axum answers a body with that does not read as what the route takes: a field
+// it does not know, or a value of the wrong type.
 export function refusalOf(error: unknown): string | undefined {
     if (!axios.isAxiosError(error)) {
         return undefined;
     }
     const { status, data } = error.response ?? {};
-    if ((status === 400 || status === 409) && typeof data === 'string' && data !== '') {
+    if ((status === 400 || status === 409 || status === 422) && typeof data === 'string' && data !== '') {
         return data;
     }
     return undefined;
