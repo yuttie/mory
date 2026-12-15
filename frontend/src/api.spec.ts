@@ -195,6 +195,13 @@ describe('refusalOf', () => {
         expect(refusalOf({ ...error, response: { status: 400, data: '/x has an empty component' } })).toBe('/x has an empty component');
     });
 
+    // axum answers a body that does not deserialize into what the route reads -- an unknown field,
+    // a value of the wrong type -- with 422 and why, as text.
+    it('gives the reason moried answers a request it cannot read with', () => {
+        const unread = 'Failed to deserialize the JSON body into the target type: change.bogus: unknown field `bogus`';
+        expect(refusalOf({ isAxiosError: true, response: { status: 422, data: unread } })).toBe(unread);
+    });
+
     it('gives nothing for a failure that is not a refusal', () => {
         expect(refusalOf({ isAxiosError: true, response: { status: 500, data: 'oops' } })).toBeUndefined();
         expect(refusalOf({ isAxiosError: true, response: { status: 409, data: '' } })).toBeUndefined();
