@@ -147,3 +147,34 @@ test('renames once for Enter pressed twice', async ({ context, page }) => {
     expect(renamed).toHaveLength(1);
     await expect(page.getByText('status code 404')).toHaveCount(0);
 });
+
+// A key an input method takes is its own. The Enter that confirms a conversion comes while the
+// reading is composed, and moried may have said by then that the reading renames the note; Escape
+// gives the reading up, and Vuetify would close the dialog with it.
+test('leaves the keys an input method takes to it in the rename field', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Composes through the DevTools protocol, which only Chromium speaks.');
+    const repository = await mockBackend(context, { 'notes/old.md': '# Old\n' });
+    await page.goto('/note/notes/old.md');
+    await page.getByRole('button', { name: 'Rename' }).click();
+    const dialog = page.getByRole('dialog');
+    const field = page.getByLabel('New name');
+    const rename = dialog.getByRole('button', { name: 'Rename' });
+    await expect(field).toBeFocused();
+    const devtools = await context.newCDPSession(page);
+
+    await devtools.send('Input.imeSetComposition', { text: 'かな', selectionStart: 2, selectionEnd: 2 });
+    await expect(field).toHaveValue('かな.md');
+    await expect(rename).toBeEnabled();
+    const enter = { key: 'Enter', code: 'Enter' };
+    await devtools.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter, windowsVirtualKeyCode: 229 });
+    await devtools.send('Input.insertText', { text: '仮名' });
+    await devtools.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter, windowsVirtualKeyCode: 13 });
+    await expect(field).toHaveValue('仮名.md');
+    await expect(page.locator('.v-overlay--active[role="dialog"]')).toHaveCount(1);
+
+    await devtools.send('Input.imeSetComposition', { text: 'あ', selectionStart: 1, selectionEnd: 1 });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.v-overlay--active[role="dialog"]')).toHaveCount(1);
+    expect(repository.renames).toEqual([]);
+    await expect(page).toHaveURL(/\/note\/notes\/old\.md$/);
+});
