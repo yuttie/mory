@@ -249,6 +249,11 @@ pub(crate) fn relocate(
         },
         (None, None) => return Ok(renames),
     };
+    // Another Markdown extension, `.markdown` for `.md`, covers the same directory: what is in it
+    // stays there, under the file, and the commit says nothing of it.
+    if old_directory == new_directory {
+        return Ok(renames);
+    }
     let old_prefix = format!("{old_directory}/");
     let new_prefix = format!("{new_directory}/");
 
@@ -523,6 +528,14 @@ mod tests {
         // the two is mended.
         let two = files(&["a.md", "a.markdown", "a/x.md"]);
         assert_eq!(rename(&two, "a.markdown", "a.txt").unwrap(), renames(&[("a.markdown", "a.txt")]));
+        // Another Markdown extension covers the same directory, so what is under it stays where it
+        // is, and is not said to be renamed.
+        for name in ["plan.markdown", "plan.MD"] {
+            assert_eq!(
+                rename(&notes(), "projects/plan.md", name).unwrap(),
+                renames(&[("projects/plan.md", &format!("projects/{name}"))]),
+            );
+        }
     }
 
     /// A name beginning with a dot leaves a file out of the note tree, as the application's own
