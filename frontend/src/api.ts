@@ -266,12 +266,13 @@ export function addNote(path: string, content: string) {
   });
 }
 
-export function renameNote(oldPath: string, newPath: string) {
-  return getAxios().put(`/notes/${encodePath(newPath)}`, {
-    Rename: {
-      from: oldPath,
-    },
-  });
+// Gives the file at `path` the name `name` where it stands, with the files under it -- a note's
+// children take the new name with it -- in one commit, and gives what it renamed, the file first:
+// nothing for a name it has already. moried lays the rename out, as it does for the `rename_note`
+// tool, and answers a name holding a slash, or one in the way of another file, with why. With
+// `dryRun` nothing is renamed, for the reason to be said before it is asked for.
+export function renameNote(path: string, name: string, dryRun = false): Promise<[string, string][]> {
+    return moveInTree('/v2/renames', { path, name, dry_run: dryRun });
 }
 
 // Moves a note into `folder` -- the directory a note covers to go under it, a folder no note

@@ -45,10 +45,15 @@ describe('the requests for a note', () => {
         expect(client.put.mock.calls[0][0]).toBe(`/notes/${ENCODED_ODD_PATH}`);
     });
 
-    // The new path is in the URL and the old one in the body, which is a path as it is.
-    it('renames to the encoded new path and names the old one as it is', async () => {
-        await renameNote('notes/old#1.md', ODD_PATH);
-        expect(client.put).toHaveBeenCalledWith(`/notes/${ENCODED_ODD_PATH}`, { Rename: { from: 'notes/old#1.md' } });
+    // In the body, where a path and a name are as they are.
+    it('asks for a rename by the file and its new name, and gives what was renamed', async () => {
+        client.post.mockResolvedValueOnce({ data: { renames: [{ from: 'notes/old#1.md', to: ODD_PATH }], commit: 'c' } });
+        expect(await renameNote('notes/old#1.md', 'name#draft?100%.md')).toEqual([['notes/old#1.md', ODD_PATH]]);
+        expect(client.post).toHaveBeenCalledWith('/v2/renames', { path: 'notes/old#1.md', name: 'name#draft?100%.md', dry_run: false });
+
+        client.post.mockResolvedValueOnce({ data: { renames: [], commit: null } });
+        expect(await renameNote('notes/old#1.md', 'old#1.md', true)).toEqual([]);
+        expect(client.post).toHaveBeenLastCalledWith('/v2/renames', { path: 'notes/old#1.md', name: 'old#1.md', dry_run: true });
     });
 
     // In the body, where a path is as it is.

@@ -328,11 +328,10 @@ export const useFilesStore = defineStore('files', () => {
         invalidate();
     }
 
-    async function rename(oldPath: string, newPath: string): Promise<void> {
-        await api.renameNote(oldPath, newPath);
-        await patchEntries((entries) => entries.map(
-            (entry) => entry.path === oldPath ? { ...entry, path: newPath } : entry,
-        ));
+    // Gives a file another name where it stands, with the files under it, and gives what moried
+    // renamed for it, the file first. They are in the listing at once, as a move's are.
+    function rename(path: string, name: string): Promise<[string, string][]> {
+        return moved(api.renameNote(path, name));
     }
 
     // Moves a note in the note tree into `folder`, `''` for the top level, with the files under it,
