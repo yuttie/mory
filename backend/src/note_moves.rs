@@ -489,6 +489,11 @@ mod tests {
             Some(vec![(format!(".tasks/{a}.md"), format!(".tasks/plan-{a}.md"))]),
         );
         assert!(refused(rename(&held, &format!(".tasks/{a}.md"), &format!("{b}.md"))).contains(a));
+        // Its UUID spelt otherwise names another directory, which would leave its subtasks behind.
+        let lettered = "0000000a-0000-4000-8000-00000000000a";
+        let with_subtask = files(&[&format!(".tasks/{lettered}.md"), &format!(".tasks/{lettered}/{b}.md")]);
+        refused(rename(&with_subtask, &format!(".tasks/{lettered}.md"), &format!("{}.md", lettered.to_uppercase())));
+        refused(rename(&with_subtask, &format!(".tasks/{lettered}.md"), &format!("{lettered}.markdown")));
         // A file there named outside the convention is mended so.
         assert_eq!(
             rename(&held, ".tasks/misnamed.md", &format!("misnamed-{b}.md")).unwrap(),

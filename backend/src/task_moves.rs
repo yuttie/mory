@@ -130,27 +130,39 @@ pub fn making(files: &BTreeSet<String>, path: &str) -> Result<(), Refused> {
 }
 
 /// Why a rename from `from` to `to` does not give a task another UUID, if it does not: within
-/// `.tasks/`, a task's file name goes on ending with the UUID it has, which is what keeps its
-/// subtasks under it as a rename gives it another readable name where it stands
-/// (`note_moves::rename`).
+/// `.tasks/`, a task's file name goes on ending with the UUID it has, as it is spelt, and with its
+/// extension, which is what keeps its subtasks under it as a rename gives it another readable name
+/// where it stands (`note_moves::rename`).
 ///
 /// The day plans name a task by its UUID, and its subtasks are in the directory named by it, so a
-/// task given another would be on none of its days, whether or not anything is under it. Nothing
-/// the web app or a tool does needs one changed: a task moves with its UUID (`plan`). Two files
-/// sharing a UUID, which only a file copied by hand makes, are told apart with Git. A file under
-/// `.tasks/` named outside the convention has no UUID to keep, and is mended by a rename into it.
+/// task given another would be on none of its days, whether or not anything is under it. Both
+/// trees take that directory's name as the UUID is written, so the UUID spelt in other letters
+/// names another one, and its subtasks would be left behind. The day plans and the task tools read
+/// a task only from a `.md` file, so a task is renamed to that extension and never from it.
+/// Nothing the web app or a tool does needs any of this changed: a task moves with its file name
+/// (`plan`). Two files sharing a UUID, which only a file copied by hand makes, are told apart with
+/// Git. A file under `.tasks/` named outside the convention has no UUID to keep, and is mended by
+/// a rename into it.
 pub fn keeping(from: &str, to: &str) -> Result<(), Refused> {
     let Some(uuid) = uuid_of(from).filter(|_| to.starts_with(TASKS_DIR)) else {
         return Ok(());
     };
-    if uuid_of(to).is_some_and(|kept| kept.eq_ignore_ascii_case(uuid)) {
+    // The UUID and what follows it, as the file name spells them: `uuid_of` found the UUID at the
+    // end of the name's stem.
+    let name = from.rsplit('/').next().unwrap_or(from);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let kept = &name[stem.len() - uuid.len()..];
+    let mended = format!("{uuid}.md");
+    if uuid_of(to) == Some(uuid) && (to.ends_with(kept) || to.ends_with(&mended)) {
         return Ok(());
     }
+    let ending = if kept == mended { format!("`{kept}`") } else { format!("`{kept}`, or `{mended}`") };
     Err(Refused(format!(
-        "A task's file name under {TASKS_DIR} goes on ending with its UUID, here {uuid}: day \
-         plans name it by that UUID, and its subtasks live in the directory it names. Change only \
-         the readable name before the UUID; to put the task elsewhere in the tree, use Change \
-         Parent in the web app's task editor, or move_task.",
+        "A task's file name under {TASKS_DIR} goes on ending with {ending}: its UUID as it is \
+         spelt, and its extension. Day plans name it by that UUID and read a task only from a \
+         `.md` file, and its subtasks live in the directory the UUID names, letter for letter. \
+         Change only the readable name before the UUID; to put the task elsewhere in the tree, \
+         use Change Parent in the web app's task editor, or move_task.",
     )))
 }
 
@@ -272,9 +284,20 @@ mod tests {
         let other = "2a997a71-0d2b-4938-b8ff-5178c28a5ad9";
         let from = format!(".tasks/report-{uuid}.md");
         assert!(keeping(&from, &format!(".tasks/final-report-{uuid}.md")).is_ok());
-        assert!(keeping(&from, &format!(".tasks/{other}/report-{}.md", uuid.to_uppercase())).is_ok());
         let refused = keeping(&from, &format!(".tasks/report-{other}.md")).unwrap_err().0;
-        assert!(refused.contains(&format!("ending with its UUID, here {uuid}")), "{refused}");
+        assert!(refused.contains(&format!("ending with `{uuid}.md`")), "{refused}");
+        // Spelt in capitals, it names another directory for its subtasks, which both trees take
+        // the UUID as written for.
+        assert!(keeping(&from, &format!(".tasks/report-{}.md", uuid.to_uppercase())).is_err());
+        // Nor does it end with another extension: the day plans and the task tools read a task
+        // only from a `.md` file. One with another is mended to `.md`.
+        assert!(keeping(&from, &format!(".tasks/report-{uuid}.markdown")).is_err());
+        assert!(keeping(&from, &format!(".tasks/report-{uuid}.MD")).is_err());
+        assert!(keeping(&from, &format!(".tasks/report-{uuid}")).is_err());
+        let markdown = format!(".tasks/report-{uuid}.markdown");
+        assert!(keeping(&markdown, &format!(".tasks/{uuid}.md")).is_ok());
+        assert!(keeping(&markdown, &format!(".tasks/plan-{uuid}.markdown")).is_ok());
+        assert!(keeping(&markdown, &format!(".tasks/plan-{uuid}.txt")).is_err());
         // Under `.tasks/` with no UUID at all, it would be out of the tree and off its days.
         assert!(keeping(&from, ".tasks/report.md").is_err());
         // Out of the tree is out of the plans' reach anyway, and a file with no UUID has none to keep.
