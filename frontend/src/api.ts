@@ -184,6 +184,9 @@ export interface ListEntry2 {
   // What some reader does not take of the file's frontmatter, one sentence each: fences the
   // readers find in different places, and keys the listing leaves out. Absent when there is none.
   unread?: string[];
+  // The file's version, as the files API's ETag gives it, for a view changing what it lists to
+  // name. Absent from a listing taken from a moried too old to give it.
+  version?: string;
 }
 
 export function compareTags(a: string, b: string): number {

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { BrowserContext, Locator, Page } from '@playwright/test';
-import { type Repository, mockBackend, uuid } from './backend';
+import { API_URL, type Repository, mockBackend, uuid } from './backend';
 
 // Written by hand rather than by the editor -- a comment, two-space indentation, a flow sequence
 // and a key the editor has no field for -- so rewriting anything but the status shows.
@@ -112,6 +112,47 @@ test('moves a task to the status it is dropped on, asking for nothing but the st
     await expect.poll(() => repository.taskChanges).toEqual([
         { path: ALPHA, change: { status: { kind: 'in_progress' } } },
     ]);
+});
+
+// A board changes what it lists, so it names the version it drew: a change elsewhere since to
+// anything but the status is no bar, and stays.
+test('moves a task changed elsewhere since the board was drawn, keeping that change', async ({ context, page }) => {
+    const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Renamed elsewhere' } }),
+        });
+    }, [`${API_URL}notes/${ALPHA}`, note('Alpha, renamed', ['kind: todo'])]);
+
+    await startDrag(page, task(page, 'Alpha'));
+    await moveOver(page, column(page, 'In progress'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect.poll(() => repository.writes.length).toBe(2);
+    expect(repository.writes[1].content).toMatch(/kind: in_progress[\s\S]*# Alpha, renamed\n$/);
+});
+
+// But a status set elsewhere since is not undone by a drop made of the board as it was.
+test('leaves a task whose status changed elsewhere since the board was drawn, and shows it', async ({ context, page }) => {
+    const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
+    const done = note('Alpha', ['kind: done', 'completed_at: 2026-10-04 12:00:00+09:00']);
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
+        });
+    }, [`${API_URL}notes/${ALPHA}`, done]);
+
+    await startDrag(page, task(page, 'Alpha'));
+    await moveOver(page, column(page, 'In progress'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect(page.getByText('Could not move "Alpha" to In progress: Its status was changed elsewhere since this was drawn')).toBeVisible();
+    expect(repository.writes).toHaveLength(1);
+    expect(repository.taskChanges).toEqual([]);
+    await expect(column(page, 'Done')).toContainText('Alpha');
+    await expect(column(page, 'In progress')).not.toContainText('Alpha');
 });
 
 test('draws a dropped task in its new status before the write lands', async ({ context, page }) => {
