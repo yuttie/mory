@@ -302,6 +302,28 @@ test('logs work on the day shown, on a task planned there or not', async ({ cont
     await expect.poll(() => planOf(repository.writes, '2026-10-05')?.[2]).toEqual({ task: C, result: 'missed' });
 });
 
+// No reader takes the `origin` entries once kept, so moried changes nothing in a month still
+// holding one until a migration or a hand takes it out: work logged there is refused, and the
+// view says why, rather than drawing what was never written.
+test('refuses to log work in a month still holding an origin, and says why', async ({ context, page }) => {
+    await page.clock.setFixedTime(MORNING);
+    const repository = await mockBackend(context, {
+        ...NOTES,
+        '.mory/plans/2026-10.yaml': `2026-10-05:\n    - task: ${A}\n      origin: planned\n`,
+    }, { zone: 'Asia/Tokyo' });
+    await page.goto('/tasks-next/_/descendants/plan');
+    // Named where the month is reported, as the health page reports it.
+    await expect(page.getByRole('alert').filter({ hasText: 'Invalid plan entry on 2026-10-05' }).first()).toContainText('and no origin');
+    await plan(page).locator('.plan-toolbar').getByRole('button', { name: 'Log work' }).click();
+    const dialog = page.getByRole('dialog').filter({ hasText: 'Log work on 2026-10-05' });
+    await dialog.getByRole('combobox', { name: 'Task worked on' }).click();
+    await page.getByRole('option', { name: 'Gamma', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Log work' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'fix it before writing' })).toContainText('unknown field `origin`');
+    await expect(dialog).toBeVisible();
+    expect(repository.writes).toEqual([]);
+});
+
 // The menu is opened by the view, on the task chosen. Left to open on a click as well, Vuetify's own
 // listener on a task it had opened on before closed the menu the view had just opened.
 test('opens a planned task\'s menu again, and on another task', async ({ context, page }) => {
