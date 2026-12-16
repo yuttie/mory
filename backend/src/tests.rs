@@ -4282,7 +4282,7 @@ fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
     let before = head_of(&fixture);
     let dir = fixture.blob_at(before, "dir.md");
 
-    let moved = crate::models::commit_note_move(&fixture.repo, "dir.md", Some("home.md"), None, false)
+    let moved = crate::models::commit_note_move(&fixture.repo, "dir.md", crate::note_moves::Destination::Under("home.md"), None, false)
         .expect("the move should succeed")
         .expect("the note exists");
 
@@ -4303,6 +4303,38 @@ fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
     );
 }
 
+/// A folder is made by the first file put in it, as Git keeps no empty directory, and a move into
+/// one no note covers takes the files under the note along as a move under a note does. A task
+/// goes into no folder.
+#[test]
+fn commit_note_move_puts_a_note_in_a_folder_made_for_it() {
+    use crate::note_moves::Destination::Into;
+    // The fixture holds `dir/other.md`, which goes with the note covering it.
+    let fixture = write_fixture();
+    add_new(&fixture, "dir.md", b"dir\n");
+    let before = head_of(&fixture);
+
+    let moved = crate::models::commit_note_move(&fixture.repo, "dir.md", Into("archive/2026"), None, false)
+        .expect("the move should succeed")
+        .expect("the note exists");
+    let commit = moved.commit.expect("a commit is made");
+    assert_eq!(fixture.repo.find_commit(commit).unwrap().parent_ids().collect::<Vec<_>>(), [before]);
+    assert_eq!(fixture.blob_at(commit, "archive/2026/dir/other.md").as_deref(), Some("other\n"));
+    assert_eq!(fixture.blob_at(commit, "dir.md"), None);
+
+    // Where a file is, there is no folder to make.
+    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", Into("archive/2026/dir.md"), None, true));
+    let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
+    add_new(&fixture, task, b"a\n");
+    let refused = crate::models::commit_move(&fixture.repo, crate::models::Tree::Tasks, task, Into("archive"), None, true)
+        .expect_err("a task goes into no folder");
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some(), "{refused:#}");
+    let top = crate::models::commit_move(&fixture.repo, crate::models::Tree::Tasks, task, Into(""), None, true)
+        .unwrap()
+        .unwrap();
+    assert!(top.renames.is_empty(), "the top of the task tree is where it is");
+}
+
 /// A task's move is made as a note's is: its subtasks with it, in one commit.
 #[test]
 fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
@@ -4321,7 +4353,7 @@ fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
         &fixture.repo,
         crate::models::Tree::Tasks,
         &format!(".tasks/{b}.md"),
-        Some(&format!("{a}.md")),
+        crate::note_moves::Destination::Under(&format!("{a}.md")),
         None,
         false,
     )
@@ -4342,7 +4374,7 @@ fn commit_note_move_only_tries_a_dry_run() {
     crate::models::commit_save(&fixture.repo, "dir.md", b"dir\n", "Add").unwrap();
     let before = head_of(&fixture);
 
-    let tried = crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, true)
+    let tried = crate::models::commit_note_move(&fixture.repo, "note.md", crate::note_moves::Destination::Under("dir.md"), None, true)
         .expect("the move could be made")
         .expect("the note exists");
     assert_eq!(tried.renames, [("note.md".to_owned(), "dir/note.md".to_owned())]);
@@ -4351,8 +4383,8 @@ fn commit_note_move_only_tries_a_dry_run() {
     // A file already at the path the note would take, which only making the renames finds.
     crate::models::commit_save(&fixture.repo, "dir/note.md", b"taken\n", "Add").unwrap();
     let before_refusal = head_of(&fixture);
-    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, true));
-    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, false));
+    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", crate::note_moves::Destination::Under("dir.md"), None, true));
+    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", crate::note_moves::Destination::Under("dir.md"), None, false));
     assert_eq!(head_of(&fixture), before_refusal, "HEAD must not move");
     assert_ne!(before, before_refusal);
 }
@@ -4603,17 +4635,17 @@ fn commit_note_move_makes_no_commit_where_there_is_nothing_to_move() {
     let fixture = write_fixture();
     let before = head_of(&fixture);
 
-    let there = crate::models::commit_note_move(&fixture.repo, "note.md", None, None, false)
+    let there = crate::models::commit_note_move(&fixture.repo, "note.md", crate::note_moves::Destination::Into(""), None, false)
         .expect("a note already there is not an error")
         .expect("the note exists");
     assert!(there.renames.is_empty());
     assert_eq!(there.commit, None);
 
-    let absent = crate::models::commit_note_move(&fixture.repo, "absent.md", None, None, false)
+    let absent = crate::models::commit_note_move(&fixture.repo, "absent.md", crate::note_moves::Destination::Into(""), None, false)
         .expect("a missing note is not an error");
     assert_eq!(absent, None);
 
-    let refused = crate::models::commit_note_move(&fixture.repo, "note.md", Some("note.md"), None, false)
+    let refused = crate::models::commit_note_move(&fixture.repo, "note.md", crate::note_moves::Destination::Under("note.md"), None, false)
         .expect_err("a note does not go under itself");
     assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some());
 

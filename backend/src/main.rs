@@ -2966,12 +2966,28 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     pub struct NoteMove {
         /// The note to move.
         pub path: String,
-        /// The note to put it under, or nothing for the top level.
+        /// The note to put it under. Nothing, and no `folder`, for the top level.
         #[serde(default)]
         pub parent: Option<String>,
+        /// The folder to put it in instead, whether a note covers it or not and whether anything
+        /// is in it yet: a note's alone, as a task's place is named by its parent.
+        #[serde(default)]
+        pub folder: Option<String>,
         /// Only say what the move would rename, or why it would be refused.
         #[serde(default)]
         pub dry_run: bool,
+    }
+
+    impl NoteMove {
+        /// Where the move puts the note: under `parent`, into `folder`, or at the top level for
+        /// neither. Both is refused, as it says two places.
+        fn destination(&self) -> Result<note_moves::Destination<'_>, &'static str> {
+            match (&self.parent, &self.folder) {
+                (Some(_), Some(_)) => Err("Give the note to put it under, or the folder to put it in, not both."),
+                (Some(parent), None) => Ok(note_moves::Destination::Under(parent)),
+                (None, folder) => Ok(note_moves::Destination::Into(folder.as_deref().unwrap_or(""))),
+            }
+        }
     }
 
     #[derive(Debug, Serialize)]
@@ -2988,17 +3004,21 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         pub commit: Option<String>,
     }
 
-    /// Move a note under another, or to the top level, with the files under it, in one commit:
-    /// what the Move dialog asks for, and the same move the `move_note` tool makes. 404 when the
-    /// note is not there, and 409 with the reason for a move that is refused; nothing is renamed
-    /// either way.
+    /// Move a note under another, into a folder, or to the top level, with the files under it,
+    /// in one commit: what the Move dialog asks for, and the same move the `move_note` tool
+    /// makes. 404 when the note is not there, and 409 with the reason for a move that is refused;
+    /// nothing is renamed either way.
     pub async fn post_note_moves(
         extract::State(state): extract::State<AppState>,
         Json(body): Json<NoteMove>,
     ) -> Response {
         tracing::debug!("v2::post_note_moves");
+        let destination = match body.destination() {
+            Ok(destination) => destination,
+            Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        };
         let moved = state
-            .move_in_tree(models::Tree::Notes, &body.path, body.parent.as_deref(), None, body.dry_run)
+            .move_in_tree(models::Tree::Notes, &body.path, destination, None, body.dry_run)
             .await;
         moved_response(&body.path, moved)
     }
@@ -3011,8 +3031,12 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         Json(body): Json<NoteMove>,
     ) -> Response {
         tracing::debug!("v2::post_task_moves");
+        let destination = match body.destination() {
+            Ok(destination) => destination,
+            Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        };
         let moved = state
-            .move_in_tree(models::Tree::Tasks, &body.path, body.parent.as_deref(), None, body.dry_run)
+            .move_in_tree(models::Tree::Tasks, &body.path, destination, None, body.dry_run)
             .await;
         moved_response(&body.path, moved)
     }
@@ -4070,34 +4094,37 @@ mod models {
         Tasks,
     }
 
-    /// Move the note at `path` under the note at `parent`, or to the top level, with the files
-    /// under it, as `note_moves::plan` lays the move out over what HEAD holds, in one commit.
+    /// Move the note at `path` where `destination` says, under a note or into a folder, with the
+    /// files under it, as `note_moves::plan` lays the move out over what HEAD holds, in one
+    /// commit.
     ///
     /// Planned and committed under the one lock on the repository, so it is the files there as it
     /// is made that move, whatever listing the one asking held. `None` when there is no file at
     /// `path`; a `note_moves::Refused` or a `PathConflict` for a move that is not made. With
     /// `dry_run` the renames are tried against HEAD and nothing is committed, for the Move dialog
-    /// to say why a parent cannot be chosen before it is.
+    /// to say why a place cannot be chosen before it is.
     pub(crate) fn commit_note_move(
         repo: &Repository,
         path: &str,
-        parent: Option<&str>,
+        destination: crate::note_moves::Destination,
         message: Option<&str>,
         dry_run: bool,
     ) -> Result<Option<NoteMoved>> {
-        commit_move(repo, Tree::Notes, path, parent, message, dry_run)
+        commit_move(repo, Tree::Notes, path, destination, message, dry_run)
     }
 
     /// A move in either tree, as `commit_note_move` makes a note's: a task's is laid out by
-    /// `task_moves::plan`, and made the same way.
+    /// `task_moves::plan`, and made the same way. A task goes under a task, or to the top of the
+    /// task tree for the top level, and into no folder: its place is named by its parent's UUID.
     pub(crate) fn commit_move(
         repo: &Repository,
         tree: Tree,
         path: &str,
-        parent: Option<&str>,
+        destination: crate::note_moves::Destination,
         message: Option<&str>,
         dry_run: bool,
     ) -> Result<Option<NoteMoved>> {
+        use crate::note_moves::{Destination, Refused};
         let (mut index, head_commit) = head_index(repo)?;
         // A path that is not UTF-8 is no note's, and is in nobody's way: the renames are checked
         // against the index itself.
@@ -4105,9 +4132,18 @@ mod models {
             .iter()
             .filter_map(|entry| String::from_utf8(entry.path).ok())
             .collect();
-        let planned = match tree {
-            Tree::Notes => crate::note_moves::plan(&files, path, parent)?,
-            Tree::Tasks => crate::task_moves::plan(&files, path, parent)?,
+        let planned = match (tree, destination) {
+            (Tree::Notes, destination) => crate::note_moves::plan(&files, path, destination)?,
+            (Tree::Tasks, Destination::Under(parent)) => crate::task_moves::plan(&files, path, Some(parent))?,
+            (Tree::Tasks, Destination::Into(folder)) if folder.trim_matches('/').is_empty() => {
+                crate::task_moves::plan(&files, path, None)?
+            },
+            (Tree::Tasks, Destination::Into(folder)) => {
+                return Err(Refused(format!(
+                    "A task goes under another task, or to the top of the task tree, and into no \
+                     folder such as {folder}: its place is named by its parent's UUID.",
+                )).into());
+            },
         };
         let Some(renames) = planned else {
             return Ok(None);
@@ -4672,11 +4708,11 @@ mod models {
             &self,
             tree: Tree,
             path: &str,
-            parent: Option<&str>,
+            destination: crate::note_moves::Destination<'_>,
             message: Option<&str>,
             dry_run: bool,
         ) -> Result<Option<NoteMoved>> {
-            let moved = commit_move(&self.repo.lock().unwrap(), tree, path, parent, message, dry_run)?;
+            let moved = commit_move(&self.repo.lock().unwrap(), tree, path, destination, message, dry_run)?;
             if moved.as_ref().is_some_and(|moved| moved.commit.is_some()) {
                 self.nudge_cache().await;
             }

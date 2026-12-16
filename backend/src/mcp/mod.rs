@@ -377,17 +377,18 @@ impl Mory {
 
     #[tool(
         name = "move_note",
-        description = "Move a note under another note, or to the top level, keeping its file \
-                       name, and commit it. Requires the notes:write scope.\n\nA note's place \
-                       in the note tree is its path, so this renames the note into the directory \
-                       its new parent covers (`plan.md` under `ideas.md` becomes \
-                       `ideas/plan.md`) and every file in the directory the note itself covers \
-                       with it, in one commit: the web app's Move. Use it rather than \
-                       rename_note to change where a note is in the tree, since rename_note \
-                       moves one file and leaves the notes under it behind. Refuses a file \
-                       under `.tasks/`, `.events/` or `.mory/`, a move under the note itself, \
-                       and one that meets a file or a directory already there; nothing is \
-                       renamed then. Links to the files moved are not rewritten.",
+        description = "Move a note under another note, into a folder, or to the top level, \
+                       keeping its file name, and commit it. Requires the notes:write \
+                       scope.\n\nA note's place in the note tree is its path, so this renames \
+                       the note into the directory its new parent covers (`plan.md` under \
+                       `ideas.md` becomes `ideas/plan.md`), or into the folder named \
+                       (`archive/2026`, which need not exist yet), and every file in the \
+                       directory the note itself covers with it, in one commit: the web app's \
+                       Move. This is how a note changes where it is; rename_note changes only \
+                       its name. Refuses a file under `.tasks/`, `.events/` or `.mory/`, a folder \
+                       there, a move under the note itself, and one that meets a file or a \
+                       directory already there; nothing is renamed then. Links to the files moved \
+                       are not rewritten.",
         annotations(title = "Move a note in the note tree", read_only_hint = false,
                     destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
@@ -420,7 +421,7 @@ impl Mory {
     )]
     pub async fn move_task(
         &self,
-        Parameters(args): Parameters<tools::MoveNoteArgs>,
+        Parameters(args): Parameters<tools::MoveTaskArgs>,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
         if !granted(&context, SCOPE_WRITE) {

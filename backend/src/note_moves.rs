@@ -1,11 +1,13 @@
-//! Where a note goes in the note tree: the renames that make it a child of another note, or a
-//! top-level one. The web app's Move and the `move_note` tool both ask this, so a move is the
-//! same whichever asks for it.
+//! Where a note goes in the note tree: the renames that make it a child of another note, put it
+//! in a folder, or make it a top-level one. The web app's Move and the `move_note` tool both ask
+//! this, so a move is the same whichever asks for it.
 //!
 //! A note's place in the note tree is its path. A Markdown file covers the directory named as it
 //! is without its extension, and the files in that directory are drawn under it
 //! (`frontend/src/path-forest.ts`), so a note goes under another by being renamed into the
-//! directory that one covers, and the files in its own directory go with it.
+//! directory that one covers, and the files in its own directory go with it. A directory no note
+//! covers is drawn as a folder, and a note goes into one the same way, whether or not anything is
+//! in it yet: Git keeps no empty directory, so a new folder is made by the first file put in it.
 
 use std::collections::BTreeSet;
 
@@ -48,9 +50,38 @@ fn name_of(path: &str) -> &str {
     path.rfind('/').map_or(path, |slash| &path[slash + 1..])
 }
 
-/// The renames that make the note at `path` a child of the note at `parent`, or a top-level note
-/// for `None`, among `files`, the paths HEAD holds: its own first, then one for each file in the
-/// directory it covers. The note keeps its file name. Empty for a note already there.
+/// Where a move puts a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination<'a> {
+    /// Under the note at this path: in the directory it covers.
+    Under(&'a str),
+    /// In this folder, whether a note covers it or not and whether anything is in it yet, or at
+    /// the top level for `""`.
+    Into(&'a str),
+}
+
+/// The folder a move into `folder` puts a note in, without a slash at either end: `""` for the
+/// top level. One of the application's own directories is refused, as is a path no folder has.
+fn folder_of(folder: &str) -> Result<&str, Refused> {
+    let folder = folder.trim_matches('/');
+    if folder.is_empty() {
+        return Ok(folder);
+    }
+    if folder.split('/').any(|segment| segment.is_empty() || segment == "." || segment == "..") {
+        return Err(Refused(format!("{folder} is no folder's path.")));
+    }
+    if is_hidden(folder) {
+        return Err(Refused(format!(
+            "{folder} is not in the note tree: the application's own directories are laid out as \
+             their readers need.",
+        )));
+    }
+    Ok(folder)
+}
+
+/// The renames that put the note at `path` where `destination` says, among `files`, the paths
+/// HEAD holds: its own first, then one for each file in the directory it covers. The note keeps
+/// its file name. Empty for a note already there.
 ///
 /// `None` when there is no file at `path`. What is at the paths the files go to is not looked at
 /// here: making the renames refuses a file or a directory already there, as any rename does. What
@@ -59,7 +90,7 @@ fn name_of(path: &str) -> &str {
 pub fn plan(
     files: &BTreeSet<String>,
     path: &str,
-    parent: Option<&str>,
+    destination: Destination,
 ) -> Result<Option<Vec<(String, String)>>, Refused> {
     if !files.contains(path) {
         return Ok(None);
@@ -70,26 +101,28 @@ pub fn plan(
              their readers need.",
         )));
     }
-    let new_path = match parent {
-        None => name_of(path).to_owned(),
-        Some(parent) => {
+    let directory = match destination {
+        Destination::Under(parent) => {
             if !files.contains(parent) {
                 return Err(Refused(format!("There is no note at {parent} to move it under.")));
             }
             let Some(directory) = cover_of(parent).filter(|_| !is_hidden(parent)) else {
                 return Err(Refused(format!("{parent} cannot have a note under it.")));
             };
-            format!("{directory}/{}", name_of(path))
+            directory
         },
+        Destination::Into(folder) => folder_of(folder)?,
+    };
+    let new_path = match directory {
+        "" => name_of(path).to_owned(),
+        directory => format!("{directory}/{}", name_of(path)),
     };
     if new_path == path {
         return Ok(Some(Vec::new()));
     }
 
-    let old_directory = cover_of(path).map(str::to_owned);
-    if let Some(old_directory) = &old_directory {
-        let old_prefix = format!("{old_directory}/");
-        if parent.is_some_and(|parent| parent == path || parent.starts_with(&old_prefix)) {
+    if let Some(own) = cover_of(path) {
+        if directory == own || directory.starts_with(&format!("{own}/")) {
             return Err(Refused("A note cannot be moved under itself or a note under it.".to_owned()));
         }
     }
@@ -175,6 +208,9 @@ pub fn message(renames: &[(String, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Destination::{Into, Under};
+
+    const TOP: Destination = Into("");
 
     fn files(paths: &[&str]) -> BTreeSet<String> {
         paths.iter().map(|path| (*path).to_owned()).collect()
@@ -207,7 +243,7 @@ mod tests {
     #[test]
     fn a_note_takes_everything_under_it_along() {
         assert_eq!(
-            plan(&notes(), "projects/plan.md", Some("ideas.md")).unwrap(),
+            plan(&notes(), "projects/plan.md", Under("ideas.md")).unwrap(),
             renames(&[
                 ("projects/plan.md", "ideas/plan.md"),
                 ("projects/plan/figure.png", "ideas/plan/figure.png"),
@@ -220,7 +256,7 @@ mod tests {
     #[test]
     fn a_note_moves_to_the_top_level() {
         assert_eq!(
-            plan(&notes(), "projects/plan/step.md", None).unwrap(),
+            plan(&notes(), "projects/plan/step.md", TOP).unwrap(),
             renames(&[
                 ("projects/plan/step.md", "step.md"),
                 ("projects/plan/step/detail.md", "step/detail.md"),
@@ -230,42 +266,80 @@ mod tests {
 
     #[test]
     fn a_note_with_a_like_name_stays_where_it_is() {
-        let planned = plan(&notes(), "projects/plan.md", None).unwrap().unwrap();
+        let planned = plan(&notes(), "projects/plan.md", TOP).unwrap().unwrap();
         assert!(planned.iter().all(|(from, _)| !from.starts_with("projects/planning")));
         assert_eq!(planned.len(), 4);
     }
 
     #[test]
     fn a_note_already_there_moves_nowhere() {
-        assert_eq!(plan(&notes(), "projects/plan.md", Some("projects.md")).unwrap(), renames(&[]));
-        assert_eq!(plan(&notes(), "ideas.md", None).unwrap(), renames(&[]));
+        assert_eq!(plan(&notes(), "projects/plan.md", Under("projects.md")).unwrap(), renames(&[]));
+        assert_eq!(plan(&notes(), "ideas.md", TOP).unwrap(), renames(&[]));
     }
 
     #[test]
     fn a_file_that_is_not_there_is_not_found() {
-        assert_eq!(plan(&notes(), "absent.md", None).unwrap(), None);
-        assert_eq!(plan(&notes(), "projects", None).unwrap(), None);
+        assert_eq!(plan(&notes(), "absent.md", TOP).unwrap(), None);
+        assert_eq!(plan(&notes(), "projects", TOP).unwrap(), None);
     }
 
     #[test]
     fn a_note_does_not_go_under_itself() {
-        refused(plan(&notes(), "projects/plan.md", Some("projects/plan.md")));
-        refused(plan(&notes(), "projects/plan.md", Some("projects/plan/step/detail.md")));
+        refused(plan(&notes(), "projects/plan.md", Under("projects/plan.md")));
+        refused(plan(&notes(), "projects/plan.md", Under("projects/plan/step/detail.md")));
     }
 
     #[test]
     fn a_parent_must_be_a_note_of_the_tree() {
-        refused(plan(&notes(), "ideas.md", Some(".mory/tasks.yaml")));
-        refused(plan(&notes(), "ideas.md", Some("projects/plan/figure.png")));
+        refused(plan(&notes(), "ideas.md", Under(".mory/tasks.yaml")));
+        refused(plan(&notes(), "ideas.md", Under("projects/plan/figure.png")));
         assert_eq!(
-            refused(plan(&notes(), "ideas.md", Some("absent.md"))),
+            refused(plan(&notes(), "ideas.md", Under("absent.md"))),
             "There is no note at absent.md to move it under.",
         );
     }
 
     #[test]
     fn a_file_of_the_application_is_not_moved() {
-        refused(plan(&notes(), ".mory/tasks.yaml", Some("ideas.md")));
+        refused(plan(&notes(), ".mory/tasks.yaml", Under("ideas.md")));
+    }
+
+    #[test]
+    fn a_note_goes_into_a_folder_whether_or_not_one_is_there() {
+        // One no note covers, with a note in it already.
+        assert_eq!(
+            plan(&notes(), "ideas.md", Into("stray")).unwrap(),
+            renames(&[("ideas.md", "stray/ideas.md")]),
+        );
+        // One nothing is in yet, which the move makes, and the notes under it go too.
+        assert_eq!(
+            plan(&notes(), "projects/plan/step.md", Into("/archive/2026/")).unwrap(),
+            renames(&[
+                ("projects/plan/step.md", "archive/2026/step.md"),
+                ("projects/plan/step/detail.md", "archive/2026/step/detail.md"),
+            ]),
+        );
+        // One a note covers, as under that note.
+        assert_eq!(
+            plan(&notes(), "ideas.md", Into("projects")).unwrap(),
+            plan(&notes(), "ideas.md", Under("projects.md")).unwrap(),
+        );
+        assert_eq!(plan(&notes(), "stray/note.md", Into("stray")).unwrap(), renames(&[]));
+    }
+
+    #[test]
+    fn a_folder_is_one_of_the_note_tree() {
+        assert_eq!(refused(plan(&notes(), "ideas.md", Into("a//b"))), "a//b is no folder's path.");
+        refused(plan(&notes(), "ideas.md", Into("../outside")));
+        refused(plan(&notes(), "ideas.md", Into(".events")));
+        refused(plan(&notes(), "ideas.md", Into("archive/.hidden")));
+        // Nor the folder the note itself covers, nor one under it.
+        refused(plan(&notes(), "projects/plan.md", Into("projects/plan")));
+        refused(plan(&notes(), "projects/plan.md", Into("projects/plan/step/new")));
+        assert_eq!(
+            plan(&notes(), "projects/plan.md", Into("projects/planned")).unwrap().unwrap()[0],
+            ("projects/plan.md".to_owned(), "projects/planned/plan.md".to_owned()),
+        );
     }
 
     #[test]
@@ -274,7 +348,7 @@ mod tests {
         held.insert("ideas/plan.png".to_owned());
         held.insert("ideas/plan/x.md".to_owned());
         assert_eq!(
-            plan(&held, "ideas/plan.png", Some("archive.md")).unwrap(),
+            plan(&held, "ideas/plan.png", Under("archive.md")).unwrap(),
             renames(&[("ideas/plan.png", "archive/plan.png")]),
         );
     }
@@ -284,7 +358,7 @@ mod tests {
         let mut held = notes();
         held.insert("deep/stray.md".to_owned());
         assert_eq!(
-            refused(plan(&held, "deep/stray.md", None)),
+            refused(plan(&held, "deep/stray.md", TOP)),
             "There is already a directory at stray.",
         );
     }
@@ -293,7 +367,7 @@ mod tests {
     fn a_note_may_take_the_directory_it_leaves() {
         let held = files(&["t/t.md", "t/t/x.md"]);
         assert_eq!(
-            plan(&held, "t/t.md", None).unwrap(),
+            plan(&held, "t/t.md", TOP).unwrap(),
             renames(&[("t/t.md", "t.md"), ("t/t/x.md", "t/x.md")]),
         );
     }
@@ -301,15 +375,15 @@ mod tests {
     #[test]
     fn files_two_notes_cover_are_not_taken_from_either() {
         let held = files(&["a.md", "a.markdown", "a/x.md", "b.md", "c.md", "c/a.markdown"]);
-        refused(plan(&held, "a.md", Some("b.md")));
-        refused(plan(&held, "a.markdown", Some("b.md")));
+        refused(plan(&held, "a.md", Under("b.md")));
+        refused(plan(&held, "a.markdown", Under("b.md")));
         // With nothing under them, each moves alone.
         let bare = files(&["a.md", "a.markdown", "b.md"]);
-        assert_eq!(plan(&bare, "a.md", Some("b.md")).unwrap(), renames(&[("a.md", "b/a.md")]));
+        assert_eq!(plan(&bare, "a.md", Under("b.md")).unwrap(), renames(&[("a.md", "b/a.md")]));
         // Nor are files brought to a directory another note covers.
         let held = files(&["a.md", "a/x.md", "c.md", "c/a.markdown"]);
         assert_eq!(
-            refused(plan(&held, "a.md", Some("c.md"))),
+            refused(plan(&held, "a.md", Under("c.md"))),
             "c/a.markdown already has c/a for what is under it.",
         );
     }

@@ -1647,10 +1647,28 @@ pub async fn rename_note(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MoveNoteArgs {
-    /// The repository path of the note, or the task, to move.
+    /// The repository path of the note to move.
     pub path: String,
-    /// The repository path of the note, or the task, to put it under. Omit, or give null, to
-    /// put it at the top level.
+    /// The repository path of the note to put it under (`ideas.md` puts it in `ideas/`). Omit
+    /// it, and `folder`, to put the note at the top level.
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// The folder to put it in instead, as a repository path (`archive/2026`): one no note
+    /// covers, or one nothing is in yet, which the move makes. Not with `parent`.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// The commit message. Omit for "Move <from> to <to>" with the files that went with it listed
+    /// below, which is what the web app writes.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MoveTaskArgs {
+    /// The repository path of the task to move.
+    pub path: String,
+    /// The repository path of the task to put it under. Omit, or give null, to put it at the
+    /// top of the task tree.
     #[serde(default)]
     pub parent: Option<String>,
     /// The commit message. Omit for "Move <from> to <to>" with the files that went with it listed
@@ -1680,35 +1698,59 @@ pub async fn move_note(
     state: &AppState,
     args: MoveNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
-    move_in_tree(state, crate::models::Tree::Notes, args).await
+    let folder = match (&args.parent, args.folder.as_deref().map(str::trim)) {
+        (Some(_), Some(_)) => {
+            return Ok(tool_error("Give the note to put it under, or the folder to put it in, not both."));
+        },
+        // Not `safe_path`, which takes no folder: `note_moves::plan` holds a folder to the note
+        // tree's, and the commit to a path Git takes.
+        (_, folder) => folder,
+    };
+    let to = Place { parent: args.parent, folder: folder.map(str::to_owned) };
+    move_in_tree(state, crate::models::Tree::Notes, args.path, to, args.message).await
 }
 
 /// The task tree's move, as `move_note` is the note tree's.
 pub async fn move_task(
     state: &AppState,
-    args: MoveNoteArgs,
+    args: MoveTaskArgs,
 ) -> Result<CallToolResult, ErrorData> {
-    move_in_tree(state, crate::models::Tree::Tasks, args).await
+    let to = Place { parent: args.parent, folder: None };
+    move_in_tree(state, crate::models::Tree::Tasks, args.path, to, args.message).await
+}
+
+/// Where a move tool was asked to put a file: under `parent`, into `folder`, or at the top for
+/// neither.
+struct Place {
+    parent: Option<String>,
+    folder: Option<String>,
 }
 
 async fn move_in_tree(
     state: &AppState,
     tree: crate::models::Tree,
-    args: MoveNoteArgs,
+    path: String,
+    to: Place,
+    message: Option<String>,
 ) -> Result<CallToolResult, ErrorData> {
-    let path = match safe_path(&args.path) {
+    use crate::note_moves::Destination;
+    let path = match safe_path(&path) {
         Ok(path) => path,
         Err(message) => return Ok(tool_error(message)),
     };
-    let parent = match args.parent.as_deref().map(safe_path).transpose() {
+    let parent = match to.parent.as_deref().map(safe_path).transpose() {
         Ok(parent) => parent,
         Err(message) => return Ok(tool_error(message)),
+    };
+    let destination = match (&parent, &to.folder) {
+        (Some(parent), _) => Destination::Under(parent),
+        (None, folder) => Destination::Into(folder.as_deref().unwrap_or("")),
     };
     let top = match tree {
         crate::models::Tree::Notes => "a top-level note",
         crate::models::Tree::Tasks => "at the top of the task tree",
     };
-    match state.move_in_tree(tree, &path, parent.as_deref(), args.message.as_deref(), false).await {
+    match state.move_in_tree(tree, &path, destination, message.as_deref(), false).await {
         Ok(Some(crate::models::NoteMoved { renames, commit: Some(commit), message })) => {
             json_result(&MoveNoteOutput {
                 path: renames.first().map(|(_, to)| to.clone()).unwrap_or(path),
@@ -1717,9 +1759,12 @@ async fn move_in_tree(
                 message: message.unwrap_or_default(),
             })
         },
-        Ok(Some(_)) => Ok(tool_error(match parent {
-            Some(parent) => format!("{path:?} is already under {parent:?}, so nothing was moved."),
-            None => format!("{path:?} is already {top}, so nothing was moved."),
+        Ok(Some(_)) => Ok(tool_error(match destination {
+            Destination::Under(parent) => format!("{path:?} is already under {parent:?}, so nothing was moved."),
+            Destination::Into(folder) if !folder.trim_matches('/').is_empty() => {
+                format!("{path:?} is already in {folder:?}, so nothing was moved.")
+            },
+            Destination::Into(_) => format!("{path:?} is already {top}, so nothing was moved."),
         })),
         Ok(None) => Ok(tool_error(format!("No file at {path:?}, so nothing was moved."))),
         Err(e) if e.downcast_ref::<crate::note_moves::Refused>().is_some()
@@ -1729,7 +1774,7 @@ async fn move_in_tree(
             Ok(tool_error(format!("{path:?} was not moved: {e}")))
         },
         Err(e) => {
-            tracing::error!("MCP move failed for {} under {:?}: {:?}", path, parent, e);
+            tracing::error!("MCP move failed for {} to {:?}: {:?}", path, destination, e);
             Ok(tool_error(format!("{path:?} could not be moved: {e:#}")))
         },
     }
