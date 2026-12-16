@@ -392,8 +392,8 @@ note as it stands if what it sets -- its title, the text under it, `tags`, and e
 neither undone nor in the way, and one to what the change sets is not undone unseen.
 `update_task` checks a version so (`check_version`), as the web app's task changes are checked
 (`task_changes::edit`): the editor's, of the note it read, and a board's or the Plan view's, of the
-version the listing gives each file (`version`), as they change what they list rather than a note
-they read. A deletion still names the whole file, as does `update_note`.
+version the listing gave a task when the view drew it (`TaskNode.version`), as they change what they
+list rather than a note they read, and the listing may be taken again before a change is sent. A deletion still names the whole file, as does `update_note`.
 
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask
