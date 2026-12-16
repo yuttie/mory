@@ -4184,7 +4184,7 @@ fn commit_rename_keeps_a_task_its_uuid() {
     ] {
         let refused = commit_rename(&fixture.repo, &format!(".tasks/report-{a}.md"), &to, "Rename").expect_err("a task keeps its UUID");
         let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
-        assert!(why.0.contains(&format!("ending with its UUID, {a}")), "{to}: {why}");
+        assert!(why.0.contains(&format!("ending with its UUID, here {a}")), "{to}: {why}");
     }
     assert_eq!(head_of(&fixture), before, "HEAD must not move");
 
@@ -4301,6 +4301,50 @@ fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
         made.message().ok(),
         Some("Move dir.md to home/dir.md\n\nWith it:\n\n- dir/other.md to home/dir/other.md\n"),
     );
+}
+
+/// A rename gives the file another name where it stands, and a note's children the new name with
+/// it, in one commit, so they stay under it: renamed one by one, the note would stand for a while
+/// apart from what is under it, and for good where a later rename were refused.
+#[test]
+fn commit_rename_in_place_renames_a_note_and_its_directory_in_one_commit() {
+    use crate::models::{commit_rename_in_place, commit_save};
+    // The fixture holds `dir/other.md`, which goes with the note covering it.
+    let fixture = write_fixture();
+    commit_save(&fixture.repo, "dir.md", b"dir\n", "Add").unwrap();
+    let before = head_of(&fixture);
+    let dir = fixture.blob_at(before, "dir.md");
+
+    let tried = commit_rename_in_place(&fixture.repo, "dir.md", "folder.md", None, true).unwrap().unwrap();
+    assert_eq!(tried.commit, None);
+    assert_eq!(head_of(&fixture), before, "a dry run commits nothing");
+    let renamed = commit_rename_in_place(&fixture.repo, "dir.md", "folder.md", None, false).unwrap().unwrap();
+    assert_eq!(renamed.renames, tried.renames);
+    let commit = renamed.commit.expect("a commit is made");
+    let made = fixture.repo.find_commit(commit).unwrap();
+    assert_eq!(made.parent_ids().collect::<Vec<_>>(), [before], "one commit for the whole rename");
+    assert_eq!(made.message().ok(), Some("Rename dir.md to folder.md\n\nWith it:\n\n- dir/other.md to folder/other.md\n"));
+    assert_eq!(fixture.blob_at(commit, "folder.md"), dir);
+    assert_eq!(fixture.blob_at(commit, "folder/other.md").as_deref(), Some("other\n"));
+    assert_eq!(fixture.blob_at(commit, "dir/other.md"), None);
+
+    // Onto a file there, nothing is renamed: one that covers nothing is refused as any rename is,
+    // and a note with files under it as a move is, since they would be under the other one too.
+    commit_save(&fixture.repo, "plain.txt", b"plain\n", "Add").unwrap();
+    assert_conflict(commit_rename_in_place(&fixture.repo, "plain.txt", "note.md", None, false));
+    let refused = commit_rename_in_place(&fixture.repo, "folder.md", "note.md", None, false).expect_err("note.md is there");
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some(), "{refused:#}");
+    // Nor is a note made of a file carrying a time, nor a task given another UUID.
+    commit_save(&fixture.repo, "draft.txt", b"---\ncreated_at: 2001-01-01 00:00:00+09:00\n---\n", "Add").unwrap();
+    let refused = commit_rename_in_place(&fixture.repo, "draft.txt", "draft.md", None, false).expect_err("no note is made with that time");
+    assert!(refused.downcast_ref::<crate::creation::Refused>().is_some(), "{refused:#}");
+    let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
+    add_new(&fixture, task, b"a\n");
+    let refused = commit_rename_in_place(&fixture.repo, task, "00000002-0000-4000-8000-000000000000.md", None, false)
+        .expect_err("a task keeps its UUID");
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some(), "{refused:#}");
+    let absent = commit_rename_in_place(&fixture.repo, "absent.md", "b.md", None, false).unwrap();
+    assert!(absent.is_none());
 }
 
 /// A folder is made by the first file put in it, as Git keeps no empty directory, and a move into

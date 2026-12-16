@@ -1574,46 +1574,43 @@ pub async fn delete_note(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RenameNoteArgs {
-    /// The note's current repository path.
-    pub from: String,
-    /// Where it should be. A task keeps the UUID its file name ends with, so renaming one means
+    /// The repository path of the file to rename.
+    pub path: String,
+    /// Its new name, with its extension, in the directory it is in: a name alone, without a
+    /// slash (`scheme.md`). A task keeps the UUID its file name ends with, so renaming one means
     /// changing only the readable prefix before it.
-    pub to: String,
-    /// The commit message. Omit for "Rename <from> to <to>", which is what the web app writes.
+    pub name: String,
+    /// The commit message. Omit for "Rename <from> to <to>" with the files that went with it
+    /// listed below, which is what the web app writes.
     #[serde(default)]
     pub message: Option<String>,
 }
 
+/// The web app's Rename, through the function it calls: one plan, one commit, whichever asks.
 pub async fn rename_note(
     state: &AppState,
     args: RenameNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
     // The source is only checked for safety -- renaming a badly-named task into a conforming
-    // name is the other way to repair a broken tree -- but it is still checked, because renaming
-    // *out of* a read-only path removes it just as surely as deleting it. The destination is
-    // where content lands, so it gets the full rules: after a move into the task tree is refused,
-    // which a model told the naming there would only meet on its next call.
-    let (from, to) = match (safe_path(&args.from), safe_path(&args.to)) {
-        (Ok(from), Ok(to)) => (from, to),
-        (Err(message), _) | (_, Err(message)) => return Ok(tool_error(message)),
+    // name is the other way to mend the tree -- but it is still checked, because renaming a
+    // read-only file away removes it just as surely as deleting it. The new path is where content
+    // lands, so it gets the full rules.
+    let from = match safe_path(&args.path) {
+        Ok(from) => from,
+        Err(message) => return Ok(tool_error(message)),
     };
-    if let Err(refused) = crate::task_moves::entering(&from, &to) {
-        return Ok(tool_error(refused.0));
-    }
+    let to = match crate::note_moves::renamed(&from, &args.name) {
+        Ok(to) => to,
+        Err(refused) => return Ok(tool_error(refused.0)),
+    };
     let to = match writable_path(&to) {
         Ok(to) => to,
         Err(message) => return Ok(tool_error(message)),
     };
     if from == to {
-        return Ok(tool_error("The source and destination are the same path."));
+        return Ok(tool_error(format!("{from:?} is named so already.")));
     }
-    if let Err(refused) = crate::task_moves::keeping(&from, &to) {
-        return Ok(tool_error(refused.0));
-    }
-    if crate::find_entry_blob(state, &to).await.is_some() {
-        return Ok(tool_error(format!("{to:?} already exists.")));
-    }
-    // Moved there, a file is the calendar settings as surely as one update_note writes there.
+    // Renamed there, a file is the calendar settings as surely as one update_note writes there.
     if to == crate::v2::CALENDARS_PATH {
         if let Some(text) = note_text(state, &from).await? {
             if let Err(message) = check_settings(&to, &text) {
@@ -1622,21 +1619,24 @@ pub async fn rename_note(
         }
     }
 
-    let message = args
-        .message
-        .unwrap_or_else(|| format!("Rename {from} to {to}"));
-    match state.rename_note(&from, &to, &message).await {
-        Ok(Some(commit)) => json_result(&WriteOutput {
-            path: to,
-            commit: commit.to_string(),
-            message,
-        }),
+    match state.rename_in_place(&from, &args.name, args.message.as_deref(), false).await {
+        Ok(Some(crate::models::NoteMoved { renames, commit: Some(commit), message })) => {
+            json_result(&MoveNoteOutput {
+                path: to,
+                renames: renames.into_iter().map(|(from, to)| MovedFile { from, to }).collect(),
+                commit: commit.to_string(),
+                message: message.unwrap_or_default(),
+            })
+        },
+        Ok(Some(_)) => Ok(tool_error(format!("{from:?} is named so already."))),
         Ok(None) => Ok(tool_error(format!("No file at {from:?}, so nothing was renamed."))),
         Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some()
-            || e.downcast_ref::<crate::note_moves::Refused>().is_some() =>
+            || e.downcast_ref::<crate::note_moves::Refused>().is_some()
+            || e.downcast_ref::<crate::models::PathConflict>().is_some()
+            || e.downcast_ref::<crate::models::BadPath>().is_some() =>
         {
             tracing::info!("MCP rename_note refused {} -> {}: {:#}", from, to, e);
-            Ok(tool_error(e.to_string()))
+            Ok(tool_error(format!("{from:?} was not renamed: {e}")))
         },
         Err(e) => {
             tracing::error!("MCP rename_note failed for {} -> {}: {:?}", from, to, e);

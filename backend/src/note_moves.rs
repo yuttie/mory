@@ -1,6 +1,7 @@
 //! Where a note goes in the note tree: the renames that make it a child of another note, put it
-//! in a folder, or make it a top-level one. The web app's Move and the `move_note` tool both ask
-//! this, so a move is the same whichever asks for it.
+//! in a folder, or make it a top-level one, and those that give a file another name where it
+//! stands. The web app's Move and Rename and the `move_note` and `rename_note` tools ask this, so
+//! a move or a rename is the same whichever asks for it.
 //!
 //! A note's place in the note tree is its path. A Markdown file covers the directory named as it
 //! is without its extension, and the files in that directory are drawn under it
@@ -10,6 +11,8 @@
 //! in it yet: Git keeps no empty directory, so a new folder is made by the first file put in it.
 
 use std::collections::BTreeSet;
+
+use crate::tasks::TASKS_DIR;
 
 /// Why a move is not made, as the reader is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +133,59 @@ pub fn plan(
     relocate(files, path, &new_path, &cover).map(Some)
 }
 
+/// The path the name `name` gives the file at `path` where it stands: in the directory it is in.
+/// A name holding a slash is refused, since that would put the file elsewhere, which a move does.
+pub fn renamed(path: &str, name: &str) -> Result<String, Refused> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." {
+        return Err(Refused(format!("{name:?} is no file's name.")));
+    }
+    if name.contains('/') {
+        return Err(Refused(format!(
+            "A name holds no slash, as {name:?} does: a rename gives a file another name where it \
+             stands. To put it elsewhere, move it.",
+        )));
+    }
+    Ok(match path.rfind('/') {
+        Some(slash) => format!("{}/{name}", &path[..slash]),
+        None => name.to_owned(),
+    })
+}
+
+/// The renames that give the file at `path` the name `name` where it stands, among `files`, the
+/// paths HEAD holds: its own first, then, for a note of the note tree, one for each file in the
+/// directory it covers, which takes the new name with it, so what is under the note stays under
+/// it, in the one commit the rename is. Empty for a file already named so, and `None` when there
+/// is no file at `path`.
+///
+/// A task's subtasks are in the directory named by its UUID, which a rename keeps
+/// (`task_moves::keeping`), so a task is renamed alone, in the readable name before its UUID; so
+/// is a file of the application's other directories, whose files are drawn under none. What is
+/// at the paths the files go to is looked at only as `relocate` looks: making the renames refuses
+/// a file or a directory already there, as any rename does.
+pub fn rename(
+    files: &BTreeSet<String>,
+    path: &str,
+    name: &str,
+) -> Result<Option<Vec<(String, String)>>, Refused> {
+    if !files.contains(path) {
+        return Ok(None);
+    }
+    let new_path = renamed(path, name)?;
+    if new_path == path {
+        return Ok(Some(Vec::new()));
+    }
+    if path.starts_with(TASKS_DIR) {
+        crate::task_moves::keeping(path, &new_path)?;
+        return Ok(Some(vec![(path.to_owned(), new_path)]));
+    }
+    if is_hidden(path) {
+        return Ok(Some(vec![(path.to_owned(), new_path)]));
+    }
+    let cover = |file: &str| cover_of(file).map(str::to_owned);
+    relocate(files, path, &new_path, &cover).map(Some)
+}
+
 /// The renames that take the file at `path` to `new_path` with the files in the directory it
 /// covers, as `cover_of` says which directory a file's children are in: its own first, then one
 /// for each file there. The rule the note tree and the task tree share, each with its own
@@ -188,13 +244,14 @@ pub(crate) fn relocate(
     Ok(renames)
 }
 
-/// The message of the commit that makes `renames`: the first, which is the note moved, and below
-/// it the files that went with it, so the log says what the one commit did.
-pub fn message(renames: &[(String, String)]) -> String {
+/// The message of the commit that makes `renames`, a move or a rename as `verb` says: the first,
+/// which is the file moved or renamed, and below it the files that went with it, so the log says
+/// what the one commit did.
+pub fn message(verb: &str, renames: &[(String, String)]) -> String {
     let Some(((from, to), rest)) = renames.split_first() else {
         return String::new();
     };
-    let mut message = format!("Move {} to {}", from, to);
+    let mut message = format!("{verb} {} to {}", from, to);
     if !rest.is_empty() {
         message.push_str("\n\nWith it:\n");
         for (from, to) in rest {
@@ -389,9 +446,64 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_takes_what_is_under_the_note_along_where_it_stands() {
+        assert_eq!(
+            rename(&notes(), "projects/plan.md", "scheme.md").unwrap(),
+            renames(&[
+                ("projects/plan.md", "projects/scheme.md"),
+                ("projects/plan/figure.png", "projects/scheme/figure.png"),
+                ("projects/plan/step.md", "projects/scheme/step.md"),
+                ("projects/plan/step/detail.md", "projects/scheme/step/detail.md"),
+            ]),
+        );
+        assert_eq!(rename(&notes(), "ideas.md", " thoughts.md ").unwrap(), renames(&[("ideas.md", "thoughts.md")]));
+        assert_eq!(rename(&notes(), "ideas.md", "ideas.md").unwrap(), renames(&[]));
+        assert_eq!(rename(&notes(), "absent.md", "b.md").unwrap(), None);
+        // Nor into a directory already there, which it would take for its own.
+        assert_eq!(refused(rename(&notes(), "ideas.md", "stray.md")), "There is already a directory at stray.");
+    }
+
+    #[test]
+    fn a_rename_changes_only_the_name() {
+        assert!(refused(rename(&notes(), "ideas.md", "archive/ideas.md")).contains("move it"));
+        for name in ["", " ", ".", ".."] {
+            refused(rename(&notes(), "ideas.md", name));
+        }
+        assert_eq!(renamed("a/b/c.md", "d.txt"), Ok("a/b/d.txt".to_owned()));
+        assert_eq!(renamed("c.md", "d.md"), Ok("d.md".to_owned()));
+    }
+
+    #[test]
+    fn a_task_and_a_file_of_the_application_are_renamed_alone() {
+        let a = "00000001-0000-4000-8000-000000000000";
+        let b = "00000002-0000-4000-8000-000000000000";
+        let held = files(&[
+            &format!(".tasks/{a}.md"),
+            &format!(".tasks/{a}/{b}.md"),
+            ".tasks/misnamed.md",
+            ".events/standup.md",
+            ".events/standup/notes.md",
+        ]);
+        assert_eq!(
+            rename(&held, &format!(".tasks/{a}.md"), &format!("plan-{a}.md")).unwrap(),
+            Some(vec![(format!(".tasks/{a}.md"), format!(".tasks/plan-{a}.md"))]),
+        );
+        assert!(refused(rename(&held, &format!(".tasks/{a}.md"), &format!("{b}.md"))).contains(a));
+        // A file there named outside the convention is mended so.
+        assert_eq!(
+            rename(&held, ".tasks/misnamed.md", &format!("misnamed-{b}.md")).unwrap(),
+            Some(vec![(".tasks/misnamed.md".to_owned(), format!(".tasks/misnamed-{b}.md"))]),
+        );
+        assert_eq!(
+            rename(&held, ".events/standup.md", "daily.md").unwrap(),
+            renames(&[(".events/standup.md", ".events/daily.md")]),
+        );
+    }
+
+    #[test]
     fn the_message_names_the_note_and_then_what_went_with_it() {
         let one = renames(&[("a.md", "b/a.md")]).unwrap();
-        assert_eq!(message(&one), "Move a.md to b/a.md");
+        assert_eq!(message("Move", &one), "Move a.md to b/a.md");
 
         let several = renames(&[
             ("a.md", "b/a.md"),
@@ -399,7 +511,7 @@ mod tests {
             ("a/y.png", "b/a/y.png"),
         ]).unwrap();
         assert_eq!(
-            message(&several),
+            message("Move", &several),
             "Move a.md to b/a.md\n\nWith it:\n\n- a/x.md to b/a/x.md\n- a/y.png to b/a/y.png\n",
         );
     }

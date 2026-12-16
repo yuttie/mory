@@ -348,19 +348,19 @@ impl Mory {
 
     #[tool(
         name = "rename_note",
-        description = "Move a note to another path and commit it. Requires the notes:write \
-                       scope.\n\nA task keeps the UUIDv4 its file name ends with, since the \
-                       day plans name it by that UUID and its subtasks live in the directory it \
-                       names: renaming one means changing only the readable prefix in front of \
-                       it. A task with anything in that directory is renamed only so, where it \
-                       stands, since moving it alone would leave what is there behind: move it \
-                       with move_task, which takes them along, and to take it out of `.tasks/`, \
-                       move or delete what is under it first. Nothing is moved into `.tasks/` \
-                       from outside it, since a file there is a task, which create_task makes \
-                       and checks; within `.tasks/`, a file named outside the convention is \
-                       renamed into it to mend it. Fails rather than overwriting an existing \
-                       file, and refuses to move onto `.mory/calendars.yaml` a file update_note \
-                       would refuse to write there.",
+        description = "Give a file another name where it stands, and commit it. Requires the \
+                       notes:write scope.\n\nThe file stays in its directory: give its new name \
+                       alone, with its extension (`scheme.md`), and use move_note or move_task \
+                       to put it elsewhere. A note's children, the files in the directory named \
+                       as it is without its extension, are renamed with it in the same commit \
+                       (`plan/` becomes `scheme/`), so they stay under it. A task keeps the \
+                       UUIDv4 its file name ends with, since the day plans name it by that UUID \
+                       and its subtasks live in the directory it names: renaming one means \
+                       changing only the readable prefix in front of it; a file in `.tasks/` \
+                       named outside the convention is renamed into it to mend it. Fails rather \
+                       than overwriting an existing file or directory, and refuses to give \
+                       `.mory/calendars.yaml` a file update_note would refuse to write there. \
+                       Links to the files renamed are not rewritten.",
         annotations(title = "Rename a note", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]

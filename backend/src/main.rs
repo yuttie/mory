@@ -197,6 +197,7 @@ async fn main() -> Result<()> {
         .route("/files/*path", get(v2::get_files_path).head(v2::head_files_path))
         .route("/entries", get(v2::get_entries))
         .route("/note-moves", post(v2::post_note_moves))
+        .route("/renames", post(v2::post_renames))
         .route("/task-moves", post(v2::post_task_moves))
         .route("/plan-changes", post(v2::post_plan_changes))
         .route("/task-deletions", post(v2::post_task_deletions))
@@ -3023,6 +3024,30 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         moved_response(&body.path, moved)
     }
 
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Rename {
+        /// The file to rename.
+        pub path: String,
+        /// Its new name, in the directory it is in: a name alone, without a slash.
+        pub name: String,
+        /// Only say what the rename would rename, or why it would be refused.
+        #[serde(default)]
+        pub dry_run: bool,
+    }
+
+    /// Give a file another name where it stands, with the files under it, in one commit: what
+    /// the note view's Rename asks for, and the same rename the `rename_note` tool makes.
+    /// Answers as `post_note_moves` does.
+    pub async fn post_renames(
+        extract::State(state): extract::State<AppState>,
+        Json(body): Json<Rename>,
+    ) -> Response {
+        tracing::debug!("v2::post_renames");
+        let renamed = state.rename_in_place(&body.path, &body.name, None, body.dry_run).await;
+        moved_response(&body.path, renamed)
+    }
+
     /// Move a task under another, or to the top of the task tree, with its subtasks, in one
     /// commit: what the task tree asks for, and the same move the `move_task` tool makes.
     /// Answers as `post_note_moves` does.
@@ -3208,7 +3233,8 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
             }).into_response(),
             Ok(None) => StatusCode::NOT_FOUND.into_response(),
             Err(e) if e.downcast_ref::<models::PathConflict>().is_some()
-                || e.downcast_ref::<note_moves::Refused>().is_some() =>
+                || e.downcast_ref::<note_moves::Refused>().is_some()
+                || e.downcast_ref::<creation::Refused>().is_some() =>
             {
                 tracing::info!("Refused to move {}: {:#}", path, e);
                 (StatusCode::CONFLICT, e.to_string()).into_response()
@@ -4125,7 +4151,7 @@ mod models {
         dry_run: bool,
     ) -> Result<Option<NoteMoved>> {
         use crate::note_moves::{Destination, Refused};
-        let (mut index, head_commit) = head_index(repo)?;
+        let (index, head_commit) = head_index(repo)?;
         // A path that is not UTF-8 is no note's, and is in nobody's way: the renames are checked
         // against the index itself.
         let files: std::collections::BTreeSet<String> = index
@@ -4148,6 +4174,51 @@ mod models {
         let Some(renames) = planned else {
             return Ok(None);
         };
+        make_renames(repo, index, &head_commit, renames, message, "Move", dry_run)
+    }
+
+    /// Give the file at `path` the name `name` where it stands, with the files under it, as
+    /// `note_moves::rename` lays the renames out over what HEAD holds, in one commit: the one
+    /// rename the note view and the `rename_note` tool both make. Answers as `commit_move` does.
+    ///
+    /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
+    /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
+    /// (`creation::moved`).
+    pub(crate) fn commit_rename_in_place(
+        repo: &Repository,
+        path: &str,
+        name: &str,
+        message: Option<&str>,
+        dry_run: bool,
+    ) -> Result<Option<NoteMoved>> {
+        let (index, head_commit) = head_index(repo)?;
+        let files: std::collections::BTreeSet<String> = index
+            .iter()
+            .filter_map(|entry| String::from_utf8(entry.path).ok())
+            .collect();
+        let Some(renames) = crate::note_moves::rename(&files, path, name)? else {
+            return Ok(None);
+        };
+        if let (Some((from, to)), Some(entry)) = (renames.first(), find_index_entry(&index, path)) {
+            if let Ok(blob) = repo.find_blob(entry.id) {
+                crate::creation::moved(from, to, blob.content())?;
+            }
+        }
+        make_renames(repo, index, &head_commit, renames, message, "Rename", dry_run)
+    }
+
+    /// Make `renames` onto `head_commit` in one commit, as `commit_move` and
+    /// `commit_rename_in_place` lay them out, with `message` or one that names them after `verb`:
+    /// tried, and nothing committed, for `dry_run`, and nothing for none.
+    fn make_renames(
+        repo: &Repository,
+        mut index: Index,
+        head_commit: &git2::Commit,
+        renames: Vec<(String, String)>,
+        message: Option<&str>,
+        verb: &str,
+        dry_run: bool,
+    ) -> Result<Option<NoteMoved>> {
         if renames.is_empty() {
             return Ok(Some(NoteMoved { renames, commit: None, message: None }));
         }
@@ -4157,8 +4228,8 @@ mod models {
         if dry_run {
             return Ok(Some(NoteMoved { renames, commit: None, message: None }));
         }
-        let message = message.map_or_else(|| crate::note_moves::message(&renames), str::to_owned);
-        let commit = commit_index(repo, &mut index, &head_commit, &message)?;
+        let message = message.map_or_else(|| crate::note_moves::message(verb, &renames), str::to_owned);
+        let commit = commit_index(repo, &mut index, head_commit, &message)?;
         Ok(Some(NoteMoved { renames, commit: Some(commit), message: Some(message) }))
     }
 
@@ -4700,6 +4771,22 @@ mod models {
             let commit_id = commit_rename(&self.repo.lock().unwrap(), from, to, message)?;
             self.nudge_cache().await;
             Ok(commit_id)
+        }
+
+        /// Give a file another name where it stands, with what is under it, as
+        /// `commit_rename_in_place` does: the one rename the web app and the MCP tools both make.
+        pub async fn rename_in_place(
+            &self,
+            path: &str,
+            name: &str,
+            message: Option<&str>,
+            dry_run: bool,
+        ) -> Result<Option<NoteMoved>> {
+            let renamed = commit_rename_in_place(&self.repo.lock().unwrap(), path, name, message, dry_run)?;
+            if renamed.as_ref().is_some_and(|renamed| renamed.commit.is_some()) {
+                self.nudge_cache().await;
+            }
+            Ok(renamed)
         }
 
         /// Move a note in the note tree, or a task in the task tree, as `commit_move` does: the
