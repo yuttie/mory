@@ -587,6 +587,48 @@ test('takes in a change elsewhere that a save brought, keeping what was typed me
     expect(repository.writes[2].content).toMatch(/kind: done\n[\s\S]*# First step, revised\n$/);
 });
 
+// What was typed while a save ran was made of what the form showed, not of the note the save
+// wrote: where that note holds a change made elsewhere to the same field, the next save is
+// refused, as it would have been typed before the save, rather than made over that change.
+test('refuses a save of what was typed while the last one ran over a change elsewhere to it', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/files/**`, async (route) => {
+        if (repository.taskChanges.length > 0 && route.request().method() === 'GET') {
+            await held;
+        }
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    const estimated = note('Step', ['  estimate: 2h']);
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Estimated elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, estimated]);
+
+    await title(page).fill('First step');
+    const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(2);
+    await dialog(page).getByRole('textbox', { name: 'Estimate', exact: true }).fill('3h');
+    release();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+
+    await save.click();
+    await expect(page.getByText('What this changes was changed elsewhere too since the task was opened.')).toBeVisible();
+    expect(repository.writes).toHaveLength(2);
+    expect(repository.writes[1].content).toMatch(/estimate: 2h\n[\s\S]*# First step\n$/);
+});
+
 // The save went through and wrote a change made elsewhere, which the form takes in though the
 // note could not be read back: the next save would otherwise send the status it still showed.
 test('takes in a change elsewhere that a save brought, though it could not read the save back', async ({ context, page }) => {

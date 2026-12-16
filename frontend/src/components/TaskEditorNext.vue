@@ -1013,7 +1013,7 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
         // The note written can hold a change made elsewhere, which the form, left as the save
         // found it, would send back on the next save as the reader's own.
         if (own && writtenNote !== undefined) {
-            await takeWhatWasNotTyped(formOf(written), writtenNote);
+            await takeWhatWasNotTyped(written, writtenNote);
         }
         throw error;
     }
@@ -1027,7 +1027,7 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
     // As the save would read the form: a blank it trims away is no change.
     if (own ? differs(formOf(taskOf(written)), formOf(written)) : differs(form, base)) {
         if (own && writtenNote !== undefined) {
-            await takeWhatWasNotTyped(formOf(written), writtenNote);
+            await takeWhatWasNotTyped(written, writtenNote);
         }
         return;
     }
@@ -1045,12 +1045,27 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
 // is as the editor read it (`reads_alike`), so the note written can hold a change made elsewhere
 // meanwhile -- a status set on a board -- which the form, showing the note as it was read, would
 // send back as the reader's own on the next save, undoing it unseen.
-async function takeWhatWasNotTyped(saved: EditableTask, written: TaskWritten): Promise<void> {
+//
+// What was typed into a field the save did not change was made of what the field held when the
+// save was made, not of what the note written holds there. Where the two differ, the field was
+// changed elsewhere, and the save, which did not set it, did not weigh that: the next save names
+// the version the save was made of, for moried to weigh it there and refuse it, as it would have
+// refused the field typed before the save, rather than make it over a change nobody here has seen.
+async function takeWhatWasNotTyped(saved: Task, written: TaskWritten): Promise<void> {
+    const asSaved = formOf(saved);
     const left = formOf(await taskOfNote(props.taskPath, written.content, written.version));
+    const madeOf = saved.source === undefined ? undefined : formOf(await taskOfNote(props.taskPath, saved.source, saved.etag));
+    let typedOverElsewhere = false;
     for (const key of Object.keys(left) as (keyof EditableTask)[]) {
-        if (!differs({ ...saved, [key]: form[key] }, saved)) {
+        if (!differs({ ...asSaved, [key]: form[key] }, asSaved)) {
             Object.assign(form, { [key]: left[key] });
         }
+        else if (madeOf !== undefined && !differs({ ...madeOf, [key]: asSaved[key] }, madeOf) && differs({ ...madeOf, [key]: left[key] }, madeOf)) {
+            typedOverElsewhere = true;
+        }
+    }
+    if (typedOverElsewhere) {
+        formEtag = saved.etag;
     }
 }
 
