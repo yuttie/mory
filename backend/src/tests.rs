@@ -3754,23 +3754,24 @@ fn commit_save_gives_a_note_its_creation_time_and_keeps_it() {
 }
 
 #[test]
-fn commit_rename_moves_the_content_and_drops_the_old_path() {
+fn commit_rename_in_place_moves_the_content_and_drops_the_old_path() {
     let fixture = write_fixture();
 
-    let commit = crate::models::commit_rename(&fixture.repo, "note.md", "moved.md", "Rename")
+    let renamed = crate::models::commit_rename_in_place(&fixture.repo, "note.md", "moved.md", None, false)
         .expect("the rename should succeed")
         .expect("the source exists, so it should not report not-found");
+    let commit = renamed.commit.expect("a commit is made");
 
     assert_eq!(fixture.blob_at(commit, "moved.md").as_deref(), Some("first\n"));
     assert_eq!(fixture.blob_at(commit, "note.md"), None);
 }
 
 #[test]
-fn commit_rename_reports_a_missing_source_without_committing() {
+fn commit_rename_in_place_reports_a_missing_source_without_committing() {
     let fixture = write_fixture();
     let before = head_of(&fixture);
 
-    let renamed = crate::models::commit_rename(&fixture.repo, "absent.md", "moved.md", "Rename")
+    let renamed = crate::models::commit_rename_in_place(&fixture.repo, "absent.md", "moved.md", None, false)
         .expect("a missing source is not an error");
 
     assert!(renamed.is_none());
@@ -4025,51 +4026,34 @@ fn commit_save_makes_no_file_in_the_task_tree() {
 }
 
 #[test]
-fn commit_rename_refuses_to_replace_or_remove_what_is_there() {
+fn commit_rename_in_place_refuses_to_replace_or_remove_what_is_there() {
+    use crate::models::commit_rename_in_place;
     let fixture = write_fixture();
+    crate::models::commit_save(&fixture.repo, "dir/plot.txt", b"plot\n", "Add").unwrap();
     let before = head_of(&fixture);
 
-    // Onto a file, onto a directory, and under a file.
-    assert_conflict(crate::models::commit_rename(&fixture.repo, "note.md", "dir/other.md", "Rename"));
-    assert_conflict(crate::models::commit_rename(&fixture.repo, "note.md", "dir", "Rename"));
-    assert_conflict(crate::models::commit_rename(&fixture.repo, "dir/other.md", "note.md/other.md", "Rename"));
+    // Onto a file, and onto a directory.
+    assert_conflict(commit_rename_in_place(&fixture.repo, "dir/plot.txt", "other.md", None, false));
+    assert_conflict(commit_rename_in_place(&fixture.repo, "note.md", "dir", None, false));
 
     assert_eq!(head_of(&fixture), before, "HEAD must not move");
     assert_eq!(fixture.blob_at(head_of(&fixture), "note.md").as_deref(), Some("first\n"));
     assert_eq!(fixture.blob_at(head_of(&fixture), "dir/other.md").as_deref(), Some("other\n"));
 }
 
-/// The destination is checked once the source has left it, so a file may move under its own
-/// name, and the only file in a directory may take the directory's name.
-#[test]
-fn commit_rename_lets_a_file_take_the_place_it_leaves() {
-    let fixture = write_fixture();
-
-    let commit = crate::models::commit_rename(&fixture.repo, "note.md", "note.md/draft.md", "Rename")
-        .expect("the rename should succeed")
-        .expect("the source exists");
-    assert_eq!(fixture.blob_at(commit, "note.md/draft.md").as_deref(), Some("first\n"));
-
-    let commit = crate::models::commit_rename(&fixture.repo, "dir/other.md", "dir", "Rename")
-        .expect("the rename should succeed")
-        .expect("the source exists");
-    assert_eq!(fixture.blob_at(commit, "dir").as_deref(), Some("other\n"));
-}
-
 /// A rename writes nothing, so it gives no note its `created_at`, and a file that was no note,
-/// such as a text file or a settings file under `.mory/`, holds whatever time it was saved with.
-/// Moved to a note's path, it would be a note carrying a time moried never gave it.
+/// such as a text file, holds whatever time it was saved with. Given a note's name, it would be a
+/// note carrying a time moried never gave it.
 #[test]
-fn commit_rename_makes_no_note_of_a_file_carrying_a_time() {
-    use crate::models::{commit_rename, commit_save};
+fn commit_rename_in_place_makes_no_note_of_a_file_carrying_a_time() {
+    use crate::models::{commit_rename_in_place, commit_save};
     let fixture = write_fixture();
     let carried = "---\ncreated_at: 2001-01-01 00:00:00+09:00\n---\n\n# Backdated\n";
     commit_save(&fixture.repo, "draft.txt", carried.as_bytes(), "Add").unwrap();
-    commit_save(&fixture.repo, ".mory/draft.md", carried.as_bytes(), "Add").unwrap();
     let before = head_of(&fixture);
 
-    for (from, to) in [("draft.txt", "draft.md"), (".mory/draft.md", "draft.md"), ("draft.txt", "ideas/draft.markdown")] {
-        let refused = commit_rename(&fixture.repo, from, to, "Rename").expect_err("no note is made with that time");
+    for name in ["draft.md", "draft.markdown"] {
+        let refused = commit_rename_in_place(&fixture.repo, "draft.txt", name, None, false).expect_err("no note is made with that time");
         let why = refused.downcast_ref::<crate::creation::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
         assert!(why.0.contains("2001-01-01 00:00:00+09:00") && why.0.contains("Remove the key"), "{why}");
     }
@@ -4077,119 +4061,15 @@ fn commit_rename_makes_no_note_of_a_file_carrying_a_time() {
 
     // Without the key it becomes a note without a time, as a note moried did not make is.
     commit_save(&fixture.repo, "plain.txt", b"---\ntags: [a]\n---\n# Plain\n", "Add").unwrap();
-    let moved = commit_rename(&fixture.repo, "plain.txt", "plain.md", "Rename").unwrap().unwrap();
+    let moved = commit_rename_in_place(&fixture.repo, "plain.txt", "plain.md", None, false).unwrap().unwrap().commit.unwrap();
     assert_eq!(fixture.blob_at(moved, "plain.md").as_deref(), Some("---\ntags: [a]\n---\n# Plain\n"));
     // A note moves as it is, its time with it, and so does a file that stays no note.
     let made = commit_save(&fixture.repo, "made.md", b"# Made\n", "Add").unwrap();
     let text = fixture.blob_at(made, "made.md");
-    let moved = commit_rename(&fixture.repo, "made.md", "ideas/made.md", "Rename").unwrap().unwrap();
-    assert_eq!(fixture.blob_at(moved, "ideas/made.md"), text);
-    let moved = commit_rename(&fixture.repo, "draft.txt", "draft.yaml", "Rename").unwrap().unwrap();
+    let moved = commit_rename_in_place(&fixture.repo, "made.md", "kept.md", None, false).unwrap().unwrap().commit.unwrap();
+    assert_eq!(fixture.blob_at(moved, "kept.md"), text);
+    let moved = commit_rename_in_place(&fixture.repo, "draft.txt", "draft.yaml", None, false).unwrap().unwrap().commit.unwrap();
     assert_eq!(fixture.blob_at(moved, "draft.yaml").as_deref(), Some(carried));
-}
-
-/// A file renamed into `.tasks/` from elsewhere would be a task none of the checks a task is made
-/// with had read, which is why `create_note` makes nothing there. Within `.tasks/`, a file named
-/// outside the convention is renamed into it: that is how such a file is mended.
-#[test]
-fn commit_rename_brings_no_file_into_the_task_tree() {
-    use crate::models::{commit_rename, commit_save};
-    let fixture = write_fixture();
-    let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
-    add_new(&fixture, task, b"# Task\n");
-    commit_save(&fixture.repo, "plot.png", b"png", "Add").unwrap();
-    add_new(&fixture, ".tasks/misnamed.md", b"# Misnamed\n");
-    let before = head_of(&fixture);
-
-    for (from, to) in [
-        ("note.md", ".tasks/00000002-0000-4000-8000-000000000000.md"),
-        ("note.md", ".tasks/notes.md"),
-        ("plot.png", ".tasks/00000001-0000-4000-8000-000000000000/plot.png"),
-    ] {
-        let refused = commit_rename(&fixture.repo, from, to, "Rename").expect_err("nothing enters the task tree by a rename");
-        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
-        assert!(why.0.contains("create_task") && why.0.contains("New task"), "{why}");
-    }
-    assert_eq!(head_of(&fixture), before, "HEAD must not move");
-
-    let mended = commit_rename(&fixture.repo, ".tasks/misnamed.md", ".tasks/misnamed-00000003-0000-4000-8000-000000000000.md", "Rename")
-        .unwrap()
-        .unwrap();
-    assert_eq!(fixture.blob_at(mended, ".tasks/misnamed.md"), None);
-    // Out of the tree, a task with nothing under it is an ordinary note.
-    let out = commit_rename(&fixture.repo, task, "done/task.md", "Rename").unwrap().unwrap();
-    assert!(fixture.blob_at(out, "done/task.md").is_some());
-}
-
-/// A task's subtasks, and any file kept with it, are in the directory named by its UUID: a rename
-/// that takes the task from beside that directory leaves them with nothing to say what they were
-/// part of, as a deletion would. A move takes them along; a rename may change only the readable
-/// name before the UUID, where the task stands.
-#[test]
-fn commit_rename_leaves_nothing_behind_a_task() {
-    use crate::models::commit_rename;
-    let fixture = write_fixture();
-    let a = "00000001-0000-4000-8000-000000000000";
-    let b = "00000002-0000-4000-8000-000000000000";
-    let c = "00000003-0000-4000-8000-000000000000";
-    for path in [format!(".tasks/{a}.md"), format!(".tasks/{a}/{b}.md"), format!(".tasks/{b}/figure.png"), format!(".tasks/report-{b}.md"), format!(".tasks/{c}.md")] {
-        add_new(&fixture, &path, b"# Task\n");
-    }
-    let before = head_of(&fixture);
-
-    for (from, to) in [
-        // Out of the task tree.
-        format!("archive/{a}.md"),
-        // Elsewhere in it, under another task or under its own UUID in another directory.
-        format!(".tasks/{c}/{a}.md"),
-    ].into_iter().map(|to| (format!(".tasks/{a}.md"), to)).chain([
-        // A file under it, not a subtask, holds it as surely.
-        (format!(".tasks/report-{b}.md"), format!("archive/report-{b}.md")),
-    ]) {
-        let refused = commit_rename(&fixture.repo, &from, &to, "Rename").expect_err("nothing is left behind");
-        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
-        assert!(why.0.contains("move_task") && why.0.contains("Change Parent"), "{from} to {to}: {why}");
-    }
-    assert_eq!(head_of(&fixture), before, "HEAD must not move");
-
-    // Its readable name changed where it stands, the task keeps its directory.
-    let renamed = commit_rename(&fixture.repo, &format!(".tasks/{a}.md"), &format!(".tasks/plan-{a}.md"), "Rename").unwrap().unwrap();
-    assert!(fixture.blob_at(renamed, &format!(".tasks/plan-{a}.md")).is_some());
-    // A task with nothing under it goes anywhere a rename takes it.
-    commit_rename(&fixture.repo, &format!(".tasks/{c}.md"), &format!("archive/{c}.md"), "Rename").unwrap().unwrap();
-    // Nor is anything left behind where another file covers the directory too, which is how one
-    // of two files sharing a UUID is renamed away.
-    add_new(&fixture, &format!(".tasks/{b}.md"), b"# Twin\n");
-    commit_rename(&fixture.repo, &format!(".tasks/report-{b}.md"), &format!("archive/report-{b}.md"), "Rename").unwrap().unwrap();
-}
-
-/// The day plans name a task by its UUID, so one renamed to another within the tree would be on
-/// none of its days, with nothing under it as with something. `rename_note` refused it alone
-/// while the note view's rename made it.
-#[test]
-fn commit_rename_keeps_a_task_its_uuid() {
-    use crate::models::commit_rename;
-    let fixture = write_fixture();
-    let a = "00000001-0000-4000-8000-000000000000";
-    let b = "00000002-0000-4000-8000-000000000000";
-    for path in [format!(".tasks/report-{a}.md"), format!(".tasks/{b}.md")] {
-        add_new(&fixture, &path, b"# Task\n");
-    }
-    let before = head_of(&fixture);
-
-    for to in [
-        ".tasks/report-00000004-0000-4000-8000-000000000000.md".to_owned(),
-        format!(".tasks/{b}/00000004-0000-4000-8000-000000000000.md"),
-        ".tasks/report.md".to_owned(),
-    ] {
-        let refused = commit_rename(&fixture.repo, &format!(".tasks/report-{a}.md"), &to, "Rename").expect_err("a task keeps its UUID");
-        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
-        assert!(why.0.contains(&format!("ending with its UUID, here {a}")), "{to}: {why}");
-    }
-    assert_eq!(head_of(&fixture), before, "HEAD must not move");
-
-    let renamed = commit_rename(&fixture.repo, &format!(".tasks/report-{a}.md"), &format!(".tasks/{b}/plan-{a}.md"), "Rename").unwrap().unwrap();
-    assert!(fixture.blob_at(renamed, &format!(".tasks/{b}/plan-{a}.md")).is_some());
 }
 
 /// A note moved with the notes under it is one commit, on top of the HEAD it started from.
@@ -4785,14 +4665,17 @@ fn assert_bad_path(result: anyhow::Result<impl std::fmt::Debug>) {
 }
 
 /// `write_tree` drops a leading `/`, so `/dir/other.md` lands on `dir/other.md` while
-/// `path_taken`, comparing bytes, finds nothing there: the rename reported success and left one
-/// of the two files out of the tree, and a create-only save replaced what was there.
+/// `path_taken`, comparing bytes, finds nothing there: a rename to such a path reported success
+/// and left one of the two files out of the tree, and a create-only save replaced what was there.
+/// A rename now takes a name, which holds no slash.
 #[test]
 fn a_write_refuses_a_path_the_tree_would_store_under_another_name() {
     let fixture = write_fixture();
     let before = head_of(&fixture);
 
-    assert_bad_path(crate::models::commit_rename(&fixture.repo, "note.md", "/dir/other.md", "Rename"));
+    let refused = crate::models::commit_rename_in_place(&fixture.repo, "note.md", "/other.md", None, false)
+        .expect_err("a name holds no slash");
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some(), "{refused:#}");
     assert_bad_path(crate::models::commit_save(&fixture.repo, "/note.md", b"replaced\n", "Save"));
     assert_bad_path(crate::models::commit_save_checked(
         &fixture.repo, "/note.md", b"replaced\n", "Save", "absent",

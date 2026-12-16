@@ -1324,27 +1324,17 @@ async fn put_notes_path(
     tracing::debug!("put_notes_path");
     tracing::debug!("{:?}", note_save);
 
-    let sent = match &note_save {
-        NoteSave::Save { content, .. } => Some(content.clone()),
-        NoteSave::Rename { .. } => None,
-    };
-    let written = match note_save {
-        NoteSave::Save { content, message, expected_etag } => {
-            if let Some(expected) = expected_etag {
-                match state.save_note_checked(&path, content.as_bytes(), &message, &expected).await {
-                    Ok(Some(commit)) => Ok(Some(commit)),
-                    Ok(None) => return StatusCode::PRECONDITION_FAILED.into_response(),
-                    Err(error) => Err(error),
-                }
-            }
-            else {
-                state.save_note(&path, content.as_bytes(), &message).await.map(Some)
-            }
-        },
-        NoteSave::Rename { from } => {
-            let message = format!("Rename {} to {}", &from, &path);
-            state.rename_note(&from, &path, &message).await
-        },
+    // A rename is `POST /v2/renames`, which gives a file another name where it stands.
+    let NoteSave::Save { content: sent, message, expected_etag } = note_save;
+    let written = if let Some(expected) = expected_etag {
+        match state.save_note_checked(&path, sent.as_bytes(), &message, &expected).await {
+            Ok(Some(commit)) => Ok(Some(commit)),
+            Ok(None) => return StatusCode::PRECONDITION_FAILED.into_response(),
+            Err(error) => Err(error),
+        }
+    }
+    else {
+        state.save_note(&path, sent.as_bytes(), &message).await.map(Some)
     };
 
     match written {
@@ -1352,18 +1342,15 @@ async fn put_notes_path(
         // where moried wrote other than it was sent, as it does a note's `created_at`. Both are
         // read from the commit the save made: reading the note back would find whatever has
         // landed since, and take that for its own.
-        Ok(Some(commit)) => match sent {
-            Some(sent) => match state.written(commit, &path) {
-                Ok((blob, content)) => {
-                    let content = String::from_utf8(content).ok().filter(|content| *content != sent);
-                    v2::attach_oid(Json(&NoteSaved { content }).into_response(), blob)
-                },
-                Err(e) => {
-                    tracing::error!("Failed to read back {}: {:?}", path, e);
-                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
-                },
+        Ok(Some(commit)) => match state.written(commit, &path) {
+            Ok((blob, content)) => {
+                let content = String::from_utf8(content).ok().filter(|content| *content != sent);
+                v2::attach_oid(Json(&NoteSaved { content }).into_response(), blob)
             },
-            None => Json(&true).into_response(),
+            Err(e) => {
+                tracing::error!("Failed to read back {}: {:?}", path, e);
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            },
         },
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(e) if e.downcast_ref::<creation::Refused>().is_some() => {
@@ -1378,7 +1365,7 @@ async fn put_notes_path(
             tracing::info!("Refused to write {}: {:#}", path, e);
             (StatusCode::BAD_REQUEST, e.to_string()).into_response()
         },
-        // A save or a rename that would change the task tree as only the task tools do.
+        // A save that would change the task tree as only the task tools do.
         Err(e) if e.downcast_ref::<note_moves::Refused>().is_some() => {
             tracing::info!("Refused to write {}: {:#}", path, e);
             (StatusCode::CONFLICT, e.to_string()).into_response()
@@ -4029,36 +4016,6 @@ mod models {
         commit_save(repo, path, content, message).map(Some)
     }
 
-    /// Move the blob at `from` to `to`, keeping its mode: the one rename the web app's note view
-    /// and the `rename_note` tool both make. `None` when `from` is not in HEAD, and a
-    /// `PathConflict` when anything but `from` itself is at `to` or above it.
-    ///
-    /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
-    /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
-    /// (`creation::moved`), and a `note_moves::Refused` for a file brought into the task tree, or
-    /// a task taken from what is under it (`task_moves::renaming`). Checked against HEAD under
-    /// the lock the caller holds, as the commit is.
-    pub(crate) fn commit_rename(
-        repo: &Repository,
-        from: &str,
-        to: &str,
-        message: &str,
-    ) -> Result<Option<Oid>> {
-        check_path(to.as_bytes())?;
-        let (index, _) = head_index(repo)?;
-        if let Some(entry) = find_index_entry(&index, from) {
-            let files: std::collections::BTreeSet<String> = index
-                .iter()
-                .filter_map(|entry| String::from_utf8(entry.path).ok())
-                .collect();
-            crate::task_moves::renaming(&files, from, to)?;
-            if let Ok(blob) = repo.find_blob(entry.id) {
-                crate::creation::moved(from, to, blob.content())?;
-            }
-        }
-        commit_renames(repo, &[(from.to_owned(), to.to_owned())], message)
-    }
-
     /// Move each blob in one commit, all of them or none: a note moved with the notes under it is
     /// one change, and a commit a file would leave it half made for whatever reads in between,
     /// or for good where a later rename is refused.
@@ -4067,6 +4024,10 @@ mod models {
     /// go where an earlier one was. `None` when one names a file that is not there by its turn,
     /// and a `PathConflict` when anything is at a file's new path or above it; nothing is
     /// committed either way, nor for a list that is empty.
+    ///
+    /// The bare form of what a move and a rename make through `make_renames`, from the renames
+    /// their plans lay out: kept for the tests, which hold `stage_renames` to this with any list.
+    #[cfg(test)]
     pub(crate) fn commit_renames(
         repo: &Repository,
         renames: &[(String, String)],
@@ -4761,18 +4722,6 @@ mod models {
             Ok(committed)
         }
 
-        /// Move the blob at `from` to `to`. `None` when `from` is not in HEAD.
-        pub async fn rename_note(
-            &self,
-            from: &str,
-            to: &str,
-            message: &str,
-        ) -> Result<Option<Oid>> {
-            let commit_id = commit_rename(&self.repo.lock().unwrap(), from, to, message)?;
-            self.nudge_cache().await;
-            Ok(commit_id)
-        }
-
         /// Give a file another name where it stands, with what is under it, as
         /// `commit_rename_in_place` does: the one rename the web app and the MCP tools both make.
         pub async fn rename_in_place(
@@ -4923,9 +4872,6 @@ mod models {
             message: String,
             #[serde(default)]
             expected_etag: Option<String>,
-        },
-        Rename {
-            from: String,
         },
     }
 
