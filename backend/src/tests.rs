@@ -1236,6 +1236,35 @@ async fn the_listing_carries_what_is_unread_only_where_there_is_some() {
     assert_eq!(serde_json::to_value(&listed[1]).unwrap().get("unread"), None);
 }
 
+/// A view changing what it lists, rather than a note it read, names the version it was drawn
+/// from: the one a checked write takes, the blob's ID as the files API's ETag spells it.
+#[tokio::test]
+async fn each_listed_file_carries_its_version() {
+    let fixture = RepoFixture::new();
+    let head = fixture.commit_bytes_at(
+        "refs/heads/main",
+        &[],
+        &[("note.md", Some(&b"# Note\n"[..])), ("plot.png", Some(&b"\x89PNG"[..]))],
+        1_000,
+        0,
+        "base",
+    );
+    fixture.set_head("refs/heads/main");
+    let mut conn = test_cache_db().await;
+    sync_to(&mut conn, &fixture, head).await.unwrap();
+
+    let listed = sqlx::query("SELECT * FROM entry ORDER BY path;")
+        .map(crate::models::row_to_list_entry)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    for (entry, content) in listed.iter().zip([&b"# Note\n"[..], &b"\x89PNG"[..]]) {
+        let blob = git2::Oid::hash_object(git2::ObjectType::Blob, content).unwrap();
+        assert_eq!(entry.version, format!("\"{blob}\""), "{}", entry.path.display());
+        assert_eq!(serde_json::to_value(entry).unwrap()["version"], format!("\"{blob}\""));
+    }
+}
+
 #[tokio::test]
 async fn a_file_that_is_not_utf8_text_is_listed_as_binary() {
     // By what it holds, as its name cannot say: a file with no extension may be either, and
@@ -3217,6 +3246,7 @@ fn listed_note(path: impl Into<std::path::PathBuf>, blob: &[u8]) -> crate::model
         time: "2024-05-01T00:00:00+00:00".parse().expect("a valid time"),
         binary: false,
         unread: Vec::new(),
+        version: String::new(),
     }
 }
 

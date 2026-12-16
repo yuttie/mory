@@ -305,9 +305,11 @@ fn mcp_routes(oauth_state: oauth::OauthState) -> Router {
 /// a blob does, as well as when its columns do: 3 refilled the rows written before keys JSON cannot
 /// hold were left out of the listing one by one, 4 added whether a file is text, and 5 dated the
 /// rows again once `attribute_times` passed over bulk commits and moves, since a blob it had dated
-/// by one keeps that time otherwise, 6 recorded whether only bulk commits wrote a file, and 7
-/// recorded what some reader does not take of a file's frontmatter (`unread`).
-const ENTRY_SCHEMA_VERSION: i64 = 7;
+/// by one keeps that time otherwise, 6 recorded whether only bulk commits wrote a file, 7
+/// recorded what some reader does not take of a file's frontmatter (`unread`), and 8 listed each
+/// file's version, which the rows held already but a browser's copy of the listing does not until
+/// it is taken whole again.
+const ENTRY_SCHEMA_VERSION: i64 = 8;
 
 async fn init_cache_database(
     conn: &mut SqliteConnection,
@@ -3415,6 +3417,11 @@ mod models {
         /// out. Left out when there is nothing, as it is for nearly every file.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub unread: Vec<String>,
+        /// The file's version, as the files API's ETag gives it: its blob's ID. A view changing
+        /// what it lists rather than a note it read, such as a board moving a task, names this
+        /// one, so moried can tell what changed since the view was drawn.
+        #[serde(default)]
+        pub version: String,
     }
 
     #[cfg(test)]
@@ -3431,6 +3438,7 @@ mod models {
                 time: "2024-01-01T00:00:00+00:00".parse().expect("a valid time"),
                 binary: false,
                 unread: Vec::new(),
+                version: String::new(),
             }
         }
     }
@@ -3690,6 +3698,7 @@ mod models {
             binary: row.get("binary"),
             // Only this moried writes the column, and a row it cannot read has nothing to say.
             unread: serde_json::from_str(&row.get::<String, _>("unread")).unwrap_or_default(),
+            version: format!("\"{}\"", row.get::<String, _>("blob_id")),
         }
     }
 
