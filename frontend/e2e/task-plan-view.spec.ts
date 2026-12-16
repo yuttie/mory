@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import YAML from 'yaml';
-import { mockBackend, uuid } from './backend';
+import { API_URL, mockBackend, uuid } from './backend';
 
 test.use({ viewport: { width: 1800, height: 1000 }, timezoneId: 'Asia/Tokyo' });
 
@@ -360,6 +360,32 @@ test('corrects an estimate where the task is planned', async ({ context, page })
     // The estimate alone, which moried changes in place.
     await expect.poll(() => repository.taskChanges).toEqual([{ path: `.tasks/${B}.md`, change: { estimate: '1h 30m' } }]);
     await expect(day(page, '2026-10-05').locator('.day-load')).toHaveText('2h 30m / 7h');
+});
+
+// The Plan view changes what it lists, so an estimate changed elsewhere since it was drawn is left
+// as it is rather than replaced by one made of the old.
+test('leaves an estimate changed elsewhere since the view was drawn, and says so', async ({ context, page }) => {
+    await page.clock.setFixedTime(MORNING);
+    const repository = await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
+    await page.goto('/tasks-next/_/descendants/plan');
+    await day(page, '2026-10-05').locator('.plan-entry', { hasText: 'Beta' }).click();
+    const field = page.getByLabel('Estimate of the work left');
+    await expect(field).toHaveValue('3h');
+    const elsewhere = NOTES[`.tasks/${B}.md`].replace('estimate: 3h', 'estimate: 2h');
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Estimated elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${B}.md`, elsewhere]);
+
+    await field.fill('1h 30m');
+    await page.getByRole('button', { name: 'Set', exact: true }).click();
+    await expect(page.getByText('Its estimate was changed elsewhere since this was drawn')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
+    expect(repository.writes.at(-1)?.content).toBe(elsewhere);
+    await expect(day(page, '2026-10-05').locator('.day-load')).toHaveText('3h / 7h');
 });
 
 test('adds a task where it is planned from, ready to plan', async ({ context, page }) => {

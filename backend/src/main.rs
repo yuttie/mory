@@ -3022,8 +3022,9 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     pub struct TaskChange {
         /// The task to change.
         pub path: String,
-        /// The version of the note the change was made of, as the files API's ETag gave it. Left
-        /// out for a change of whatever the note now holds, as a status set from a board is.
+        /// The version of the note the change was made of, as the files API's ETag or the
+        /// listing gave it: the change is made only while what it sets reads as it did there.
+        /// Left out for a change of whatever the note now holds.
         #[serde(default)]
         pub version: Option<String>,
         pub change: crate::task_changes::TaskBody,
