@@ -292,15 +292,6 @@ export const useTasksStore = defineStore('tasks', () => {
         }
     }
 
-    // The version a view drew a task at. A board or the Plan view changes what it lists rather
-    // than a note it read, so it names this, and moried makes the change only while what it sets
-    // is as the view showed it: a status set elsewhere is not undone by a drop made of an older
-    // listing, nor a task completed twice, while a change elsewhere to anything else is no bar.
-    // None from a listing too old to carry one, and the change is then of the note as it stands.
-    function listedVersion(path: string): string | undefined {
-        return subset.entries.value.find((entry) => entry.path === path)?.version;
-    }
-
     // A change of what a view listed, refused as `what` has changed since the view was drawn: the
     // listing is taken again, so the view shows it as it is, and the reader is told.
     async function refusedAsListed(error: unknown, what: string): Promise<unknown> {
@@ -315,11 +306,19 @@ export const useTasksStore = defineStore('tasks', () => {
         return refused(error);
     }
 
-    // Change the status alone, of the version the view drew. moried replaces the status and
-    // nothing else, and commits nothing for a note that already says so.
-    async function setStatus(path: string, status: Status): Promise<void> {
+    // Change the status alone, of `version`, the one the view drew the task at (`TaskNode.version`).
+    // A board or the Plan view changes what it lists rather than a note it read, so it names that,
+    // and moried makes the change only while what it sets is as the view showed it: a status set
+    // elsewhere is not undone by a drop made of an older listing, nor a task completed twice, while
+    // a change elsewhere to anything else is no bar. Taken when the view drew the task rather than
+    // when the change is sent, since the listing can be taken again in between -- whenever the
+    // window comes back to the view, while a drop's fields are filled in -- and hold a change the
+    // reader has not seen. None from a listing too old to carry one, and the change is then of the
+    // note as it stands. moried replaces the status and nothing else, and commits nothing for a
+    // note that already says so.
+    async function setStatus(path: string, status: Status, version: string | undefined): Promise<void> {
         try {
-            await files.changeTask(path, listedVersion(path), { status: withoutBlanks(status) });
+            await files.changeTask(path, version, { status: withoutBlanks(status) });
         }
         catch (error) {
             throw await refusedAsListed(error, 'Its status');
@@ -333,11 +332,12 @@ export const useTasksStore = defineStore('tasks', () => {
         );
     }
 
-    // Change the estimate alone, as `setStatus` changes the status: the Plan view corrects one
-    // where the task is planned, as the work left turns out longer or shorter than it was thought.
-    async function setEstimate(path: string, estimate: string): Promise<void> {
+    // Change the estimate alone, of the version the view drew, as `setStatus` changes the status:
+    // the Plan view corrects one where the task is planned, as the work left turns out longer or
+    // shorter than it was thought.
+    async function setEstimate(path: string, estimate: string, version: string | undefined): Promise<void> {
         try {
-            await files.changeTask(path, listedVersion(path), { estimate });
+            await files.changeTask(path, version, { estimate });
         }
         catch (error) {
             throw await refusedAsListed(error, 'Its estimate');

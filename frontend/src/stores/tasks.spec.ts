@@ -311,7 +311,7 @@ describe('the derived forest', () => {
         ]);
         expect(titles(store.tree)).toEqual(['Newer', 'Older']);
 
-        await store.setStatus(`.tasks/${uuid(1)}.md`, { kind: 'in_progress' });
+        await store.setStatus(`.tasks/${uuid(1)}.md`, { kind: 'in_progress' }, undefined);
 
         expect(titles(store.tree)).toEqual(['Older', 'Newer']);
     });
@@ -652,14 +652,14 @@ describe('createAll', () => {
 });
 
 describe('setStatus', () => {
-    it('asks moried for the status alone, of the note as it stands, and waits for the listing', async () => {
+    it('asks moried for the status alone, of the version the view drew, and waits for the listing', async () => {
         const { store } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
         const syncs = apiMocks.getEntries.mock.calls.length;
 
-        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' });
+        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' }, '"drawn"');
 
-        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, undefined, { status: { kind: 'blocked', blocked_by: 'the vendor' } });
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, '"drawn"', { status: { kind: 'blocked', blocked_by: 'the vendor' } });
         expect(apiMocks.addNote).not.toHaveBeenCalled();
         expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
@@ -672,7 +672,7 @@ describe('setStatus', () => {
         const path = `.tasks/${uuid(3)}.md`;
         repo.lag(2);
 
-        await store.setStatus(path, { kind: 'in_progress' });
+        await store.setStatus(path, { kind: 'in_progress' }, undefined);
 
         expect(store.node(uuid(3))?.metadata?.task?.status?.kind).toBe('in_progress');
     });
@@ -683,7 +683,7 @@ describe('setStatus', () => {
         apiMocks.changeTask.mockResolvedValueOnce({ commit: null, task: { path, version: '"v"', content: '' } });
         const syncs = apiMocks.getEntries.mock.calls.length;
 
-        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' });
+        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' }, undefined);
 
         expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
@@ -691,19 +691,19 @@ describe('setStatus', () => {
     it('says why moried refused', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: '`blocked` needs blocked_by: what is blocking it.' } });
-        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: '' })).rejects.toThrow('needs blocked_by');
+        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: '' }, undefined)).rejects.toThrow('needs blocked_by');
     });
 });
 
 describe('setEstimate', () => {
-    it('asks moried for the estimate alone and waits for the listing', async () => {
+    it('asks moried for the estimate alone, of the version the view drew, and waits for the listing', async () => {
         const { store, repo } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
         repo.lag(2);
 
-        await store.setEstimate(path, '1h 30m');
+        await store.setEstimate(path, '1h 30m', '"drawn"');
 
-        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, undefined, { estimate: '1h 30m' });
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, '"drawn"', { estimate: '1h 30m' });
         expect(apiMocks.saveFileChecked).not.toHaveBeenCalled();
         expect(store.node(uuid(3))?.metadata?.task?.estimate).toBe('1h 30m');
     });
@@ -711,7 +711,7 @@ describe('setEstimate', () => {
     it('says why moried refused', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'estimate must be hours and minutes, such as 3h, 90m or 1h 30m.' } });
-        await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, 'soon')).rejects.toThrow('estimate must be');
+        await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, 'soon', undefined)).rejects.toThrow('estimate must be');
     });
 });
 

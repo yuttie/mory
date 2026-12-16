@@ -1372,7 +1372,7 @@ async function onTaskStatusChange(task: TaskNode, status: Status) {
     }
     droppedStatuses.set(task.uuid, status.kind);
     try {
-        await store.setStatus(task.path, status);
+        await store.setStatus(task.path, status, task.version);
     }
     catch (e) {
         error.value = `Could not move "${task.title}" to ${STATUS_LABEL[status.kind]}: ${e instanceof Error ? e.message : String(e)}`;
