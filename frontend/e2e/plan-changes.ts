@@ -39,6 +39,18 @@ function read(text: string | undefined): Month | Error {
     if (value === null || typeof value !== 'object' || Object.values(value).some((entries) => !Array.isArray(entries))) {
         return new Error('invalid plan');
     }
+    // An entry holds its task and its result alone, as `plans::Entry` takes one, so a month still
+    // holding the `origin` entries once kept is refused whole: written without it, as the rest of
+    // this would write it, the month would be migrated by a change moried refuses.
+    for (const entry of Object.values(value).flat() as unknown[]) {
+        if (entry === null || typeof entry !== 'object') {
+            return new Error('invalid plan entry');
+        }
+        const unknown = Object.keys(entry).find((key) => key !== 'task' && key !== 'result');
+        if (unknown !== undefined) {
+            return new Error(`unknown field \`${unknown}\`, expected \`task\` or \`result\``);
+        }
+    }
     return value as Month;
 }
 
