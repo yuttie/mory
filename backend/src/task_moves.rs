@@ -129,80 +129,16 @@ pub fn making(files: &BTreeSet<String>, path: &str) -> Result<(), Refused> {
     )))
 }
 
-/// Why the file at `from` is not renamed to `to`, if it is not, among `files`, the paths HEAD
-/// holds: what a rename may not do to the task tree, which the web app's note view and the
-/// `rename_note` tool both ask through `models::commit_rename`.
-///
-/// It brings nothing in from outside (`entering`), gives no task another UUID (`keeping`), and
-/// leaves nothing behind. A task's subtasks, and any file kept with it, are in the directory
-/// beside its file named by its UUID, so a rename that takes the task from beside that directory
-/// -- out of the tree, or to another directory in it -- leaves them with nothing to say what they
-/// were part of, as deleting it would (`removal`). A move takes them along (`plan`); a rename may
-/// change only the readable name before the UUID, where the task stands. Where another file
-/// covers the directory too, as one of two files sharing a UUID does, nothing is left behind, and
-/// that is how one of them is mended: renamed out of the tree, since within it both keep the UUID.
-pub fn renaming(files: &BTreeSet<String>, from: &str, to: &str) -> Result<(), Refused> {
-    entering(from, to)?;
-    keeping(from, to)?;
-    let Some(directory) = directory_of(from) else {
-        return Ok(());
-    };
-    if directory_of(to).as_deref() == Some(directory.as_str()) {
-        return Ok(());
-    }
-    let prefix = format!("{directory}/");
-    if !files.range(prefix.clone()..).next().is_some_and(|file| file.starts_with(&prefix)) {
-        return Ok(());
-    }
-    // A file that covers the directory is beside it, in the directory `from` is in.
-    let beside = format!("{}/", from.rsplit_once('/').map_or("", |(parent, _)| parent));
-    let covered = files
-        .range(beside.clone()..)
-        .take_while(|file| file.starts_with(&beside))
-        .any(|file| file != from && directory_of(file).as_deref() == Some(directory.as_str()));
-    if covered {
-        return Ok(());
-    }
-    Err(Refused(format!(
-        "{from:?} was not renamed: it is a task with files under it, in {prefix}, where its \
-         subtasks are, and at {to:?} it would leave them behind with nothing to say what they \
-         were part of. To put it elsewhere in the task tree, move it with them: with Change \
-         Parent in the web app's task editor, or move_task. To take it out of the tree, move or \
-         delete what is under it first. A rename may change only the readable name before its \
-         UUID.",
-    )))
-}
-
-/// Why a rename from `from` to `to` does not bring a file into the task tree, if it does not:
-/// nothing is renamed into `.tasks/` from outside it. Apart from `renaming` for `rename_note`,
-/// which says this before the naming rules it holds a destination there to.
-///
-/// A file there is read as a task, and a task is made as one, by `create_task` and the web app's
-/// new task, which check every value it holds; `create_note` makes nothing there for that reason.
-/// A note renamed in would be a task none of that had read. Within `.tasks/`, a file named
-/// outside the convention is renamed into it: that is how one is mended.
-pub fn entering(from: &str, to: &str) -> Result<(), Refused> {
-    if !to.starts_with(TASKS_DIR) || from.starts_with(TASKS_DIR) {
-        return Ok(());
-    }
-    Err(Refused(format!(
-        "{from:?} was not renamed: nothing is moved into {TASKS_DIR} from outside it, as a file \
-         there is read as part of the task tree, and a task is made as one, which checks what it \
-         holds: with New task in the web app, or create_task. Make the task so, and copy into it \
-         what it needs from {from:?}.",
-    )))
-}
-
 /// Why a rename from `from` to `to` does not give a task another UUID, if it does not: within
-/// `.tasks/`, a task's file name goes on ending with the UUID it has. Apart from `renaming` for
-/// `rename_note`, which says this before it reads anything.
+/// `.tasks/`, a task's file name goes on ending with the UUID it has, which is what keeps its
+/// subtasks under it as a rename gives it another readable name where it stands
+/// (`note_moves::rename`).
 ///
 /// The day plans name a task by its UUID, and its subtasks are in the directory named by it, so a
 /// task given another would be on none of its days, whether or not anything is under it. Nothing
 /// the web app or a tool does needs one changed: a task moves with its UUID (`plan`). Two files
-/// sharing a UUID, which only a file copied by hand makes, are told apart with Git, or by renaming
-/// one out of the tree. A file under `.tasks/` named outside the convention has no UUID to keep,
-/// and out of the tree a task is an ordinary note, which the plans do not reach anyway.
+/// sharing a UUID, which only a file copied by hand makes, are told apart with Git. A file under
+/// `.tasks/` named outside the convention has no UUID to keep, and is mended by a rename into it.
 pub fn keeping(from: &str, to: &str) -> Result<(), Refused> {
     let Some(uuid) = uuid_of(from).filter(|_| to.starts_with(TASKS_DIR)) else {
         return Ok(());
@@ -219,7 +155,8 @@ pub fn keeping(from: &str, to: &str) -> Result<(), Refused> {
 }
 
 /// Why a save does not make a file at `path`, where there is none, if it does not: nothing is made
-/// in `.tasks/` by a save, as nothing is brought into it by a rename (`entering`). Asked by
+/// in `.tasks/` by a save, as nothing is brought into it by a rename, which changes only a name.
+/// Asked by
 /// `models::commit_save`, which the web app's note editor and every MCP tool that writes a note
 /// save through, by `models::commit_files` for each file of an upload, and by `create_note`
 /// before anything is read.

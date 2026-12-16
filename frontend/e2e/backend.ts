@@ -399,22 +399,6 @@ export async function mockBackend(
         }
         if (path.startsWith('/api/notes/')) {
             const notePath = path.slice('/api/notes/'.length);
-            if (request.method() === 'PUT' && 'Rename' in request.postDataJSON()) {
-                const from = request.postDataJSON().Rename.from as string;
-                const moved = files.get(from);
-                // As moried answers a rename of a path HEAD does not hold, rather than create the
-                // file empty: a rename from where a file no longer is would pass unnoticed.
-                if (moved === undefined) {
-                    await route.fulfill({ status: 404, json: {} });
-                    return;
-                }
-                files.set(notePath, moved);
-                files.delete(from);
-                repository.renames.push({ from, to: notePath });
-                commit += 1;
-                await route.fulfill({ json: null });
-                return;
-            }
             // As moried answers: `true` once deleted, and 404 for a path HEAD does not hold.
             if (request.method() === 'DELETE') {
                 const current = files.get(notePath);
