@@ -83,8 +83,8 @@ test('moves a note under another, with the files under it', async ({ context, pa
     await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'ideas/plan.md' },
-        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'ideas/plan/figure.png' },
+        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
     ]);
     await expect(page.getByRole('heading', { name: 'Plan', level: 1 })).toBeVisible();
 });
@@ -132,8 +132,8 @@ test('moves nothing until the listing has come', async ({ context, page }) => {
     await moveHere(page).click();
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'plan.md' },
-        { from: 'projects/plan/step.md', to: 'plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'plan/figure.png' },
+        { from: 'projects/plan/step.md', to: 'plan/step.md' },
     ]);
 });
 
@@ -152,9 +152,9 @@ test('takes along a note added under it since the page was listed', async ({ con
     await moveHere(page).click();
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'ideas/plan.md' },
-        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'ideas/plan/figure.png' },
         { from: 'projects/plan/later.md', to: 'ideas/plan/later.md' },
+        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
     ]);
 });
 
@@ -225,8 +225,8 @@ test('moves a note into a new folder made in the place chosen', async ({ context
     await expect(page).toHaveURL(/\/note\/archive\/2026\/plan\.md$/);
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'archive/2026/plan.md' },
-        { from: 'projects/plan/step.md', to: 'archive/2026/plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'archive/2026/plan/figure.png' },
+        { from: 'projects/plan/step.md', to: 'archive/2026/plan/step.md' },
     ]);
     expect(asked.at(-1)).toEqual({ path: 'projects/plan.md', folder: 'archive/2026', dry_run: false });
 });
@@ -299,8 +299,8 @@ test('moves a note with the keyboard alone', async ({ context, page }) => {
     await page.keyboard.press('Enter');
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'archive/plan.md' },
-        { from: 'projects/plan/step.md', to: 'archive/plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'archive/plan/figure.png' },
+        { from: 'projects/plan/step.md', to: 'archive/plan/step.md' },
     ]);
 });
 
@@ -421,8 +421,8 @@ test('names the parent chosen beside the button, though a search leaves its row 
     await moveHere(page).click();
     await expect.poll(() => repository.renames.map(({ to }) => to)).toEqual([
         'ideas/plan.md',
-        'ideas/plan/step.md',
         'ideas/plan/figure.png',
+        'ideas/plan/step.md',
     ]);
 });
 
