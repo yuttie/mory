@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import axios from 'axios';
 import { refusalOf } from '@/api';
 import { useFilesStore } from '@/stores/files';
-import { planMonthOf, readPlan, type MonthPlan, type PlanChange, type PlanOrigin, type PlanResult, type PlansChanged } from '@/plans';
+import { planMonthOf, readPlan, type MonthPlan, type PlanChange, type PlanResult, type PlansChanged } from '@/plans';
 
 const planPath = (month: string) => `.mory/plans/${month}.yaml`;
 // Only a file named for a month holds a plan. One named otherwise, such as `2026-13.yaml`, is never
@@ -131,8 +131,13 @@ export const usePlansStore = defineStore('plans', () => {
             return changed;
         });
     }
-    async function planTask(date: string, uuid: string, origin: PlanOrigin = 'planned', position?: number): Promise<void> {
-        await change([{ kind: 'plan', date, task: uuid, origin, ...(position === undefined ? {} : { position }) }]);
+    async function planTask(date: string, uuid: string, position?: number): Promise<void> {
+        await change([{ kind: 'plan', date, task: uuid, ...(position === undefined ? {} : { position }) }]);
+    }
+    // Work done on a day, planned there or not: one change, so one commit puts the task on the
+    // day and records it worked, or records it on the entry already there, which keeps its place.
+    async function logWork(date: string, uuid: string): Promise<void> {
+        await change([{ kind: 'plan', date, task: uuid, result: 'worked' }]);
     }
     async function recordResult(date: string, uuid: string, result?: PlanResult): Promise<void> {
         await change([{ kind: 'record', date, task: uuid, ...(result === undefined ? {} : { result }) }]);
@@ -170,5 +175,5 @@ export const usePlansStore = defineStore('plans', () => {
             void loadMonths(knownMonths()).catch(() => undefined);
         }
     });
-    return { months, days, errors, readAt, loadMonths, loadMonthsAt, loadAll: () => serialize(loadAll), change, planTask, moveTask, recordResult, unplanTask, collect, plannedDays, missedCount };
+    return { months, days, errors, readAt, loadMonths, loadMonthsAt, loadAll: () => serialize(loadAll), change, planTask, logWork, moveTask, recordResult, unplanTask, collect, plannedDays, missedCount };
 });

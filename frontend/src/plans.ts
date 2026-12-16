@@ -1,10 +1,8 @@
 import YAML from 'yaml';
 
-export type PlanOrigin = 'planned' | 'interruption';
 export type PlanResult = 'worked' | 'missed';
 export interface PlanEntry {
     task: string;
-    origin: PlanOrigin;
     result?: PlanResult;
 }
 export type MonthPlan = Record<string, PlanEntry[]>;
@@ -13,8 +11,9 @@ export type MonthPlan = Record<string, PlanEntry[]>;
 /// (`plans::Change` in `backend/src/plans.rs`). The web app only reads a plan: what a change comes
 /// to, and what is refused, is moried's to say, as it is for the plan tools.
 export type PlanChange =
-    // Put a task on a day, at `position` among its entries or after them all.
-    | { kind: 'plan'; date: string; task: string; origin: PlanOrigin; position?: number }
+    // Put a task on a day, at `position` among its entries or after them all, with `result`
+    // recorded on it, on one already there too: `worked` logs work on a day in one change.
+    | { kind: 'plan'; date: string; task: string; result?: PlanResult; position?: number }
     // Record how an entry went, or with no result, that nothing is recorded yet.
     | { kind: 'record'; date: string; task: string; result?: PlanResult }
     | { kind: 'unplan'; date: string; task: string }
@@ -65,15 +64,21 @@ export function readPlan(text: string, month: string): MonthPlan {
                 throw new Error(`Invalid plan entry on ${date}.`);
             }
             const item = entry as Record<string, unknown>;
-            if (Object.keys(item).some((key) => !['task', 'origin', 'result'].includes(key)) || typeof item.task !== 'string' || !PLAN_UUID.test(item.task) || typeof item.origin !== 'string' || !['planned', 'interruption'].includes(item.origin) || (item.result !== undefined && (typeof item.result !== 'string' || !['worked', 'missed'].includes(item.result)))) {
-                throw new Error(`Invalid plan entry on ${date}. Use task UUID, origin planned/interruption and optional result worked/missed.`);
+            // Named, since a key a plan once kept, such as `origin`, is otherwise hard to tell
+            // from a typo.
+            const unknown = Object.keys(item).filter((key) => !['task', 'result'].includes(key));
+            if (unknown.length > 0) {
+                throw new Error(`Invalid plan entry on ${date}: an entry holds a task UUID and an optional result, worked or missed, and no ${unknown.join(' or ')}.`);
+            }
+            if (typeof item.task !== 'string' || !PLAN_UUID.test(item.task) || (item.result !== undefined && (typeof item.result !== 'string' || !['worked', 'missed'].includes(item.result)))) {
+                throw new Error(`Invalid plan entry on ${date}. Use task UUID and optional result worked/missed.`);
             }
             const task = item.task.toLowerCase();
             if (seen.has(task)) {
                 throw new Error(`Duplicate task ${task} on ${date}.`);
             }
             seen.add(task);
-            return { task, origin: item.origin as PlanOrigin, ...(item.result !== undefined ? { result: item.result as PlanResult } : {}) };
+            return { task, ...(item.result !== undefined ? { result: item.result as PlanResult } : {}) };
         });
     }
     return result;

@@ -17,7 +17,7 @@ for (const width of [390, 600, 1000, 1600]) {
         await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
         const repository = await mockBackend(context, {
             [`.tasks/${A}.md`]: task('Alpha'),
-            '.mory/plans/2026-09.yaml': `2026-09-30:\n    - task: ${A}\n      origin: planned\n`,
+            '.mory/plans/2026-09.yaml': `2026-09-30:\n    - task: ${A}\n`,
         });
         await page.goto('/tasks-next/_/descendants/schedule');
         const planner = page.locator('.planning-view');
@@ -46,8 +46,8 @@ test('steps the days shown one at a time, over the end of a month', async ({ con
     await mockBackend(context, {
         [`.tasks/${A}.md`]: task('Alpha'),
         [`.tasks/${B}.md`]: task('Beta'),
-        '.mory/plans/2026-09.yaml': `2026-09-30:\n    - task: ${A}\n      origin: planned\n`,
-        '.mory/plans/2026-10.yaml': `2026-10-01:\n    - task: ${B}\n      origin: planned\n`,
+        '.mory/plans/2026-09.yaml': `2026-09-30:\n    - task: ${A}\n`,
+        '.mory/plans/2026-10.yaml': `2026-10-01:\n    - task: ${B}\n`,
     });
     await page.goto('/tasks-next/_/descendants/schedule');
     const planner = page.locator('.planning-view');
@@ -265,7 +265,7 @@ test('finds a candidate by its title or the titles above it, and plans the one f
     await expect.poll(() => {
         const write = repository.writes.filter((write) => write.path === '.mory/plans/2026-10.yaml').at(-1);
         return write ? YAML.parse(write.content)['2026-10-04'] : undefined;
-    }).toEqual([{ task: uuid(4), origin: 'planned' }]);
+    }).toEqual([{ task: uuid(4) }]);
 
     await planner.getByRole('button', { name: 'Clear Search candidates' }).click();
     await expect(titles).toHaveText(['Budget', 'Outline', 'Budget review', '会議の準備']);
@@ -351,7 +351,7 @@ test('plans by dragging, records effort and interruptions, collects history and 
         [`.tasks/${A}.md`]: task('Alpha'),
         [`.tasks/${B}.md`]: task('Beta'),
         [`.tasks/${C}.md`]: task('Later', '    available_from: 2026-10-10\n'),
-        '.mory/plans/2026-09.yaml': `2026-09-30:\n    - task: ${B}\n      origin: planned\n`,
+        '.mory/plans/2026-09.yaml': `2026-09-30:\n    - task: ${B}\n`,
     });
     const failures: string[] = [];
     page.on('pageerror', (error) => failures.push(error.message));
@@ -391,7 +391,7 @@ test('plans by dragging, records effort and interruptions, collects history and 
     await dialog.getByRole('combobox', { name: 'Task worked on' }).click();
     await page.getByRole('option', { name: 'Beta', exact: true }).click();
     await dialog.getByRole('button', { name: 'Record worked' }).click();
-    await expect(today).toContainText('interruption · worked');
+    await expect(today.locator('.planned-entry').filter({ hasText: 'Beta' })).toContainText('worked');
     await planner.getByRole('button', { name: 'Collect undone' }).click();
     await expect.poll(() => {
         const write = repository.writes.filter((write) => write.path === '.mory/plans/2026-09.yaml').at(-1);
@@ -401,7 +401,7 @@ test('plans by dragging, records effort and interruptions, collects history and 
     await alpha.getByRole('button', { name: 'Complete task' }).click();
     await expect.poll(() => repository.writes.some((write) => write.path === `.tasks/${A}.md` && write.content.includes('kind: done'))).toBe(true);
     const october = repository.writes.filter((write) => write.path === '.mory/plans/2026-10.yaml').at(-1);
-    expect(YAML.parse(october!.content)['2026-10-04']).toEqual([{ task: A, origin: 'planned', result: 'worked' }, { task: B, origin: 'interruption', result: 'worked' }]);
+    expect(YAML.parse(october!.content)['2026-10-04']).toEqual([{ task: A, result: 'worked' }, { task: B, result: 'worked' }]);
     expect(failures).toEqual([]);
 });
 
@@ -410,7 +410,7 @@ test('orders day entries and moves an entry to another day', async ({ context, p
     const repository = await mockBackend(context, {
         [`.tasks/${A}.md`]: task('Alpha'),
         [`.tasks/${B}.md`]: task('Beta'),
-        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n      origin: interruption\n      result: worked\n    - task: ${B}\n      origin: planned\n`,
+        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n      result: worked\n    - task: ${B}\n`,
     });
     await page.goto('/tasks-next/_/descendants/schedule');
     const planner = page.locator('.planning-view');
@@ -434,7 +434,7 @@ test('orders day entries and moves an entry to another day', async ({ context, p
     await page.mouse.up();
     await expect.poll(() => repository.writes.length).toBe(1);
     expect(YAML.parse(repository.writes[0].content)['2026-10-04']).toEqual([
-        { task: B, origin: 'planned' }, { task: A, origin: 'interruption', result: 'worked' },
+        { task: B }, { task: A, result: 'worked' },
     ]);
 
     const tomorrow = planner.locator('.day').filter({ has: page.locator('.task-group-title', { hasText: '2026-10-05' }) });
@@ -453,8 +453,8 @@ test('orders day entries and moves an entry to another day', async ({ context, p
     await page.mouse.up();
     await expect.poll(() => repository.writes.length).toBe(2);
     expect(YAML.parse(repository.writes[1].content)).toEqual({
-        '2026-10-04': [{ task: B, origin: 'planned' }],
-        '2026-10-05': [{ task: A, origin: 'interruption', result: 'worked' }],
+        '2026-10-04': [{ task: B }],
+        '2026-10-05': [{ task: A, result: 'worked' }],
     });
     await expect(today.locator('.planned-entry')).toHaveCount(1);
     await expect(today).not.toContainText('Alpha');
@@ -493,13 +493,13 @@ test.describe('touch planning', () => {
         await expect(planner.locator('.day.today')).toHaveCSS('outline-style', 'solid');
         await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await expect.poll(() => repository.writes.length).toBe(1);
-        expect(YAML.parse(repository.writes[0].content)['2026-10-04']).toEqual([{ task: A, origin: 'planned' }]);
+        expect(YAML.parse(repository.writes[0].content)['2026-10-04']).toEqual([{ task: A }]);
     });
 });
 
 test('shows an unknown task as removable history', async ({ context, page }) => {
     await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
-    const repository = await mockBackend(context, { '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n      origin: planned\n` });
+    const repository = await mockBackend(context, { '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n` });
     await page.goto('/tasks-next/_/descendants/schedule');
     const entry = page.locator('.day.today .planned-entry');
     await expect(entry).toContainText(`Unknown task ${A}`);
@@ -511,7 +511,7 @@ test('shows an unknown task as removable history', async ({ context, page }) => 
 test('loads missed history when opening the status view directly', async ({ context, page }) => {
     await mockBackend(context, {
         [`.tasks/${A}.md`]: task('Alpha'),
-        '.mory/plans/2026-09.yaml': ['2026-09-01', '2026-09-02', '2026-09-03'].map((date) => `${date}:\n    - task: ${A}\n      origin: planned\n      result: missed\n`).join(''),
+        '.mory/plans/2026-09.yaml': ['2026-09-01', '2026-09-02', '2026-09-03'].map((date) => `${date}:\n    - task: ${A}\n      result: missed\n`).join(''),
     });
     await page.goto('/tasks-next/_/descendants/status');
     await expect(page.locator('.status-view .task-list-item').filter({ hasText: 'Alpha' })).toContainText('3 missed days');
@@ -522,7 +522,7 @@ test('keeps the interruption selection fixed while its plan is saving', async ({
     const repository = await mockBackend(context, {
         [`.tasks/${A}.md`]: task('Alpha'),
         [`.tasks/${B}.md`]: task('Beta'),
-        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${B}\n      origin: planned\n`,
+        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${B}\n`,
     });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -545,7 +545,7 @@ test('keeps the interruption selection fixed while its plan is saving', async ({
     }
     await expect(dialog).not.toBeVisible();
     // One change, which records the work too: moried makes it as it does for `plan_task`.
-    expect(repository.planChanges).toEqual([[{ kind: 'plan', date: '2026-10-04', task: A, origin: 'interruption' }]]);
+    expect(repository.planChanges).toEqual([[{ kind: 'plan', date: '2026-10-04', task: A, result: 'worked' }]]);
     const write = repository.writes.at(-1)!;
-    expect(YAML.parse(write.content)['2026-10-04']).toEqual([{ task: B, origin: 'planned' }, { task: A, origin: 'interruption', result: 'worked' }]);
+    expect(YAML.parse(write.content)['2026-10-04']).toEqual([{ task: B }, { task: A, result: 'worked' }]);
 });

@@ -8,23 +8,23 @@
         "name": "days in date order, entries in theirs",
         "plan": {
             "2026-10-07": [
-                { "task": "3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13", "origin": "planned" }
+                { "task": "3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13" }
             ],
             "2026-10-05": [
-                { "task": "8c1d52e4-6b0f-4a37-9d28-1e5f7a90c3b6", "origin": "interruption", "result": "worked" },
-                { "task": "3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13", "origin": "planned", "result": "missed" }
+                { "task": "8c1d52e4-6b0f-4a37-9d28-1e5f7a90c3b6", "result": "worked" },
+                { "task": "3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13", "result": "missed" }
             ]
         },
-        "yaml": "2026-10-05:\n    - task: 8c1d52e4-6b0f-4a37-9d28-1e5f7a90c3b6\n      origin: interruption\n      result: worked\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n      result: missed\n2026-10-07:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n"
+        "yaml": "2026-10-05:\n    - task: 8c1d52e4-6b0f-4a37-9d28-1e5f7a90c3b6\n      result: worked\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      result: missed\n2026-10-07:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n"
     },
     {
         "name": "a day emptied by unplanning",
         "plan": {
             "2026-10-05": [],
             "2026-10-06": [
-                { "task": "3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13", "origin": "planned" }
+                { "task": "3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13" }
             ]
         },
-        "yaml": "2026-10-05: []\n2026-10-06:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n      origin: planned\n"
+        "yaml": "2026-10-05: []\n2026-10-06:\n    - task: 3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13\n"
     }
 ]
