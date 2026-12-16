@@ -1427,7 +1427,10 @@ function onNewNameInput(typed: string | null) {
 function rename() {
     const oldPath = notePath.value;
     const name = (newName.value ?? '').trim();
-    if (canRenameTo.value) {
+    // Once, while the dialog is open: the field keeps the focus as it closes, and Enter pressed
+    // again there would ask for the same rename over, which moried answers with 404 once the first
+    // has renamed the note.
+    if (renameDialogIsVisible.value && canRenameTo.value) {
         void relocate(oldPath, async () => (await files.rename(oldPath, name))[0]?.[1] ?? null);
     }
 }
