@@ -15,8 +15,8 @@ const apiMocks = vi.hoisted(() => ({
         async () => ({ data: null })),
     saveFileChecked: vi.fn<(path: string, content: string, expectedETag: string) => Promise<string | undefined>>(
         async () => undefined),
-    renameNote: vi.fn<(oldPath: string, newPath: string) => Promise<{ data: null }>>(
-        async () => ({ data: null })),
+    renameNote: vi.fn<(path: string, name: string, dryRun?: boolean) => Promise<[string, string][]>>(
+        async () => []),
     moveTask: vi.fn<(path: string, parent: string | null) => Promise<[string, string][]>>(async () => []),
     deleteNote: vi.fn<(path: string) => Promise<{ data: boolean }>>(async () => ({ data: true })),
     deleteTask: vi.fn<(path: string) => Promise<void>>(async () => undefined),
@@ -148,14 +148,21 @@ function repository(specs: Spec[]) {
         }
         return { commit: `c${commit}`, tasks: tasks.map(({ path }) => ({ path, version: `"c${commit}"`, content: '' })) };
     });
-    apiMocks.renameNote.mockImplementation(async (from: string, to: string) => {
-        commit += 1;
-        const moved = files.get(from);
-        if (moved !== undefined) {
-            files.delete(from);
-            files.set(to, { ...moved, path: to });
+    // As moried renames a task: where it stands, alone, since its subtasks are in the directory
+    // its UUID names.
+    apiMocks.renameNote.mockImplementation(async (path: string, name: string) => {
+        const to = `${path.slice(0, path.lastIndexOf('/') + 1)}${name}`;
+        const moved = files.get(path);
+        if (moved === undefined) {
+            throw { isAxiosError: true, response: { status: 404 } };
         }
-        return { data: null };
+        if (to === path) {
+            return [];
+        }
+        commit += 1;
+        files.delete(path);
+        files.set(to, { ...moved, path: to });
+        return [[path, to]];
     });
     // As moried lays a move out: the task's file into its new parent's directory, the one named
     // by the parent's UUID, and the files in its own directory with it, all in one commit.

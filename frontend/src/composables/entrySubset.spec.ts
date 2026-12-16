@@ -12,8 +12,8 @@ const apiMocks = vi.hoisted(() => ({
     getHeadCommitId: vi.fn<() => Promise<string>>(async () => 'c0'),
     addNote: vi.fn<(path: string, content: string) => Promise<{ data: null }>>(
         async () => ({ data: null })),
-    renameNote: vi.fn<(oldPath: string, newPath: string) => Promise<{ data: null }>>(
-        async () => ({ data: null })),
+    renameNote: vi.fn<(path: string, name: string, dryRun?: boolean) => Promise<[string, string][]>>(
+        async () => []),
     deleteNote: vi.fn<(path: string) => Promise<{ data: boolean }>>(async () => ({ data: true })),
     getNote: vi.fn<(path: string) => Promise<{ data: string }>>(async () => ({ data: '' })),
     uploadFiles: vi.fn<(form: FormData) => Promise<{ data: [string, string][] }>>(
