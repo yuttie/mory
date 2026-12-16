@@ -117,10 +117,10 @@ pub fn moved(from: &str, to: &str, content: &[u8]) -> Result<(), Refused> {
         return Ok(());
     };
     Err(Refused(format!(
-        "{from:?} was not renamed: it carries `created_at: {}`, which moried did not give it, and \
-         at {to:?} it would be a note holding that time. moried gives a note its `created_at` only \
-         as it makes the note, and a rename makes nothing. Remove the key from {from:?} first, and \
-         then rename it.",
+        "{from:?} carries `created_at: {}`, which moried did not give it, and as {to:?} it would \
+         be a note holding that time. moried gives a note its `created_at` only as it makes the \
+         note, and a rename makes nothing. Remove the key from {from:?} first, and then rename \
+         it.",
         spelt(&time),
     )))
 }

@@ -211,10 +211,10 @@ pub fn keeping(from: &str, to: &str) -> Result<(), Refused> {
         return Ok(());
     }
     Err(Refused(format!(
-        "{from:?} was not renamed: it is a task, and under {TASKS_DIR} its file name must go on \
-         ending with its UUID, {uuid}: day plans name it by that UUID, and its subtasks live in \
-         the directory it names. Change only the readable name before the UUID; to put the task \
-         elsewhere in the tree, use Change Parent in the web app's task editor, or move_task.",
+        "A task's file name under {TASKS_DIR} goes on ending with its UUID, here {uuid}: day \
+         plans name it by that UUID, and its subtasks live in the directory it names. Change only \
+         the readable name before the UUID; to put the task elsewhere in the tree, use Change \
+         Parent in the web app's task editor, or move_task.",
     )))
 }
 
@@ -337,7 +337,7 @@ mod tests {
         assert!(keeping(&from, &format!(".tasks/final-report-{uuid}.md")).is_ok());
         assert!(keeping(&from, &format!(".tasks/{other}/report-{}.md", uuid.to_uppercase())).is_ok());
         let refused = keeping(&from, &format!(".tasks/report-{other}.md")).unwrap_err().0;
-        assert!(refused.contains(&format!("ending with its UUID, {uuid}")), "{refused}");
+        assert!(refused.contains(&format!("ending with its UUID, here {uuid}")), "{refused}");
         // Under `.tasks/` with no UUID at all, it would be out of the tree and off its days.
         assert!(keeping(&from, ".tasks/report.md").is_err());
         // Out of the tree is out of the plans' reach anyway, and a file with no UUID has none to keep.
