@@ -427,8 +427,9 @@ test('keeps the editor open when a save fails', async ({ context, page }) => {
 });
 
 // The editor stays open after a save, and the note can move on while it is: completed through
-// MCP, edited on another device. Saving the form then would put back what it still holds.
-test('refuses to save over a change made since the task was opened', async ({ context, page }) => {
+// MCP, edited on another device. A save is made of the note as it stands where what it changes is
+// as the editor read it: the change elsewhere stays, and the editor shows it.
+test('saves over a change made since the task was opened to something else, and shows it', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
     await listed(page, 'Step').click();
@@ -442,13 +443,40 @@ test('refuses to save over a change made since the task was opened', async ({ co
             body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
         });
     }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, done]);
+
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => repository.writes.length).toBe(2);
+    // Both changes, as the stand-in writes a task's frontmatter.
+    expect(repository.writes[1].content).toMatch(/kind: done\n\s+completed_at: 2026-10-04 12:00:00\+09:00\n---\n\n# First step\n$/);
+    expect(repository.taskChanges).toEqual([{ path: `.tasks/${PROJECT}/${STEP}.md`, change: { title: 'First step' } }]);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(dialog(page).getByRole('combobox', { name: 'Status' })).toHaveValue('Done');
+    await expect(title(page)).toHaveValue('First step');
+});
+
+// But not where what it changes was changed too: that would undo a change nobody here has seen.
+test('refuses to save over a change made since the task was opened to what it changes', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    const renamed = note('Step one');
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Renamed elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, renamed]);
     expect(repository.writes).toHaveLength(1);
 
     await title(page).fill('First step');
     await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('The task changed elsewhere since it was opened.')).toBeVisible();
     expect(repository.writes).toHaveLength(1);
-    expect(repository.writes[0].content).toBe(done);
+    expect(repository.writes[0].content).toBe(renamed);
     await expect(title(page)).toHaveValue('First step');
 });
 
@@ -475,8 +503,9 @@ test('saves a done task whose time is written without its offset, keeping that t
 });
 
 // The save is read back, and what the read finds can be a change that landed after it. The form,
-// kept for what was typed meanwhile, still counts from the save, so saving it is refused.
-test('refuses a save over a change that landed while the last one was read back', async ({ context, page }) => {
+// kept for what was typed meanwhile, still counts from the save, so the next is made of the note
+// as it stands only where what it changes is as the save left it, as here, and the change kept.
+test('saves over a change that landed while the last one was read back, keeping it', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
@@ -510,8 +539,8 @@ test('refuses a save over a change that landed while the last one was read back'
     await expect(title(page)).toHaveValue('First step, revised');
 
     await save.click();
-    await expect(page.getByText('The task changed elsewhere since it was opened.')).toBeVisible();
-    expect(repository.writes).toHaveLength(2);
+    await expect.poll(() => repository.writes.length).toBe(3);
+    expect(repository.writes[2].content).toMatch(/deadline: 2026-10-20\n---\n\n# First step, revised\n$/);
 });
 
 // The save went through: the next one counts from it, though the note could not be read back.

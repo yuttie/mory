@@ -3,7 +3,7 @@ import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
 import { CREATED_AT, held } from './creation';
-import { type TaskBody, changed as changedTask, composed as composedTask, unreadChange, unreadCreation } from './task-changes';
+import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike, unreadChange, unreadCreation } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
 // VITE_APP_API_URL of its own: `playwright.config.ts` hands this value to the dev
@@ -74,7 +74,14 @@ export async function mockBackend(
     const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], taskChanges: [], taskCreations: [], deletes: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
-    const etagOf = (content: string) => `"${createHash('sha1').update(content).digest('hex')}"`;
+    // Every version handed out, with what it named, as moried reads a version named from the
+    // blobs the repository keeps.
+    const versions = new Map<string, string>();
+    const etagOf = (content: string) => {
+        const version = `"${createHash('sha1').update(content).digest('hex')}"`;
+        versions.set(version, content);
+        return version;
+    };
 
     await signIn(context);
     await context.route(`${API_URL}**`, async (route) => {
@@ -95,6 +102,7 @@ export async function mockBackend(
                     metadata: document && document.errors.length === 0 ? document.toJSON() : null,
                     title: /^# (.*)$/m.exec(body)?.[1] ?? null,
                     time: options.times?.[notePath] ?? '2026-09-01T12:00:00+00:00',
+                    version: etagOf(content),
                 };
             });
             await route.fulfill({ json: { kind: 'full', commit: commitId(), head: commitId(), entries } });
@@ -208,7 +216,8 @@ export async function mockBackend(
             await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
             return;
         }
-        // A task changed as moried changes one: only what is named, of the version named.
+        // A task changed as moried changes one: only what is named, of the note as it stands where
+        // what it names is as it was in the version named.
         if (path === '/api/v2/task-changes' && request.method() === 'POST') {
             const unread = unreadChange(request.postDataJSON());
             if (unread !== undefined) {
@@ -221,7 +230,8 @@ export async function mockBackend(
                 await route.fulfill({ status: 404, json: {} });
                 return;
             }
-            if (version !== undefined && version !== etagOf(current)) {
+            const madeOf = version === undefined || version === etagOf(current) ? current : versions.get(version);
+            if (madeOf === undefined || !readsAlike(madeOf, current, change)) {
                 await route.fulfill({ status: 412, json: {} });
                 return;
             }

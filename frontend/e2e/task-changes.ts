@@ -93,6 +93,37 @@ export function composed(task: TaskBody, createdAt: string): string {
     return write(doc, `\n# ${(task.title ?? '').trim()}\n${body === '' ? '' : `\n${body}\n`}`);
 }
 
+// Whether `madeOf`, the note a change was made of, and `now`, the note as it stands, hold alike
+// what `change` sets, as `reads_alike` in `backend/src/mcp/task_tools.rs` decides: then moried
+// makes the change of `now`, and refuses it otherwise. Its title, the text under it, and the keys
+// under `task:` it names, a status whole and the alarms whole.
+export function readsAlike(madeOf: string, now: string, change: TaskBody): boolean {
+    const read = (text: string) => {
+        const { frontmatter, rest } = parts(text);
+        const lines = rest.split('\n');
+        const at = lines.findIndex((line) => /^# \S/.test(line));
+        return {
+            meta: (YAML.parse(frontmatter ?? '') ?? {}) as Record<string, unknown>,
+            title: at === -1 ? '' : lines[at].slice(2).trim(),
+            body: at === -1 ? rest : lines.slice(at + 1).join('\n'),
+        };
+    };
+    const [before, after] = [read(madeOf), read(now)];
+    const named = (key: string) => (change as Record<string, unknown>)[key] !== undefined || (change.clear ?? []).includes(key);
+    const keys: string[][] = [
+        ...(change.tags === undefined ? [] : [['tags']]),
+        ...(change.status === undefined ? [] : [['task', 'status']]),
+        ...[...MEASURES, ...DATES].filter(named).map((key) => ['task', key]),
+        ...(named('available_from') ? [['task', 'start_at']] : []),
+        ...(ALARMS.some((date) => named(`${date}_alarms`)) ? [['task', 'alarms']] : []),
+    ];
+    const at = (meta: Record<string, unknown>, key: string[]) =>
+        JSON.stringify(key.reduce<unknown>((value, name) => (value as Record<string, unknown> | undefined)?.[name], meta));
+    return (change.title === undefined || before.title === after.title)
+        && (change.body === undefined || before.body === after.body)
+        && keys.every((key) => at(before.meta, key) === at(after.meta, key));
+}
+
 // The note `text` with what `change` names changed, and the rest of it kept.
 export function changed(text: string, change: TaskBody): string {
     const { frontmatter, rest } = parts(text);
