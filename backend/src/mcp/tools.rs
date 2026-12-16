@@ -1645,7 +1645,10 @@ pub async fn rename_note(
     }
 }
 
+// A key either move tool does not take is refused: `folder` given to move_task, or a destination
+// under another name, would otherwise be read as none, which is the top.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MoveNoteArgs {
     /// The repository path of the note to move.
     pub path: String,
@@ -1664,6 +1667,7 @@ pub struct MoveNoteArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MoveTaskArgs {
     /// The repository path of the task to move.
     pub path: String,
@@ -2306,6 +2310,18 @@ mod tests {
         assert_eq!(read, serde_json::json!({ "available_from": "2026-10-12" }));
         let read = canonical_task(&block("available_from: 2026-10-10\nstart_at: 2026-10-12\n"));
         assert_eq!(read, serde_json::json!({ "available_from": "2026-10-10" }));
+    }
+
+    /// A move with no destination goes to the top, so a destination in a key the tool does not
+    /// take, as `folder` is to move_task, must be refused rather than read as none.
+    #[test]
+    fn a_move_refuses_a_destination_it_does_not_take() {
+        let task = serde_json::json!({ "path": ".tasks/a.md", "folder": "archive" });
+        assert!(serde_json::from_value::<MoveTaskArgs>(task).unwrap_err().to_string().contains("folder"));
+        let note = serde_json::json!({ "path": "a.md", "to": "archive/a.md" });
+        assert!(serde_json::from_value::<MoveNoteArgs>(note).is_err());
+        let note = serde_json::json!({ "path": "a.md", "folder": "archive", "message": "m" });
+        assert!(serde_json::from_value::<MoveNoteArgs>(note).is_ok());
     }
 
     /// update_note takes the whole file back, and read_note gives no more than the limit of one.
