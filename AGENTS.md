@@ -383,6 +383,15 @@ saves one as text for the same reason. A body replaces what was under the title 
 replaces a note, so `update_task` takes one only with the `version` `read_note` gave, and
 refuses it for a note changed since.
 
+A task changed in part, rather than replaced, names the version it was made of and is checked for
+what it sets rather than for the whole note: where the note has moved on, the change is made of the
+note as it stands if what it sets -- its title, the text under it, `tags`, and each key under
+`task:` it names, a status whole -- reads the same in the version named as now
+(`task_tools::reads_alike`), and refused otherwise. A change elsewhere to something else is then
+neither undone nor in the way, and one to what the change sets is not undone unseen.
+The web app's task changes are checked so (`task_changes::edit`): the editor's, of the note it
+read. A deletion still names the whole file, as does `update_note`.
+
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask
 moried (`frontend/src/stores/tasks.ts`), which edits the note in place, so a save from the editor

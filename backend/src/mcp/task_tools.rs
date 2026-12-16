@@ -456,6 +456,57 @@ pub fn changed(
     frontmatter::apply(&text, &changes).map_err(|error| error.to_string())
 }
 
+/// Whether `made_of`, the note a change was made of, and `now`, the note as it stands, hold alike
+/// everything `update` and `dates` set or clear: then the change means the same made of either,
+/// and `changed` makes it of `now`, so what was changed elsewhere in the meantime, being something
+/// else, is neither undone nor in the change's way. What a change sets is the title, the text under
+/// it (`note_text::body`), `tags`, and keys under `task:`, each compared as YAML reads it, so a
+/// change of spelling that reads the same is no change. A status is compared whole, as one is
+/// given; a date's alarms, all of `task.alarms`, as clearing a date's may remove the block; and
+/// `available_from` with `start_at`, which it replaces. The web app's task changes and
+/// `update_task` both ask here, of the version they name.
+pub fn reads_alike(made_of: &str, now: &str, update: &UpdateTaskArgs, dates: Option<&SetTaskDatesArgs>) -> bool {
+    let text_alike = |read: fn(&str) -> Result<String, String>| {
+        matches!((read(made_of), read(now)), (Ok(before), Ok(after)) if before == after)
+    };
+    if update.title.is_some() && !text_alike(crate::note_text::title) {
+        return false;
+    }
+    if update.body.is_some() && !text_alike(crate::note_text::body) {
+        return false;
+    }
+    let status = [
+        &update.status, &update.waiting_for, &update.expected_by, &update.contact, &update.follow_up_at,
+        &update.blocked_by, &update.hold_reason, &update.review_at, &update.completed_at,
+        &update.completion_note, &update.canceled_at, &update.cancel_reason,
+    ];
+    let mut keys: Vec<&[&str]> = Vec::new();
+    let mut asks = |given: bool, key: &'static [&'static str]| {
+        if given {
+            keys.push(key);
+        }
+    };
+    asks(update.tags.is_some(), &["tags"]);
+    asks(status.iter().any(|field| field.is_some()), &["task", "status"]);
+    asks(update.importance.is_some() || update.clear_importance.is_some(), &["task", "importance"]);
+    asks(update.lead_time.is_some() || update.clear_lead_time.is_some(), &["task", "lead_time"]);
+    asks(update.estimate.is_some() || update.clear_estimate.is_some(), &["task", "estimate"]);
+    if let Some(dates) = dates {
+        let cleared = |key: &str| dates.clear.as_deref().unwrap_or_default().iter().any(|name| name == key);
+        let available = dates.available_from.is_some() || cleared("available_from");
+        asks(available, &["task", "available_from"]);
+        asks(available, &["task", "start_at"]);
+        asks(dates.due_by.is_some() || cleared("due_by"), &["task", "due_by"]);
+        asks(dates.deadline.is_some() || cleared("deadline"), &["task", "deadline"]);
+        let alarms = dates.due_by_alarms.is_some() || dates.deadline_alarms.is_some()
+            || cleared("due_by_alarms") || cleared("deadline_alarms");
+        asks(alarms, &["task", "alarms"]);
+    }
+    let (before, after) = (frontmatter::value(made_of), frontmatter::value(now));
+    let at = |root: &Option<Value>, key: &[&str]| key.iter().try_fold(root.as_ref()?, |value, name| value.get(*name)).cloned();
+    keys.iter().all(|key| at(&before, key) == at(&after, key))
+}
+
 /// `text` with the title and the body a call gives in place of its own, each where it stands.
 fn retitled(text: &str, title: Option<&str>, body: Option<&str>) -> Result<String, String> {
     let mut text = std::borrow::Cow::Borrowed(text);
@@ -1114,6 +1165,60 @@ pub async fn create_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A change made of an older version is made of the note as it stands where nothing it sets
+    /// has changed since, whatever else has.
+    #[test]
+    fn a_change_reads_alike_where_nothing_it_sets_has_changed() {
+        let made_of = "---\ntags: [work]\ntask:\n    status: {kind: todo}\n    estimate: 1h\n    due_by: 2031-03-10\n    start_at: 2031-03-01\n---\n\n# Report\n\nDraft.\n";
+        let update = |json: serde_json::Value| -> UpdateTaskArgs {
+            let mut json = json;
+            json["path"] = "t.md".into();
+            json["message"] = "Test".into();
+            serde_json::from_value(json).unwrap()
+        };
+        let alike = |now: &str, json: serde_json::Value| reads_alike(made_of, now, &update(json), None);
+        let dates_alike = |now: &str, json: serde_json::Value| reads_alike(made_of, now, &empty_update(), Some(&dates(json)));
+
+        assert!(alike(made_of, serde_json::json!({"title": "New", "status": "done", "tags": []})));
+
+        let estimated = made_of.replace("estimate: 1h", "estimate: 2h");
+        assert!(alike(&estimated, serde_json::json!({"status": "done"})));
+        assert!(!alike(&estimated, serde_json::json!({"estimate": "3h"})));
+        assert!(!alike(&estimated, serde_json::json!({"clear_estimate": true})));
+
+        // A status is one value, whichever of its fields a change names.
+        let done = made_of.replace("{kind: todo}", "{kind: done, completed_at: 2031-03-09}");
+        assert!(!alike(&done, serde_json::json!({"status": "todo"})));
+        assert!(!alike(&done, serde_json::json!({"completion_note": "Shipped"})));
+        assert!(alike(&done, serde_json::json!({"title": "New", "body": "Other."})));
+
+        let retitled = made_of.replace("# Report", "# Final report");
+        assert!(!alike(&retitled, serde_json::json!({"title": "New"})));
+        assert!(alike(&retitled, serde_json::json!({"body": "Other.", "estimate": "2h"})));
+        let rewritten = made_of.replace("Draft.", "Done.");
+        assert!(!alike(&rewritten, serde_json::json!({"body": "Other."})));
+        assert!(alike(&rewritten, serde_json::json!({"title": "New"})));
+
+        // As YAML reads it, not as it is spelt.
+        let respelt = made_of.replace("tags: [work]", "tags:\n    - work");
+        assert!(alike(&respelt, serde_json::json!({"tags": ["home"]})));
+        assert!(!alike(&made_of.replace("[work]", "[work, home]"), serde_json::json!({"tags": ["home"]})));
+
+        let due = made_of.replace("due_by: 2031-03-10", "due_by: 2031-03-11");
+        assert!(!dates_alike(&due, serde_json::json!({"due_by": "2031-03-12"})));
+        assert!(!dates_alike(&due, serde_json::json!({"clear": ["due_by"]})));
+        assert!(dates_alike(&due, serde_json::json!({"deadline": "2031-03-12"})));
+        // `available_from` replaces `start_at`, so a change to either is in its way.
+        let started = made_of.replace("start_at: 2031-03-01", "start_at: 2031-03-02");
+        assert!(!dates_alike(&started, serde_json::json!({"available_from": "2031-03-03"})));
+        assert!(dates_alike(&started, serde_json::json!({"deadline": "2031-03-12"})));
+        let alarmed = made_of.replace("    start_at", "    alarms: {deadline: [-1d 09:00]}\n    start_at");
+        assert!(!dates_alike(&alarmed, serde_json::json!({"due_by_alarms": ["-1h"]})));
+        // Clearing a date leaves its alarms, which are cleared by name.
+        assert!(dates_alike(&alarmed, serde_json::json!({"clear": ["deadline"]})));
+        assert!(!dates_alike(&alarmed, serde_json::json!({"clear": ["deadline_alarms"]})));
+    }
 
     #[test]
     fn changing_availability_removes_the_legacy_fallback() {

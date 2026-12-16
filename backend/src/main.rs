@@ -4633,6 +4633,16 @@ mod models {
             Ok(commit_id)
         }
 
+        /// What a file held at `version`, as an ETag names one: the blob of that ID, which the
+        /// repository keeps once a commit has written it. `None` for a version naming no blob here.
+        pub fn content_at_version(&self, version: &str) -> Option<Vec<u8>> {
+            let id = version.strip_prefix("W/").unwrap_or(version).trim_matches('"');
+            let oid = Oid::from_str(id).ok()?;
+            let repo = self.repo.lock().unwrap();
+            let blob = repo.find_blob(oid).ok()?;
+            Some(blob.content().to_vec())
+        }
+
         /// Refuse a stale plan edit while holding the same repository lock as its commit.
         /// `absent` means this operation expects to create a file.
         pub async fn save_note_checked(&self, path: &str, content: &[u8], message: &str, expected: &str) -> Result<Option<Oid>> {
