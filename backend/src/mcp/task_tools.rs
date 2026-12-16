@@ -25,9 +25,10 @@ pub struct UpdateTaskArgs {
     /// The commit message. Say what changed and why.
     pub message: String,
     /// The `version` read_note gave for the task. Required with `body`, which replaces what you
-    /// read: a task whose title or body changed since, in the web app or by another tool, is then
-    /// left as it is rather than losing that change. Optional otherwise, and checked the same way
-    /// if given. Only what this call sets is checked: a change since to anything else is kept.
+    /// read: a task whose text under the title changed since, in the web app or by another tool,
+    /// is then left as it is rather than losing that change. Optional otherwise, and checked the
+    /// same way if given. Only what this call sets is checked: a change since to anything else,
+    /// the title included where only `body` is given, is kept.
     #[serde(default)]
     pub version: Option<String>,
 
@@ -1343,6 +1344,16 @@ mod tests {
         assert!(check(serde_json::json!({"body": "New.", "version": "4567"})).is_ok());
         assert!(check(serde_json::json!({"status": "in_progress", "version": "4567"})).unwrap_err().contains("changed since"));
         assert!(check(serde_json::json!({"body": "New.", "version": "89ab"})).unwrap_err().contains("changed since"));
+        // A body stands apart from the title, which it keeps: one retitled since is no bar to it,
+        // and one whose text under the title changed since is.
+        let made_of = |version: &str| match version {
+            "\"retitled\"" => Some(now.replace("# Report", "# Draft report").into_bytes()),
+            "\"rewritten\"" => Some(now.replace("Draft.", "Outline.").into_bytes()),
+            _ => None,
+        };
+        let check = |json: serde_json::Value| check_version(&args(json), read, now, &made_of);
+        assert!(check(serde_json::json!({"body": "New.", "version": "retitled"})).is_ok());
+        assert!(check(serde_json::json!({"body": "New.", "version": "rewritten"})).unwrap_err().contains("changed since"));
         // Optional for the rest, and held to where it is given.
         assert!(check(serde_json::json!({"title": "New"})).is_ok());
         assert!(check(serde_json::json!({"title": "New", "version": "89ab"})).is_err());
