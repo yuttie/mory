@@ -184,6 +184,18 @@ pub fn keeping(files: &BTreeSet<String>, from: &str, to: &str) -> Result<(), Ref
     )))
 }
 
+/// Why a rename leaves a note at `path` under `.tasks/` named outside the task tree, if it does:
+/// a `.md` file there is a task by its path, and one the tree leaves out is reported on the health
+/// page as not in it. Only the name a rename gives is asked, so a note named so is renamed into
+/// the convention to mend it, and a file of another extension, such as an attachment in a task's
+/// directory, is named as any file is.
+pub fn named(path: &str) -> Result<(), Refused> {
+    match path.strip_prefix(TASKS_DIR) {
+        Some(rest) if path.ends_with(".md") => crate::tasks::check_tree_naming(rest).map_err(Refused),
+        _ => Ok(()),
+    }
+}
+
 /// Why a save does not make a file at `path`, where there is none, if it does not: nothing is made
 /// in `.tasks/` by a save, as nothing is brought into it by a rename, which changes only a name.
 /// Asked by
