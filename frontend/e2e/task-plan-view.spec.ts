@@ -269,6 +269,39 @@ test('sets a task down for the day and takes it up on the next', async ({ contex
     await expect(day(page, '2026-10-05').locator('.day-load')).toHaveText('3h / 7h');
 });
 
+// Work done on the day is one kind of entry whether or not it was planned: logged on a task the day
+// does not hold it is added worked, and on one it holds it is recorded where it stands. Either is
+// an entry like any other afterwards, which can be missed after all.
+test('logs work on the day shown, on a task planned there or not', async ({ context, page }) => {
+    await page.clock.setFixedTime(MORNING);
+    const repository = await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
+    await page.goto('/tasks-next/_/descendants/plan');
+    const monday = day(page, '2026-10-05');
+    const log = async (title: string) => {
+        await plan(page).locator('.plan-toolbar').getByRole('button', { name: 'Log work' }).click();
+        const dialog = page.getByRole('dialog').filter({ hasText: 'Log work on 2026-10-05' });
+        await dialog.getByRole('combobox', { name: 'Task worked on' }).click();
+        await page.getByRole('option', { name: title, exact: true }).click();
+        await dialog.getByRole('button', { name: 'Log work' }).click();
+        await expect(dialog).toBeHidden();
+    };
+    await log('Gamma');
+    await expect(monday.locator('.plan-entry-title')).toHaveText(['Alpha', 'Beta', 'Gamma']);
+    await expect.poll(() => planOf(repository.writes, '2026-10-05')).toEqual([{ task: A }, { task: B }, { task: C, result: 'worked' }]);
+    await log('Beta');
+    await expect.poll(() => planOf(repository.writes, '2026-10-05')).toEqual([{ task: A }, { task: B, result: 'worked' }, { task: C, result: 'worked' }]);
+    await expect(monday.locator('.plan-entry-title')).toHaveText(['Alpha', 'Beta', 'Gamma']);
+    // One change each, so one commit each.
+    expect(repository.planChanges).toEqual([
+        [{ kind: 'plan', date: '2026-10-05', task: C, result: 'worked' }],
+        [{ kind: 'plan', date: '2026-10-05', task: B, result: 'worked' }],
+    ]);
+    expect(repository.writes).toHaveLength(2);
+    await monday.locator('.plan-entry', { hasText: 'Gamma' }).click();
+    await page.locator('.plan-entry-menu').getByText('Missed', { exact: true }).click();
+    await expect.poll(() => planOf(repository.writes, '2026-10-05')?.[2]).toEqual({ task: C, result: 'missed' });
+});
+
 // The menu is opened by the view, on the task chosen. Left to open on a click as well, Vuetify's own
 // listener on a task it had opened on before closed the menu the view had just opened.
 test('opens a planned task\'s menu again, and on another task', async ({ context, page }) => {

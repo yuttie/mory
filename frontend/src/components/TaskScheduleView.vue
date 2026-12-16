@@ -131,9 +131,9 @@
                         variant="text"
                         size="small"
                         v-bind:disabled="busy"
-                        v-on:click="interruptionDate = date; interruptionTask = null"
+                        v-on:click="logDate = date; logTask = null"
                     >
-                        Record interruption
+                        Log work
                     </v-btn>
                 </template>
                 <draggable
@@ -228,15 +228,15 @@
             </TaskGroup>
         </div>
         <v-dialog
-            v-bind:model-value="interruptionDate !== null"
+            v-bind:model-value="logDate !== null"
             v-bind:persistent="busy"
             max-width="550"
-            v-on:update:model-value="!$event && (interruptionDate = null)"
+            v-on:update:model-value="!$event && (logDate = null)"
         >
-            <v-card title="Record interruption">
+            <v-card v-bind:title="`Log work on ${logDate}`">
                 <v-card-text>
                     <v-autocomplete
-                        v-model="interruptionTask"
+                        v-model="logTask"
                         v-bind:disabled="busy"
                         v-bind:items="tasks.allTasks"
                         item-title="title"
@@ -248,15 +248,15 @@
                 <v-card-actions>
                     <v-btn
                         v-bind:disabled="busy"
-                        v-on:click="interruptionDate = null"
+                        v-on:click="logDate = null"
                     >
                         Cancel
                     </v-btn>
                     <v-btn
-                        v-bind:disabled="!interruptionTask || busy"
-                        v-on:click="run(recordInterruption)"
+                        v-bind:disabled="!logTask || busy"
+                        v-on:click="run(logWork)"
                     >
-                        Record worked
+                        Log work
                     </v-btn>
                 </v-card-actions>
             </v-card>
@@ -293,8 +293,8 @@ const dates = computed(() => Array.from({ length: 7 }, (_, index) => week.value.
 const busy = ref(false);
 const error = ref('');
 const draggedFrom = ref<string | null>(null);
-const interruptionDate = ref<string | null>(null);
-const interruptionTask = ref<string | null>(null);
+const logDate = ref<string | null>(null);
+const logTask = ref<string | null>(null);
 const taskOf = (uuid: string) => tasks.allTasks.find((task) => task.uuid.toLowerCase() === uuid.toLowerCase());
 const { searched, terms, searching, shown: shownCandidates, lenders } = usePlanCandidates(() => props.candidates, () => props.listRoot);
 const cloneTask = (task: TaskNode): PlanEntry => ({ task: task.uuid.toLowerCase() });
@@ -371,12 +371,12 @@ async function complete(date: string, uuid: string): Promise<void> {
     await plans.recordResult(date, uuid, 'worked');
     await tasks.setStatus(task.path, makeDefaultStatus('done'), task.version);
 }
-async function recordInterruption(): Promise<void> {
-    const date = interruptionDate.value;
-    const task = interruptionTask.value;
+async function logWork(): Promise<void> {
+    const date = logDate.value;
+    const task = logTask.value;
     if (date && task) {
         await plans.logWork(date, task);
-        interruptionDate.value = null;
+        logDate.value = null;
     }
 }
 async function collect(): Promise<void> {
