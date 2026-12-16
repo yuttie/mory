@@ -175,6 +175,26 @@ pub fn rename(
     if new_path == path {
         return Ok(Some(Vec::new()));
     }
+    // A name beginning with a dot leaves a file out of the note tree, as `is_hidden` says, with
+    // the files under it, which no move reaches there; and a file out of it is renamed alone. So a
+    // rename into the tree or out of it would leave what is under a note where nothing draws it,
+    // as a move into a folder of the application's, which is refused, would.
+    match (is_hidden(path), is_hidden(&new_path)) {
+        (false, true) => {
+            return Err(Refused(format!(
+                "A name beginning with a dot leaves {new_path} out of the note tree, as the \
+                 application's own directories are, with what is under it. Give it a name without \
+                 one.",
+            )));
+        },
+        (true, false) => {
+            return Err(Refused(format!(
+                "{path} is out of the note tree, as a name beginning with a dot is, and a rename \
+                 does not bring it in, nor what is under it. Do that with Git.",
+            )));
+        },
+        _ => {},
+    }
     if path.starts_with(TASKS_DIR) {
         crate::task_moves::keeping(path, &new_path)?;
         return Ok(Some(vec![(path.to_owned(), new_path)]));
@@ -503,6 +523,23 @@ mod tests {
         // the two is mended.
         let two = files(&["a.md", "a.markdown", "a/x.md"]);
         assert_eq!(rename(&two, "a.markdown", "a.txt").unwrap(), renames(&[("a.markdown", "a.txt")]));
+    }
+
+    /// A name beginning with a dot leaves a file out of the note tree, as the application's own
+    /// directories are, and the notes under it with it, which no move reaches: renamed back, the
+    /// file would be a note again and they would be left where they were.
+    #[test]
+    fn a_rename_keeps_a_file_in_the_note_tree_or_out_of_it() {
+        assert!(refused(rename(&notes(), "projects/plan.md", ".plan.md")).contains("dot"));
+        // Not even into a directory of the application's where there is none yet.
+        refused(rename(&files(&["ideas.md", "ideas/task.md"]), "ideas.md", ".tasks.md"));
+        let hidden = files(&["notes/.draft.md", "notes/.draft/x.md", ".mory/tasks.yaml"]);
+        refused(rename(&hidden, "notes/.draft.md", "draft.md"));
+        // Within the application's directories, a dot is a name as any other.
+        assert_eq!(
+            rename(&hidden, ".mory/tasks.yaml", ".tasks.yaml").unwrap(),
+            renames(&[(".mory/tasks.yaml", ".mory/.tasks.yaml")]),
+        );
     }
 
     #[test]
