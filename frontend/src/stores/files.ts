@@ -335,10 +335,11 @@ export const useFilesStore = defineStore('files', () => {
         ));
     }
 
-    // Moves a note in the note tree, with the files under it, and gives what moried renamed for
-    // it, the note first. They are in the listing at once, as one rename is.
-    function moveNote(path: string, parent: string | null): Promise<[string, string][]> {
-        return moved(api.moveNote(path, parent));
+    // Moves a note in the note tree into `folder`, `''` for the top level, with the files under it,
+    // and gives what moried renamed for it, the note first. They are in the listing at once, as one
+    // rename is.
+    function moveNote(path: string, folder: string): Promise<[string, string][]> {
+        return moved(api.moveNote(path, folder));
     }
 
     // Moves a task in the task tree, with its subtasks, as `moveNote` moves a note.

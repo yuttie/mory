@@ -128,8 +128,8 @@ vi.mock('@/api', () => ({
         commit((files) => files.delete(path));
         return { data: true };
     },
-    moveNote: async (path: string, parent: string | null) => {
-        const directory = parent === null ? '' : `${parent.replace(/\.md$/, '')}/`;
+    moveNote: async (path: string, folder: string) => {
+        const directory = folder === '' ? '' : `${folder}/`;
         const old = path.replace(/\.md$/, '');
         const renames: [string, string][] = [];
         commit((files) => {
@@ -347,7 +347,7 @@ describe('the files store', () => {
         await tab.write('b.md', '# B');
         expect(paths(await tab.list())).toEqual(['a.md', 'a/x.md', 'b.md']);
 
-        expect(await tab.moveNote('a.md', 'b.md')).toEqual([['a.md', 'b/a.md'], ['a/x.md', 'b/a/x.md']]);
+        expect(await tab.moveNote('a.md', 'b')).toEqual([['a.md', 'b/a.md'], ['a/x.md', 'b/a/x.md']]);
 
         expect(paths(tab.entries)).toEqual(['b.md', 'b/a.md', 'b/a/x.md']);
         expect(paths(await tab.refresh())).toEqual(['b.md', 'b/a.md', 'b/a/x.md']);

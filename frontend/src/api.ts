@@ -274,23 +274,24 @@ export function renameNote(oldPath: string, newPath: string) {
   });
 }
 
-// Moves a note under the note at `parent`, or to the top level for `null`, with the files under
-// it, in one commit, and gives what it renamed, the note first: nothing for a note already there.
-// moried lays the move out, as it does for the `move_note` tool, so a move is the same whichever
-// asks. With `dryRun` nothing is moved: the answer is what would be, and a move that would be
-// refused is refused, for the reason to be said before it is asked for.
-export function moveNote(path: string, parent: string | null, dryRun = false): Promise<[string, string][]> {
-    return moveInTree('/v2/note-moves', path, parent, dryRun);
+// Moves a note into `folder` -- the directory a note covers to go under it, a folder no note
+// covers, one nothing is in yet, or `''` for the top level -- with the files under it, in one
+// commit, and gives what it renamed, the note first: nothing for a note already there. moried lays
+// the move out, as it does for the `move_note` tool, so a move is the same whichever asks. With
+// `dryRun` nothing is moved: the answer is what would be, and a move that would be refused is
+// refused, for the reason to be said before it is asked for.
+export function moveNote(path: string, folder: string, dryRun = false): Promise<[string, string][]> {
+    return moveInTree('/v2/note-moves', { path, folder, dry_run: dryRun });
 }
 
 // Moves a task under the task at `parent`, or to the top of the task tree for `null`, with its
 // subtasks, as `moveNote` moves a note: moried lays this move out too, as it does for `move_task`.
 export function moveTask(path: string, parent: string | null, dryRun = false): Promise<[string, string][]> {
-    return moveInTree('/v2/task-moves', path, parent, dryRun);
+    return moveInTree('/v2/task-moves', { path, parent, dry_run: dryRun });
 }
 
-async function moveInTree(url: string, path: string, parent: string | null, dryRun: boolean): Promise<[string, string][]> {
-    const response = await getAxios().post(url, { path, parent, dry_run: dryRun });
+async function moveInTree(url: string, body: object): Promise<[string, string][]> {
+    const response = await getAxios().post(url, body);
     const renames = response.data.renames as { from: string; to: string }[];
     return renames.map(({ from, to }) => [from, to]);
 }

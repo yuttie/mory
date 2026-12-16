@@ -52,14 +52,14 @@ describe('the requests for a note', () => {
     });
 
     // In the body, where a path is as it is.
-    it('asks for a move by the note and its new parent, and gives what was renamed', async () => {
+    it('asks for a move by the note and the folder it goes in, and gives what was renamed', async () => {
         client.post.mockResolvedValueOnce({ data: { renames: [{ from: 'a#1.md', to: 'b/a#1.md' }], commit: 'c' } });
-        expect(await moveNote('a#1.md', 'b.md')).toEqual([['a#1.md', 'b/a#1.md']]);
-        expect(client.post).toHaveBeenCalledWith('/v2/note-moves', { path: 'a#1.md', parent: 'b.md', dry_run: false });
+        expect(await moveNote('a#1.md', 'b')).toEqual([['a#1.md', 'b/a#1.md']]);
+        expect(client.post).toHaveBeenCalledWith('/v2/note-moves', { path: 'a#1.md', folder: 'b', dry_run: false });
 
         client.post.mockResolvedValueOnce({ data: { renames: [], commit: null } });
-        expect(await moveNote('a#1.md', null, true)).toEqual([]);
-        expect(client.post).toHaveBeenLastCalledWith('/v2/note-moves', { path: 'a#1.md', parent: null, dry_run: true });
+        expect(await moveNote('a#1.md', '', true)).toEqual([]);
+        expect(client.post).toHaveBeenLastCalledWith('/v2/note-moves', { path: 'a#1.md', folder: '', dry_run: true });
     });
 
     it('asks for a task\'s move as for a note\'s, of the task tree', async () => {
