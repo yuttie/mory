@@ -385,10 +385,11 @@ impl Mory {
                        (`archive/2026`, which need not exist yet), and every file in the \
                        directory the note itself covers with it, in one commit: the web app's \
                        Move. This is how a note changes where it is; rename_note changes only \
-                       its name. Refuses a file under `.tasks/`, `.events/` or `.mory/`, a folder \
-                       there, a move under the note itself, and one that meets a file or a \
-                       directory already there; nothing is renamed then. Links to the files moved \
-                       are not rewritten.",
+                       its name. Refuses a file the note tree leaves out, which is any whose \
+                       path has a part beginning with a dot -- under `.tasks/`, `.events/` or \
+                       `.mory/`, say -- a folder named so or holding a backslash, a move under the \
+                       note itself, and one that meets a file or a directory already there; \
+                       nothing is renamed then. Links to the files moved are not rewritten.",
         annotations(title = "Move a note in the note tree", read_only_hint = false,
                     destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
@@ -972,7 +973,8 @@ Structure comes from the paths, not from a database:
 under `.mory/plans/`, the day plans.
 - Anything else is an ordinary note, named freely. Its children are the notes in the directory \
 named as it is without `.md`: `ideas.md` is the parent of `ideas/draft.md`. To put a note \
-under another, or back at the top level, use move_note, which takes the notes under it along.
+under another, in a folder, or back at the top level, use move_note, which takes the notes under \
+it along; rename_note changes only its name, where it stands.
 - Under `.tasks/` the naming is strict, because the task tree is derived from it: a file name \
 ends with a UUIDv4, optionally after a readable prefix (`report-<uuid>.md`), and a subtask lives \
 in a directory named by its parent's bare UUID (`.tasks/<uuid>/`). A task named any other way is \
