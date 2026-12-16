@@ -1,4 +1,5 @@
 import YAML from 'yaml';
+import { MORIED_SCALARS } from '../src/frontmatter';
 
 // A stand-in for how moried makes and changes a task (`composed` and `changed` in
 // `backend/src/mcp/task_tools.rs`, behind `POST /v2/tasks` and `POST /v2/task-changes`), for the
@@ -101,11 +102,15 @@ export function readsAlike(madeOf: string, now: string, change: TaskBody): boole
     const read = (text: string) => {
         const { frontmatter, rest } = parts(text);
         const lines = rest.split('\n');
-        const at = lines.findIndex((line) => /^# \S/.test(line));
+        // The first level-1 heading, ATX or Setext: a line of text underlined with `=`.
+        const at = lines.findIndex((line, i) => /^# \S/.test(line)
+            || (/^\S/.test(line) && !/^#/.test(line) && (i === 0 || lines[i - 1].trim() === '') && /^=+[ \t]*$/.test(lines[i + 1] ?? '')));
+        const setext = at !== -1 && !lines[at].startsWith('# ');
         return {
-            meta: (YAML.parse(frontmatter ?? '') ?? {}) as Record<string, unknown>,
-            title: at === -1 ? '' : lines[at].slice(2).trim(),
-            body: at === -1 ? rest : lines.slice(at + 1).join('\n'),
+            // Read as moried reads YAML: `017` is text to it, as `'017'` is.
+            meta: (YAML.parse(frontmatter ?? '', MORIED_SCALARS) ?? {}) as Record<string, unknown>,
+            title: at === -1 ? '' : (setext ? lines[at] : lines[at].slice(2)).trim(),
+            body: at === -1 ? rest : lines.slice(at + (setext ? 2 : 1)).join('\n'),
         };
     };
     const [before, after] = [read(madeOf), read(now)];
@@ -117,8 +122,14 @@ export function readsAlike(madeOf: string, now: string, change: TaskBody): boole
         ...(named('available_from') ? [['task', 'start_at']] : []),
         ...(ALARMS.some((date) => named(`${date}_alarms`)) ? [['task', 'alarms']] : []),
     ];
+    // A mapping is the same whatever order its keys are written in, as moried compares one.
+    const canonical = (value: unknown): unknown => value === null || typeof value !== 'object'
+        ? value
+        : Array.isArray(value)
+            ? value.map(canonical)
+            : Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, each]) => [key, canonical(each)]));
     const at = (meta: Record<string, unknown>, key: string[]) =>
-        JSON.stringify(key.reduce<unknown>((value, name) => (value as Record<string, unknown> | undefined)?.[name], meta));
+        JSON.stringify(canonical(key.reduce<unknown>((value, name) => (value as Record<string, unknown> | undefined)?.[name], meta)));
     return (change.title === undefined || before.title === after.title)
         && (change.body === undefined || before.body === after.body)
         && keys.every((key) => at(before.meta, key) === at(after.meta, key));
