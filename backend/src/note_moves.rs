@@ -201,14 +201,36 @@ pub(crate) fn relocate(
     cover_of: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<(String, String)>, Refused> {
     let mut renames = vec![(path.to_owned(), new_path.to_owned())];
-    let (Some(old_directory), Some(new_directory)) = (cover_of(path), cover_of(new_path)) else {
-        return Ok(renames);
-    };
-    let old_prefix = format!("{old_directory}/");
-    let new_prefix = format!("{new_directory}/");
     let rival_for = |directory: &str| {
         files.iter().find(|file| file.as_str() != path && cover_of(file).as_deref() == Some(directory))
     };
+    let holds = |directory: &str| files.iter().any(|file| file.starts_with(&format!("{directory}/")));
+    // A rename to another extension can make a note of a file, or a file of a note, as a move,
+    // which keeps the name, never does: what is under it changes with that.
+    let (old_directory, new_directory) = match (cover_of(path), cover_of(new_path)) {
+        (Some(old_directory), Some(new_directory)) => (old_directory, new_directory),
+        // The files under the note would be left in a folder, under nothing, unless another file
+        // covers it too.
+        (Some(old_directory), None) => {
+            if holds(&old_directory) && rival_for(&old_directory).is_none() {
+                return Err(Refused(format!(
+                    "{path} has files under it, in {old_directory}/, and as {new_path} it is no \
+                     note, so they would be left in a folder. Move them elsewhere first.",
+                )));
+            }
+            return Ok(renames);
+        },
+        // The new note would take the files in a folder already there for its own, as below.
+        (None, Some(new_directory)) => {
+            if holds(&new_directory) {
+                return Err(Refused(format!("There is already a directory at {new_directory}.")));
+            }
+            return Ok(renames);
+        },
+        (None, None) => return Ok(renames),
+    };
+    let old_prefix = format!("{old_directory}/");
+    let new_prefix = format!("{new_directory}/");
 
     let carried: Vec<&String> = files.iter().filter(|file| file.starts_with(&old_prefix)).collect();
     if !carried.is_empty() {
@@ -461,6 +483,26 @@ mod tests {
         assert_eq!(rename(&notes(), "absent.md", "b.md").unwrap(), None);
         // Nor into a directory already there, which it would take for its own.
         assert_eq!(refused(rename(&notes(), "ideas.md", "stray.md")), "There is already a directory at stray.");
+    }
+
+    /// A rename to another extension can make a note of a file, or a file of a note, and what the
+    /// note tree draws under it changes with that as surely as with another name.
+    #[test]
+    fn a_rename_to_another_kind_of_file_takes_nothing_from_a_note_nor_gives_it_a_folder() {
+        // Made a file that covers nothing, a note would leave what is under it in a folder.
+        assert!(refused(rename(&notes(), "projects/plan.md", "plan.txt")).contains("projects/plan/"));
+        refused(rename(&notes(), "projects/plan.md", "scheme.txt"));
+        // Made a note where there is a folder, a file would take what is in it for its own.
+        let mut held = notes();
+        held.insert("loose.txt".to_owned());
+        assert_eq!(refused(rename(&held, "loose.txt", "stray.md")), "There is already a directory at stray.");
+        // With nothing under either, a file is made a note, or a note a file, as any rename is.
+        assert_eq!(rename(&held, "ideas.md", "ideas.txt").unwrap(), renames(&[("ideas.md", "ideas.txt")]));
+        assert_eq!(rename(&held, "loose.txt", "loose.md").unwrap(), renames(&[("loose.txt", "loose.md")]));
+        // Where another note covers the directory too, nothing is left behind: that is how one of
+        // the two is mended.
+        let two = files(&["a.md", "a.markdown", "a/x.md"]);
+        assert_eq!(rename(&two, "a.markdown", "a.txt").unwrap(), renames(&[("a.markdown", "a.txt")]));
     }
 
     #[test]
