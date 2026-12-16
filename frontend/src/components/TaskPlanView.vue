@@ -364,13 +364,6 @@
                                             {{ row.entry.result }}
                                         </span>
                                         <span v-else>{{ row.active ? 'unrecorded' : row.task ? 'over' : 'unknown' }}</span>
-                                        <v-icon
-                                            v-if="row.entry.origin === 'interruption'"
-                                            size="x-small"
-                                            title="Interruption"
-                                        >
-                                            {{ mdiLightningBoltOutline }}
-                                        </v-icon>
                                     </span>
                                 </button>
                             </div>
@@ -475,7 +468,7 @@
                     </template>
                 </v-card-title>
                 <v-card-subtitle>
-                    {{ chosen.date }} · {{ chosen.row.entry.origin }} · {{ chosen.row.entry.result ?? 'unrecorded' }}
+                    {{ chosen.date }} · {{ chosen.row.entry.result ?? 'unrecorded' }}
                 </v-card-subtitle>
                 <v-card-text
                     v-if="chosen.row.task"
@@ -526,7 +519,6 @@
                         v-on:click="act(() => complete(chosen!.date, chosen!.row.entry.task))"
                     />
                     <v-list-item
-                        v-if="chosen.row.entry.origin === 'planned'"
                         v-bind:prepend-icon="mdiClose"
                         v-bind:title="chosen.row.entry.result === 'missed' ? 'Not missed after all' : 'Missed'"
                         v-bind:disabled="busy"
@@ -921,7 +913,7 @@ watch(() => tasks.isLoading, (loading) => {
     }
 });
 
-const cloneTask = (task: TaskNode): PlanEntry => ({ task: task.uuid.toLowerCase(), origin: 'planned' });
+const cloneTask = (task: TaskNode): PlanEntry => ({ task: task.uuid.toLowerCase() });
 interface DraggedPlanEntry extends PlanEntry {
     sourceDate?: string;
 }
@@ -982,7 +974,7 @@ function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry;
                 await plans.moveTask(element.sourceDate, date, element.task, newIndex);
             }
             else if (!(plans.days[date] ?? []).some((entry) => entry.task === element.task)) {
-                await plans.planTask(date, element.task, 'planned', newIndex);
+                await plans.planTask(date, element.task, newIndex);
             }
         }
         else if (event.moved) {
@@ -1020,15 +1012,14 @@ async function continueLater(date: string, uuid: string): Promise<void> {
     // unawares, since the day it was to go on may be out of sight.
     await plans.change([
         { kind: 'record', date, task: uuid, result: 'worked' },
-        { kind: 'plan', date: continuationOf(date), task: uuid, origin: 'planned' },
+        { kind: 'plan', date: continuationOf(date), task: uuid },
     ]);
 }
 async function recordInterruption(): Promise<void> {
     const date = interruptionDate.value;
     const task = interruptionTask.value;
     if (date && task) {
-        // An already planned task keeps its origin but still records that work happened.
-        await plans.planTask(date, task, 'interruption');
+        await plans.logWork(date, task);
         interruptionDate.value = null;
     }
 }

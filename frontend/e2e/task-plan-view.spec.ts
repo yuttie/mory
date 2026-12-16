@@ -28,7 +28,7 @@ const NOTES = {
         '# Week',
         '',
     ].join('\n'),
-    '.mory/plans/2026-10.yaml': `2026-10-05:\n    - task: ${A}\n      origin: planned\n    - task: ${B}\n      origin: planned\n`,
+    '.mory/plans/2026-10.yaml': `2026-10-05:\n    - task: ${A}\n    - task: ${B}\n`,
 };
 // 10:00 that Monday in Tokyo.
 const MORNING = new Date('2026-10-05T01:00:00Z');
@@ -125,7 +125,7 @@ test.describe('on a day the clocks change', () => {
         await page.clock.setFixedTime(new Date('2026-03-08T14:00:00Z'));
         await mockBackend(context, {
             [`.tasks/${A}.md`]: NOTES[`.tasks/${A}.md`],
-            '.mory/plans/2026-03.yaml': `2026-03-08:\n    - task: ${A}\n      origin: planned\n`,
+            '.mory/plans/2026-03.yaml': `2026-03-08:\n    - task: ${A}\n`,
         }, { zone: 'America/New_York' });
         await page.goto('/tasks-next/_/descendants/plan');
         await expect(day(page, '2026-03-08').locator('.plan-entry-meta')).toHaveText(/10:00\s*1h/);
@@ -148,7 +148,7 @@ test('plans a candidate on the day it is dropped on', async ({ context, page }) 
     await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 20 });
     await page.mouse.up();
     await expect(day(page, '2026-10-06').locator('.plan-entry-title')).toHaveText('Gamma');
-    await expect.poll(() => planOf(repository.writes, '2026-10-06')).toEqual([{ task: C, origin: 'planned' }]);
+    await expect.poll(() => planOf(repository.writes, '2026-10-06')).toEqual([{ task: C }]);
     // It has no estimate of its own, so it takes the default hour, drawn as a guess.
     await expect(day(page, '2026-10-06').locator('.plan-entry-estimate.assumed')).toHaveText('1h');
     await expect(day(page, '2026-10-06').locator('.day-load')).toHaveText('1h / 9h');
@@ -173,8 +173,8 @@ test('moves a planned task to another day', async ({ context, page }) => {
     await page.goto('/tasks-next/_/descendants/plan');
     await drag(page, day(page, '2026-10-05').locator('.plan-entry', { hasText: 'Alpha' }), day(page, '2026-10-06').locator('.entries'));
     await expect(day(page, '2026-10-06').locator('.plan-entry-title')).toHaveText('Alpha');
-    await expect.poll(() => planOf(repository.writes, '2026-10-06')).toEqual([{ task: A, origin: 'planned' }]);
-    expect(planOf(repository.writes, '2026-10-05')).toEqual([{ task: B, origin: 'planned' }]);
+    await expect.poll(() => planOf(repository.writes, '2026-10-06')).toEqual([{ task: A }]);
+    expect(planOf(repository.writes, '2026-10-05')).toEqual([{ task: B }]);
     // The release is no click on the task: its menu would have opened as it was let go.
     await expect(page.locator('.plan-entry-menu')).toBeHidden();
 });
@@ -185,7 +185,7 @@ test('keeps a task with a result recorded on its day', async ({ context, page })
     await page.clock.setFixedTime(MORNING);
     const repository = await mockBackend(context, {
         ...NOTES,
-        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n      origin: planned\n      result: worked\n2026-10-05:\n    - task: ${B}\n      origin: planned\n      result: missed\n`,
+        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n      result: worked\n2026-10-05:\n    - task: ${B}\n      result: missed\n`,
     }, { zone: 'Asia/Tokyo' });
     await page.goto('/tasks-next/_/descendants/plan');
     for (const [date, title] of [['2026-10-04', 'Alpha'], ['2026-10-05', 'Beta']]) {
@@ -206,12 +206,12 @@ test('keeps a task with a result recorded on its day', async ({ context, page })
     // Its menu still opens, and taking the result back there lets it be moved again.
     await day(page, '2026-10-05').locator('.plan-entry', { hasText: 'Beta' }).click();
     await page.getByText('Not missed after all').click();
-    await expect.poll(() => planOf(repository.writes, '2026-10-05')).toEqual([{ task: B, origin: 'planned' }]);
+    await expect.poll(() => planOf(repository.writes, '2026-10-05')).toEqual([{ task: B }]);
     await day(page, '2026-10-04').locator('.plan-entry', { hasText: 'Alpha' }).click();
     await page.getByText('Not worked after all').click();
-    await expect.poll(() => planOf(repository.writes, '2026-10-04')).toEqual([{ task: A, origin: 'planned' }]);
+    await expect.poll(() => planOf(repository.writes, '2026-10-04')).toEqual([{ task: A }]);
     await drag(page, day(page, '2026-10-04').locator('.plan-entry', { hasText: 'Alpha' }), day(page, '2026-10-06').locator('.entries'));
-    await expect.poll(() => planOf(repository.writes, '2026-10-06')).toEqual([{ task: A, origin: 'planned' }]);
+    await expect.poll(() => planOf(repository.writes, '2026-10-06')).toEqual([{ task: A }]);
 });
 
 // Sortable picks up the entry a press lands in, and the gap that spaces a chip from the next is
@@ -220,7 +220,7 @@ test('keeps a task with a result recorded on its day when pressed below its chip
     await page.clock.setFixedTime(MORNING);
     const repository = await mockBackend(context, {
         ...NOTES,
-        '.mory/plans/2026-10.yaml': `2026-10-05:\n    - task: ${A}\n      origin: planned\n      result: worked\n    - task: ${B}\n      origin: planned\n`,
+        '.mory/plans/2026-10.yaml': `2026-10-05:\n    - task: ${A}\n      result: worked\n    - task: ${B}\n`,
     }, { zone: 'Asia/Tokyo' });
     await page.goto('/tasks-next/_/descendants/plan');
     const entry = day(page, '2026-10-05').locator('.task-list-entry', { hasText: 'Alpha' });
@@ -248,7 +248,7 @@ test('reorders a day\'s tasks, and pours them in the new order', async ({ contex
     await page.goto('/tasks-next/_/descendants/plan');
     const monday = day(page, '2026-10-05');
     await drag(page, monday.locator('.plan-entry', { hasText: 'Beta' }), monday.locator('.plan-entry', { hasText: 'Alpha' }));
-    await expect.poll(() => planOf(repository.writes, '2026-10-05')).toEqual([{ task: B, origin: 'planned' }, { task: A, origin: 'planned' }]);
+    await expect.poll(() => planOf(repository.writes, '2026-10-05')).toEqual([{ task: B }, { task: A }]);
     await expect(monday.locator('.plan-entry-title')).toHaveText(['Beta', 'Alpha']);
     await expect(monday.locator('.plan-entry-meta')).toHaveText([/10:00\s*3h/, /14:00\s*1h/]);
     await expect(page.locator('.plan-entry-menu')).toBeHidden();
@@ -261,8 +261,8 @@ test('sets a task down for the day and takes it up on the next', async ({ contex
     await day(page, '2026-10-05').locator('.plan-entry', { hasText: 'Alpha' }).click();
     await page.getByText('Worked, and continue on 2026-10-06').click();
     await expect(day(page, '2026-10-06').locator('.plan-entry-title')).toHaveText('Alpha');
-    await expect.poll(() => planOf(repository.writes, '2026-10-05')?.[0]).toEqual({ task: A, origin: 'planned', result: 'worked' });
-    expect(planOf(repository.writes, '2026-10-06')).toEqual([{ task: A, origin: 'planned' }]);
+    await expect.poll(() => planOf(repository.writes, '2026-10-05')?.[0]).toEqual({ task: A, result: 'worked' });
+    expect(planOf(repository.writes, '2026-10-06')).toEqual([{ task: A }]);
     // Both in one commit.
     expect(repository.writes).toHaveLength(1);
     // What is worked on is no longer poured into the day: Beta begins at once.
@@ -412,7 +412,7 @@ test('keeps its controls within a phone\'s width', async ({ context, page }) => 
     await page.clock.setFixedTime(MORNING);
     const repository = await mockBackend(context, {
         ...NOTES,
-        '.mory/plans/2026-09.yaml': `2026-09-30:\n    - task: ${C}\n      origin: planned\n`,
+        '.mory/plans/2026-09.yaml': `2026-09-30:\n    - task: ${C}\n`,
     }, { zone: 'Asia/Tokyo' });
     await page.goto('/tasks-next/_/descendants/plan');
     const toolbar = plan(page).locator('.plan-toolbar');

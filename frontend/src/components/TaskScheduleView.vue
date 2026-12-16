@@ -176,7 +176,7 @@
                                     v-bind:list-root="listRoot"
                                 >
                                     <div class="plan-record">
-                                        <small>{{ entry.origin }} · {{ entry.result ?? 'unrecorded' }}</small>
+                                        <small>{{ entry.result ?? 'unrecorded' }}</small>
                                     </div>
                                 </TaskListItemNext>
                                 <div
@@ -184,7 +184,7 @@
                                     class="pa-2"
                                 >
                                     <div>Unknown task {{ entry.task }}</div>
-                                    <small>{{ entry.origin }} · {{ entry.result ?? 'unrecorded' }}</small>
+                                    <small>{{ entry.result ?? 'unrecorded' }}</small>
                                 </div>
                                 <div class="plan-actions">
                                     <v-checkbox-btn
@@ -205,7 +205,6 @@
                                         Complete task
                                     </v-btn>
                                     <v-btn
-                                        v-if="entry.origin === 'planned'"
                                         variant="text"
                                         size="x-small"
                                         v-bind:disabled="busy"
@@ -298,7 +297,7 @@ const interruptionDate = ref<string | null>(null);
 const interruptionTask = ref<string | null>(null);
 const taskOf = (uuid: string) => tasks.allTasks.find((task) => task.uuid.toLowerCase() === uuid.toLowerCase());
 const { searched, terms, searching, shown: shownCandidates, lenders } = usePlanCandidates(() => props.candidates, () => props.listRoot);
-const cloneTask = (task: TaskNode): PlanEntry => ({ task: task.uuid.toLowerCase(), origin: 'planned' });
+const cloneTask = (task: TaskNode): PlanEntry => ({ task: task.uuid.toLowerCase() });
 interface DraggedPlanEntry extends PlanEntry {
     sourceDate?: string;
 }
@@ -354,7 +353,7 @@ function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry;
                 await plans.moveTask(element.sourceDate, date, element.task, newIndex);
             }
             else if (!(plans.days[date] ?? []).some((entry) => entry.task === element.task)) {
-                await plans.planTask(date, element.task, 'planned', newIndex);
+                await plans.planTask(date, element.task, newIndex);
             }
         }
         else if (event.moved) {
@@ -376,8 +375,7 @@ async function recordInterruption(): Promise<void> {
     const date = interruptionDate.value;
     const task = interruptionTask.value;
     if (date && task) {
-        // An already planned task keeps its origin but still records that work happened.
-        await plans.planTask(date, task, 'interruption');
+        await plans.logWork(date, task);
         interruptionDate.value = null;
     }
 }

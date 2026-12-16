@@ -4421,14 +4421,14 @@ fn commit_note_move_only_tries_a_dry_run() {
 /// destination is ever written without the other.
 #[test]
 fn commit_plan_changes_writes_every_month_a_change_reaches_in_one_commit() {
-    use crate::plans::{Change, Origin};
+    use crate::plans::Change;
     let fixture = write_fixture();
     let task = "00000001-0000-4000-8000-000000000000";
     let other = "00000002-0000-4000-8000-000000000000";
     let open = |_: &str| Some("todo".to_owned());
-    let plan = |date: &str, task: &str| Change::Plan { date: date.into(), task: task.into(), origin: Origin::Planned, position: None };
+    let plan = |date: &str, task: &str| Change::Plan { date: date.into(), task: task.into(), result: None, position: None };
     // By hand, with a comment a rewrite would lose.
-    let october = format!("# Kept\n2026-10-31:\n    - task: {task}\n      origin: planned\n");
+    let october = format!("# Kept\n2026-10-31:\n    - task: {task}\n");
     crate::models::commit_save(&fixture.repo, ".mory/plans/2026-10.yaml", october.as_bytes(), "Add").unwrap();
     let before = head_of(&fixture);
 
@@ -4440,7 +4440,7 @@ fn commit_plan_changes_writes_every_month_a_change_reaches_in_one_commit() {
     assert_eq!(fixture.blob_at(commit, ".mory/plans/2026-10.yaml").as_deref(), Some("2026-10-31: []\n"));
     assert_eq!(
         fixture.blob_at(commit, ".mory/plans/2026-11.yaml"),
-        Some(format!("2026-11-01:\n    - task: {other}\n      origin: planned\n    - task: {task}\n      origin: planned\n")),
+        Some(format!("2026-11-01:\n    - task: {other}\n    - task: {task}\n")),
     );
     let made = fixture.repo.find_commit(commit).unwrap();
     assert_eq!(made.parent_ids().collect::<Vec<_>>(), [before], "one commit for both months");
@@ -4450,15 +4450,15 @@ fn commit_plan_changes_writes_every_month_a_change_reaches_in_one_commit() {
 /// A month the changes leave saying what it said keeps the bytes it was written with.
 #[test]
 fn commit_plan_changes_makes_no_commit_where_the_plans_already_say_it() {
-    use crate::plans::{Change, Origin};
+    use crate::plans::Change;
     let fixture = write_fixture();
     let task = "00000001-0000-4000-8000-000000000000";
     let open = |_: &str| Some("todo".to_owned());
-    let october = format!("# Kept\n2026-10-05: [{{task: {task}, origin: planned}}]\n");
+    let october = format!("# Kept\n2026-10-05: [{{task: {task}}}]\n");
     crate::models::commit_save(&fixture.repo, ".mory/plans/2026-10.yaml", october.as_bytes(), "Add").unwrap();
     let before = head_of(&fixture);
 
-    let again = Change::Plan { date: "2026-10-05".into(), task: task.into(), origin: Origin::Planned, position: Some(0) };
+    let again = Change::Plan { date: "2026-10-05".into(), task: task.into(), result: None, position: Some(0) };
     let changed = crate::models::commit_plan_changes(&fixture.repo, &[again], &open).unwrap();
     assert_eq!(changed.commit, None);
     assert!(changed.months.is_empty());
@@ -4473,11 +4473,11 @@ fn commit_plan_changes_makes_no_commit_where_the_plans_already_say_it() {
 /// written from what could be read of it.
 #[test]
 fn commit_plan_changes_refuses_all_of_them_or_none() {
-    use crate::plans::{Change, Origin};
+    use crate::plans::Change;
     let fixture = write_fixture();
     let task = "00000001-0000-4000-8000-000000000000";
     let open = |_: &str| Some("todo".to_owned());
-    let plan = |date: &str| Change::Plan { date: date.into(), task: task.into(), origin: Origin::Planned, position: None };
+    let plan = |date: &str| Change::Plan { date: date.into(), task: task.into(), result: None, position: None };
     crate::models::commit_save(&fixture.repo, ".mory/plans/2026-09.yaml", b"2026-09-01: nothing\n", "Add").unwrap();
     let before = head_of(&fixture);
     let refused = |changes: &[Change]| {
@@ -4496,12 +4496,12 @@ fn commit_plan_changes_refuses_all_of_them_or_none() {
 /// which.
 #[test]
 fn commit_plan_changes_collects_from_every_month_that_reads() {
-    use crate::plans::{Change, Origin};
+    use crate::plans::Change;
     let fixture = write_fixture();
     let task = "00000001-0000-4000-8000-000000000000";
     let done = "00000002-0000-4000-8000-000000000000";
     let status = |uuid: &str| Some(if uuid == done { "done" } else { "backlog" }.to_owned());
-    let plan = |date: &str, task: &str| Change::Plan { date: date.into(), task: task.into(), origin: Origin::Planned, position: None };
+    let plan = |date: &str, task: &str| Change::Plan { date: date.into(), task: task.into(), result: None, position: None };
     let planned = [plan("2026-09-30", task), plan("2026-09-30", done), plan("2026-10-02", task)];
     crate::models::commit_plan_changes(&fixture.repo, &planned, &status).unwrap();
     crate::models::commit_save(&fixture.repo, ".mory/plans/2026-08.yaml", b"2026-08-01: nothing\n", "Add").unwrap();
@@ -4516,11 +4516,11 @@ fn commit_plan_changes_collects_from_every_month_that_reads() {
     assert_eq!(changed.left_out, ["2026-08"]);
     assert_eq!(
         fixture.blob_at(commit, ".mory/plans/2026-09.yaml"),
-        Some(format!("2026-09-30:\n    - task: {task}\n      origin: planned\n      result: missed\n    - task: {done}\n      origin: planned\n")),
+        Some(format!("2026-09-30:\n    - task: {task}\n      result: missed\n    - task: {done}\n")),
     );
     assert_eq!(
         fixture.blob_at(commit, ".mory/plans/2026-10.yaml"),
-        Some(format!("2026-10-02:\n    - task: {task}\n      origin: planned\n      result: missed\n2026-10-03:\n    - task: {task}\n      origin: planned\n")),
+        Some(format!("2026-10-02:\n    - task: {task}\n      result: missed\n2026-10-03:\n    - task: {task}\n")),
     );
     assert_eq!(fixture.blob_at(commit, ".mory/plans/2026-08.yaml").as_deref(), Some("2026-08-01: nothing\n"));
     let made = fixture.repo.find_commit(commit).unwrap();
@@ -4536,11 +4536,11 @@ fn commit_plan_changes_collects_from_every_month_that_reads() {
 /// answers with it.
 #[test]
 fn commit_plan_changes_says_what_a_day_holds_in_a_month_it_did_not_write() {
-    use crate::plans::{Change, Entry, Origin};
+    use crate::plans::{Change, Entry};
     let fixture = write_fixture();
     let task = "00000001-0000-4000-8000-000000000000";
     let open = |_: &str| Some("todo".to_owned());
-    let plan = |date: &str| Change::Plan { date: date.into(), task: task.into(), origin: Origin::Planned, position: None };
+    let plan = |date: &str| Change::Plan { date: date.into(), task: task.into(), result: None, position: None };
     crate::models::commit_plan_changes(&fixture.repo, &[plan("2026-10-31"), plan("2026-11-01")], &open).unwrap();
 
     let collect = [Change::Collect { today: "2026-11-01".into() }];
@@ -4548,7 +4548,7 @@ fn commit_plan_changes_says_what_a_day_holds_in_a_month_it_did_not_write() {
 
     assert!(changed.commit.is_some());
     assert_eq!(changed.months.keys().collect::<Vec<_>>(), ["2026-10"]);
-    assert_eq!(changed.days.get("2026-11-01"), Some(&vec![Entry { task: task.into(), origin: Origin::Planned, result: None }]));
+    assert_eq!(changed.days.get("2026-11-01"), Some(&vec![Entry { task: task.into(), result: None }]));
 }
 
 /// New files made together are one commit, and none is written if one of them cannot be.

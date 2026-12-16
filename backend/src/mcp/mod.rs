@@ -790,9 +790,8 @@ impl Mory {
         name = "list_plan",
         description = "Read the day plans between two dates, both included.\n\nA day plan is \
                        the ordered list of tasks to work on that day. Each entry names its task \
-                       by the UUIDv4 its file name ends with, says whether it was `planned` or \
-                       an `interruption`, and carries its `result` once one is recorded: \
-                       `worked`, meaning effort went into it that day rather than that it is \
+                       by the UUIDv4 its file name ends with, and carries its `result` once one \
+                       is recorded: `worked`, meaning effort went into it that day rather than that it is \
                        done, or `missed`. collect_undone, the web app's Collect undone, marks \
                        each open task's unrecorded entry on a past day missed and plans it \
                        again for today.\n\n\
@@ -815,11 +814,11 @@ impl Mory {
         description = "Add a task to a day's plan and commit it. Requires the notes:write \
                        scope.\n\nThe task goes to `position` on the day's list, or to its end, \
                        and a task already on it stays where it is: a day lists a task once, and \
-                       move_planned_task is what moves one. `planned` \
-                       leaves its result unrecorded; `interruption` is for work that came up \
-                       unplanned, and records it as worked -- on an entry already there too, \
-                       whose origin and place are kept. A call that would leave the plan as it \
-                       was is refused, and nothing is committed.\n\nA UUID that names no task \
+                       move_planned_task is what moves one. A `result` is recorded on the \
+                       entry, on one already there too, whose place is kept: `worked` logs work \
+                       done on the day in one call, whether or not the task was planned there. \
+                       Without one, the entry is left unrecorded, or as it was. A call that \
+                       would leave the plan as it was is refused, and nothing is committed.\n\nA UUID that names no task \
                        is planned all the same, and the result says so with `unknown_task`.",
         annotations(title = "Plan a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = true, open_world_hint = false)
@@ -840,7 +839,7 @@ impl Mory {
         description = "Record how a task on a day's plan went, and commit it. Requires the \
                        notes:write scope.\n\n`worked` says effort went into it that day, not \
                        that it is done: complete_task says that. `missed` says it was planned \
-                       and not worked on, so an `interruption` cannot be missed. Omit `result` \
+                       and not worked on. Omit `result` \
                        to make the entry unrecorded again. The task must already be on that \
                        day's plan, and a result it already has is refused rather than \
                        committed again.",
@@ -883,7 +882,7 @@ impl Mory {
         name = "move_planned_task",
         description = "Move a task's entry on a day's plan to another place on that day, or to \
                        another day, and commit it. Requires the notes:write scope.\n\nThe entry \
-                       moves as it is, its origin and result with it. `position` counts from 0 \
+                       moves as it is, its result with it. `position` counts from 0 \
                        among the destination's other entries, and omitted puts it last; to \
                        reorder a day, give the same day as `from` and `to`. The task must be on \
                        `from`'s plan and, when the days differ, not yet on `to`'s. A move \
@@ -1021,7 +1020,7 @@ fn obsolete_task_arguments(name: &str, arguments: Option<&serde_json::Map<String
     let arguments = arguments?;
     let replacements = [
         ("start_at", "start_at was renamed to available_from."),
-        ("scheduled_dates", "scheduled_dates was removed; use plan_task(date, task, origin)."),
+        ("scheduled_dates", "scheduled_dates was removed; use plan_task(date, task)."),
         ("urgency", "urgency is derived from dates and lead_time; set those instead."),
         ("progress", "progress is derived from descendant statuses; update their status instead."),
     ];
