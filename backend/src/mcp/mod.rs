@@ -820,7 +820,7 @@ impl Mory {
                        Without one, the entry is left unrecorded, or as it was. A call that \
                        would leave the plan as it was is refused, and nothing is committed.\n\nA UUID that names no task \
                        is planned all the same, and the result says so with `unknown_task`.",
-        annotations(title = "Plan a task", read_only_hint = false, destructive_hint = false,
+        annotations(title = "Plan a task", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
     pub async fn plan_task(
@@ -1129,6 +1129,17 @@ mod argument_tests {
         })).unwrap();
         assert_eq!((args.clear_importance, args.clear_lead_time), (None, Some(true)));
     }
+    // A client asks before a destructive call, so a tool that can replace what a day holds says
+    // so: plan_task records a result over the one an entry already has, as record_plan_result
+    // does, and unplan_task takes the entry away with its result.
+    #[test]
+    fn a_tool_that_can_replace_a_recorded_result_is_destructive() {
+        for name in ["plan_task", "record_plan_result", "unplan_task"] {
+            let tool = Mory::tool_router().list_all().into_iter().find(|tool| tool.name == name).unwrap();
+            assert_eq!(tool.annotations.and_then(|hints| hints.destructive_hint), Some(true), "{name}");
+        }
+    }
+
     #[test]
     fn obsolete_task_arguments_name_the_replacements() {
         for (key, replacement) in [("start_at", "available_from"), ("scheduled_dates", "plan_task"), ("urgency", "lead_time"), ("progress", "status")] {
