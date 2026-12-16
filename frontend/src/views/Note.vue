@@ -1374,6 +1374,15 @@ function save(expected: string): void {
 }
 
 function onNewNameKeydown(e: KeyboardEvent) {
+    // A key an input method composes with is its own, as in the Move dialog's fields: Enter
+    // confirms the reading, which moried may already have said renames the note, and Escape gives
+    // it up, and is kept from Vuetify, which would close the dialog with it.
+    if (e.isComposing) {
+        if (e.key === 'Escape') {
+            e.stopPropagation();
+        }
+        return;
+    }
     // The Rename button is disabled until moried has said the name renames the note, and Enter has
     // to wait for the same answer.
     if (e.key === 'Enter' && canRenameTo.value) {
