@@ -111,3 +111,39 @@ test('closes the rename dialog when Enter renames the note', async ({ context, p
     await expect(page).toHaveURL(/\/note\/notes\/new\.md$/);
     await expect(dialog).toBeHidden();
 });
+
+// The field keeps the focus while the dialog closes, and the second Enter would ask for the same
+// rename again, which moried answers with 404 once the first has renamed the note. The two are
+// sent to the field from the page, one task after the other, for the second to come while the
+// dialog fades out, as surely as a reader's does in Chromium: Firefox may move the focus first.
+test('renames once for Enter pressed twice', async ({ context, page }) => {
+    const repository = await mockBackend(context, { 'notes/old.md': '# Old\n' });
+    const renamed: unknown[] = [];
+    page.on('request', (request) => {
+        if (request.url() === `${API_URL}v2/renames` && request.postDataJSON().dry_run !== true) {
+            renamed.push(request.postDataJSON());
+        }
+    });
+    await page.goto('/note/notes/old.md');
+
+    await page.getByRole('button', { name: 'Rename' }).click();
+    const field = page.getByLabel('New name');
+    await field.fill('new.md');
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Rename' })).toBeEnabled();
+    await expect(field).toBeFocused();
+    const pressedWhileThere = await field.evaluate((input) => new Promise<boolean[]>((resolve) => {
+        const press = () => {
+            const shown = input.isConnected;
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            return shown;
+        };
+        const first = press();
+        setTimeout(() => resolve([first, press()]), 0);
+    }));
+    expect(pressedWhileThere).toEqual([true, true]);
+
+    await expect(page).toHaveURL(/\/note\/notes\/new\.md$/);
+    await expect.poll(() => repository.renames).toEqual([{ from: 'notes/old.md', to: 'notes/new.md' }]);
+    expect(renamed).toHaveLength(1);
+    await expect(page.getByText('status code 404')).toHaveCount(0);
+});
