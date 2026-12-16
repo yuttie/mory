@@ -474,7 +474,7 @@ test('refuses to save over a change made since the task was opened to what it ch
 
     await title(page).fill('First step');
     await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText('The task changed elsewhere since it was opened.')).toBeVisible();
+    await expect(page.getByText('What this changes was changed elsewhere too since the task was opened.')).toBeVisible();
     expect(repository.writes).toHaveLength(1);
     expect(repository.writes[0].content).toBe(renamed);
     await expect(title(page)).toHaveValue('First step');
@@ -541,6 +541,50 @@ test('saves over a change that landed while the last one was read back, keeping 
     await save.click();
     await expect.poll(() => repository.writes.length).toBe(3);
     expect(repository.writes[2].content).toMatch(/deadline: 2026-10-20\n---\n\n# First step, revised\n$/);
+});
+
+// A save is made of the note as it stands where what it changes is as the editor read it, so the
+// note written can hold a change made elsewhere. The form, typed into while the save ran, keeps
+// what was typed and takes that change, or the next save would send the form's old status back.
+test('takes in a change elsewhere that a save brought, keeping what was typed meanwhile', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/files/**`, async (route) => {
+        if (repository.taskChanges.length > 0 && route.request().method() === 'GET') {
+            await held;
+        }
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    const done = note('Step').replace('kind: todo', 'kind: done\n    completed_at: 2026-10-04 12:00:00+09:00');
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, done]);
+
+    await title(page).fill('First step');
+    const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(2);
+    await title(page).fill('First step, revised');
+    release();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(title(page)).toHaveValue('First step, revised');
+    await expect(dialog(page).getByRole('combobox', { name: 'Status' })).toHaveValue('Done');
+
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(3);
+    expect(repository.taskChanges[1]).toEqual({ path: `.tasks/${PROJECT}/${STEP}.md`, change: { title: 'First step, revised' } });
+    expect(repository.writes[2].content).toMatch(/kind: done\n[\s\S]*# First step, revised\n$/);
 });
 
 // The save went through: the next one counts from it, though the note could not be read back.
