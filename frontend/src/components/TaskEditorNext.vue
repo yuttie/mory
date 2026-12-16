@@ -994,8 +994,9 @@ function resetFromTask(t?: Task | undefined | null): void {
 //
 // The form counts from the note its own save wrote, as moried gave it back, whatever the read then
 // finds: a change landing between the two is refused by the next save rather than put back, and a
-// read that fails leaves the next save to go ahead, naming what differs from the note written. A
-// form left on another editor's save keeps counting from the note before it.
+// read that fails leaves the next save to go ahead, naming what differs from the note written,
+// once the form has taken that note in as it does with something typed. A form left on another
+// editor's save keeps counting from the note before it.
 async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
     const own = emitted?.task === written ? emitted : null;
     emitted = null;
@@ -1004,7 +1005,19 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
         formEtag = writtenNote.version;
         formSource = writtenNote.content;
     }
-    if (!(await reread())) {
+    let landed: boolean;
+    try {
+        landed = await reread();
+    }
+    catch (error) {
+        // The note written can hold a change made elsewhere, which the form, left as the save
+        // found it, would send back on the next save as the reader's own.
+        if (own && writtenNote !== undefined) {
+            await takeWhatWasNotTyped(formOf(written), writtenNote);
+        }
+        throw error;
+    }
+    if (!landed) {
         return;
     }
     if (own && writtenNote === undefined) {

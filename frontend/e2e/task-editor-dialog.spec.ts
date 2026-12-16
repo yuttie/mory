@@ -587,6 +587,38 @@ test('takes in a change elsewhere that a save brought, keeping what was typed me
     expect(repository.writes[2].content).toMatch(/kind: done\n[\s\S]*# First step, revised\n$/);
 });
 
+// The save went through and wrote a change made elsewhere, which the form takes in though the
+// note could not be read back: the next save would otherwise send the status it still showed.
+test('takes in a change elsewhere that a save brought, though it could not read the save back', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/files/**`, (route) => repository.taskChanges.length > 0 && route.request().method() === 'GET' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    const done = note('Step').replace('kind: todo', 'kind: done\n    completed_at: 2026-10-04 12:00:00+09:00');
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, done]);
+
+    await title(page).fill('First step');
+    const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect(page.getByText('Saved "First step", but could not read it again')).toBeVisible();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(dialog(page).getByRole('combobox', { name: 'Status' })).toHaveValue('Done');
+
+    await title(page).fill('First step, again');
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(3);
+    expect(repository.taskChanges[1]).toEqual({ path: `.tasks/${PROJECT}/${STEP}.md`, change: { title: 'First step, again' } });
+    expect(repository.writes[2].content).toMatch(/kind: done\n[\s\S]*# First step, again\n$/);
+});
+
 // The save went through: the next one counts from it, though the note could not be read back.
 test('saves again after a save it could not read back', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
