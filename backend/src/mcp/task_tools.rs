@@ -504,9 +504,10 @@ pub fn reads_alike(made_of: &str, now: &str, update: &UpdateTaskArgs, dates: Opt
     };
     asks(update.tags.is_some(), &["tags"]);
     asks(status.iter().any(|field| field.is_some()), &["task", "status"]);
-    asks(update.importance.is_some() || update.clear_importance.is_some(), &["task", "importance"]);
-    asks(update.lead_time.is_some() || update.clear_lead_time.is_some(), &["task", "lead_time"]);
-    asks(update.estimate.is_some() || update.clear_estimate.is_some(), &["task", "estimate"]);
+    // A clear given false removes nothing (`measure_changes`), so it sets nothing to compare.
+    asks(update.importance.is_some() || update.clear_importance == Some(true), &["task", "importance"]);
+    asks(update.lead_time.is_some() || update.clear_lead_time == Some(true), &["task", "lead_time"]);
+    asks(update.estimate.is_some() || update.clear_estimate == Some(true), &["task", "estimate"]);
     if let Some(dates) = dates {
         let cleared = |key: &str| dates.clear.as_deref().unwrap_or_default().iter().any(|name| name == key);
         let available = dates.available_from.is_some() || cleared("available_from");
@@ -1202,6 +1203,10 @@ mod tests {
         assert!(alike(&estimated, serde_json::json!({"status": "done"})));
         assert!(!alike(&estimated, serde_json::json!({"estimate": "3h"})));
         assert!(!alike(&estimated, serde_json::json!({"clear_estimate": true})));
+        // False clears nothing, as `update_task` reads it, so it sets nothing to compare.
+        assert!(alike(&estimated, serde_json::json!({"status": "done", "clear_estimate": false})));
+        let measured = estimated.replace("estimate: 2h", "estimate: 2h\n    importance: high\n    lead_time: 3d");
+        assert!(alike(&measured, serde_json::json!({"status": "done", "clear_importance": false, "clear_lead_time": false})));
 
         // A status is one value, whichever of its fields a change names.
         let done = made_of.replace("{kind: todo}", "{kind: done, completed_at: 2031-03-09}");
