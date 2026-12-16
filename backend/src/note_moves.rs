@@ -63,16 +63,18 @@ pub enum Destination<'a> {
     Into(&'a str),
 }
 
-/// The folder a move into `folder` puts a note in, without a slash at either end: `""` for the
-/// top level. One of the application's own directories is refused, as is a path no folder has.
+/// The folder a move into `folder` puts a note in, without white space or a slash at either end:
+/// `""` for the top level. One of the application's own directories is refused, as is a path no
+/// folder has, and one holding a backslash (`separator`).
 fn folder_of(folder: &str) -> Result<&str, Refused> {
-    let folder = folder.trim_matches('/');
+    let folder = folder.trim().trim_matches('/');
     if folder.is_empty() {
         return Ok(folder);
     }
     if folder.split('/').any(|segment| segment.is_empty() || segment == "." || segment == "..") {
         return Err(Refused(format!("{folder} is no folder's path.")));
     }
+    separator(folder)?;
     if is_hidden(folder) {
         return Err(Refused(format!(
             "{folder} is not in the note tree: the application's own directories are laid out as \
@@ -133,8 +135,23 @@ pub fn plan(
     relocate(files, path, &new_path, &cover).map(Some)
 }
 
+/// Why a name or a folder a file is given is refused for a backslash, if it is: Git for Windows,
+/// and so a checkout there, reads one as a separator, which would put the file elsewhere than
+/// where moried and the web app have it. A file already named so is moved or renamed away all the
+/// same, since only the name or the folder it is given is asked.
+fn separator(given: &str) -> Result<(), Refused> {
+    if !given.contains('\\') {
+        return Ok(());
+    }
+    Err(Refused(format!(
+        "\"{given}\" holds a backslash, which Git for Windows reads as a separator between \
+         folders. Use another character, or a slash to put a file in a folder.",
+    )))
+}
+
 /// The path the name `name` gives the file at `path` where it stands: in the directory it is in.
-/// A name holding a slash is refused, since that would put the file elsewhere, which a move does.
+/// A name holding a slash is refused, since that would put the file elsewhere, which a move does,
+/// as is one holding a backslash (`separator`).
 pub fn renamed(path: &str, name: &str) -> Result<String, Refused> {
     let name = name.trim();
     if name.is_empty() || name == "." || name == ".." {
@@ -146,6 +163,7 @@ pub fn renamed(path: &str, name: &str) -> Result<String, Refused> {
              stands. To put it elsewhere, move it.",
         )));
     }
+    separator(name)?;
     Ok(match path.rfind('/') {
         Some(slash) => format!("{}/{name}", &path[..slash]),
         None => name.to_owned(),
@@ -197,6 +215,7 @@ pub fn rename(
     }
     if path.starts_with(TASKS_DIR) {
         crate::task_moves::keeping(files, path, &new_path)?;
+        crate::task_moves::named(&new_path)?;
         return Ok(Some(vec![(path.to_owned(), new_path)]));
     }
     if is_hidden(path) {

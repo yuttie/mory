@@ -4144,7 +4144,9 @@ mod models {
     ///
     /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
     /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
-    /// (`creation::moved`).
+    /// (`creation::moved`), and a `note_moves::Refused` for calendar settings holding a value
+    /// moried or the web app leaves out (`calendar_config::unread`), which `create_note` and
+    /// `update_note` refuse to write there too.
     pub(crate) fn commit_rename_in_place(
         repo: &Repository,
         path: &str,
@@ -4163,9 +4165,30 @@ mod models {
         if let (Some((from, to)), Some(entry)) = (renames.first(), find_index_entry(&index, path)) {
             if let Ok(blob) = repo.find_blob(entry.id) {
                 crate::creation::moved(from, to, blob.content())?;
+                if to == crate::v2::CALENDARS_PATH {
+                    unread_settings(to, blob.content())?;
+                }
             }
         }
         make_renames(repo, index, &head_commit, renames, message, "Rename", dry_run)
+    }
+
+    /// Why calendar settings holding `content` are not put at `path` by a rename, if they are not:
+    /// a value moried or the web app leaves out would look set there and do nothing.
+    fn unread_settings(path: &str, content: &[u8]) -> std::result::Result<(), crate::note_moves::Refused> {
+        use crate::note_moves::Refused;
+        let text = std::str::from_utf8(content).map_err(|_| Refused(format!("{path} would not be read: it is not UTF-8 text.")))?;
+        let unread = crate::calendar_config::unread(text).map_err(|reason| Refused(format!("{path} would not be read: {reason}.")))?;
+        if unread.is_empty() {
+            return Ok(());
+        }
+        let lines: Vec<_> = unread.iter().map(|unread| format!("- {}: {}", unread.at, unread.message)).collect();
+        Err(Refused(format!(
+            "As {path}, the file would hold values moried or the web app does not read, so it was \
+             not renamed:\n{}\nA subscription has a text id and url, a text name and color if any, \
+             and enabled true or false; alarms follow the alarm grammar; colours and names are text.",
+            lines.join("\n"),
+        )))
     }
 
     /// Make `renames` onto `head_commit` in one commit, as `commit_move` and

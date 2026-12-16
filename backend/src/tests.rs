@@ -4074,6 +4074,51 @@ fn a_file_the_plans_do_not_read_may_leave_the_task_tree_by_a_rename() {
     refused(task, "task.txt");
 }
 
+/// The web app's Rename and Move and the `rename_note` and `move_note` tools decide alike, in the
+/// functions all four make their renames with: a name or a folder holding a backslash, which Git
+/// for Windows reads as a separator, a note under `.tasks/` named outside the task tree, and
+/// calendar settings some reader leaves out are refused whichever asks, and white space around a
+/// folder is no part of it.
+#[test]
+fn a_rename_or_a_move_is_refused_alike_whoever_asks() {
+    use crate::models::{commit_note_move, commit_rename_in_place, commit_save};
+    use crate::note_moves::Destination::Into;
+    let fixture = write_fixture();
+    let refused = |result: anyhow::Result<Option<crate::models::NoteMoved>>| {
+        let error = result.expect_err("the rename is refused");
+        assert!(error.downcast_ref::<crate::note_moves::Refused>().is_some(), "{error:#}");
+        error.to_string()
+    };
+    let renames = |result: anyhow::Result<Option<crate::models::NoteMoved>>| result.unwrap().unwrap().renames;
+
+    assert!(refused(commit_rename_in_place(&fixture.repo, "note.md", "a\\b.md", None, true)).contains("backslash"));
+    assert!(refused(commit_note_move(&fixture.repo, "note.md", Into("a\\b"), None, true)).contains("backslash"));
+    // A file already named so is renamed away all the same.
+    commit_save(&fixture.repo, "a\\b.md", b"# Backslash\n", "Add").unwrap();
+    assert_eq!(renames(commit_rename_in_place(&fixture.repo, "a\\b.md", "ab.md", None, true)), [("a\\b.md".to_owned(), "ab.md".to_owned())]);
+
+    assert_eq!(
+        renames(commit_note_move(&fixture.repo, "note.md", Into(" dir "), None, true)),
+        [("note.md".to_owned(), "dir/note.md".to_owned())],
+    );
+
+    let task = "00000001-0000-4000-8000-000000000000";
+    add_new(&fixture, ".tasks/misnamed.md", b"# Misnamed\n");
+    add_new(&fixture, &format!(".tasks/{task}.md"), b"# Task\n");
+    add_new(&fixture, &format!(".tasks/{task}/figure.png"), b"not a png");
+    refused(commit_rename_in_place(&fixture.repo, ".tasks/misnamed.md", "other.md", None, true));
+    assert_eq!(renames(commit_rename_in_place(&fixture.repo, ".tasks/misnamed.md", &format!("misnamed-{task}.md"), None, true)).len(), 1);
+    // An attachment is no note, and the tree takes it for none.
+    assert_eq!(renames(commit_rename_in_place(&fixture.repo, &format!(".tasks/{task}/figure.png"), "diagram.png", None, true)).len(), 1);
+
+    let unread = "calendars:\n  - id: work\n    url: https://example.invalid/work.ics\n    enabled: off\n";
+    commit_save(&fixture.repo, ".mory/calendars-old.yaml", unread.as_bytes(), "Add").unwrap();
+    let why = refused(commit_rename_in_place(&fixture.repo, ".mory/calendars-old.yaml", "calendars.yaml", None, true));
+    assert!(why.contains("calendars[0]"), "{why}");
+    commit_save(&fixture.repo, ".mory/calendars-new.yaml", unread.replace("off", "false").as_bytes(), "Add").unwrap();
+    assert_eq!(renames(commit_rename_in_place(&fixture.repo, ".mory/calendars-new.yaml", "calendars.yaml", None, true)).len(), 1);
+}
+
 /// A note with children renamed, or moved, onto a note already there is refused for the note
 /// there, as one without children is, though that note covers the directory its children would
 /// go to as well: the file is what is in the way, and on a rename that loses a race to it, the

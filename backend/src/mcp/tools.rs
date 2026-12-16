@@ -1593,8 +1593,9 @@ pub async fn rename_note(
 ) -> Result<CallToolResult, ErrorData> {
     // The source is only checked for safety -- renaming a badly-named task into a conforming
     // name is the other way to mend the tree -- but it is still checked, because renaming a
-    // read-only file away removes it just as surely as deleting it. The new path is where content
-    // lands, so it gets the full rules.
+    // read-only file away removes it just as surely as deleting it. What a new name may be, in
+    // `.tasks/` and as the calendar settings too, is decided where the web app's Rename has it
+    // decided (`note_moves::rename`, `commit_rename_in_place`); only what is read-only is MCP's.
     let from = match safe_path(&args.path) {
         Ok(from) => from,
         Err(message) => return Ok(tool_error(message)),
@@ -1603,20 +1604,11 @@ pub async fn rename_note(
         Ok(to) => to,
         Err(refused) => return Ok(tool_error(refused.0)),
     };
-    let to = match writable_path(&to) {
-        Ok(to) => to,
-        Err(message) => return Ok(tool_error(message)),
-    };
+    if let Err(message) = safe_path(&to) {
+        return Ok(tool_error(message));
+    }
     if from == to {
         return Ok(tool_error(format!("{from:?} is named so already.")));
-    }
-    // Renamed there, a file is the calendar settings as surely as one update_note writes there.
-    if to == crate::v2::CALENDARS_PATH {
-        if let Some(text) = note_text(state, &from).await? {
-            if let Err(message) = check_settings(&to, &text) {
-                return Ok(tool_error(message));
-            }
-        }
     }
 
     match state.rename_in_place(&from, &args.name, args.message.as_deref(), false).await {
@@ -1702,12 +1694,12 @@ pub async fn move_note(
     state: &AppState,
     args: MoveNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
-    let folder = match (&args.parent, args.folder.as_deref().map(str::trim)) {
+    let folder = match (&args.parent, args.folder.as_deref()) {
         (Some(_), Some(_)) => {
             return Ok(tool_error("Give the note to put it under, or the folder to put it in, not both."));
         },
         // Not `safe_path`, which takes no folder: `note_moves::plan` holds a folder to the note
-        // tree's, and the commit to a path Git takes.
+        // tree's, as it does the web app's Move, and the commit to a path Git takes.
         (_, folder) => folder,
     };
     let to = Place { parent: args.parent, folder: folder.map(str::to_owned) };
@@ -1765,8 +1757,8 @@ async fn move_in_tree(
         },
         Ok(Some(_)) => Ok(tool_error(match destination {
             Destination::Under(parent) => format!("{path:?} is already under {parent:?}, so nothing was moved."),
-            Destination::Into(folder) if !folder.trim_matches('/').is_empty() => {
-                format!("{path:?} is already in {folder:?}, so nothing was moved.")
+            Destination::Into(folder) if !folder.trim().trim_matches('/').is_empty() => {
+                format!("{path:?} is already in {:?}, so nothing was moved.", folder.trim())
             },
             Destination::Into(_) => format!("{path:?} is already {top}, so nothing was moved."),
         })),
