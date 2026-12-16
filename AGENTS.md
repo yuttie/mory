@@ -381,7 +381,8 @@ outside the convention is renamed into it to mend it. `update_note` still replac
 as the way to mend one the task tools refuse to edit, and the web app's note view still opens and
 saves one as text for the same reason. A body replaces what was under the title when the model read it, whole, as `update_note`
 replaces a note, so `update_task` takes one only with the `version` `read_note` gave, and
-refuses it for a note whose title or body changed since.
+refuses it where the text under the title changed since; a change since to the title, or to
+anything else, is kept.
 
 A task changed in part, rather than replaced, names the version it was made of and is checked for
 what it sets rather than for the whole note: where the note has moved on, the change is made of the
