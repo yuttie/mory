@@ -30,7 +30,7 @@ for (const width of [390, 600, 1000, 1600]) {
         await collect.click();
         await expect.poll(() => repository.writes.some((write) => write.path === '.mory/plans/2026-09.yaml' && write.content.includes('missed'))).toBe(true);
         const lastDay = planner.locator('.day').last();
-        await lastDay.getByRole('button', { name: 'Record interruption' }).click();
+        await lastDay.getByRole('button', { name: 'Log work' }).click();
         await expect(page.getByRole('dialog')).toBeVisible();
         await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
         await planner.getByRole('button', { name: 'Next', exact: true }).click();
@@ -345,7 +345,7 @@ test('keeps the column of candidates in its place when none match', async ({ con
     await expect.poll(() => body.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
 });
 
-test('plans by dragging, records effort and interruptions, collects history and completes the note', async ({ context, page }) => {
+test('plans by dragging, records effort and logs work, collects history and completes the note', async ({ context, page }) => {
     await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
     const repository = await mockBackend(context, {
         [`.tasks/${A}.md`]: task('Alpha'),
@@ -386,11 +386,11 @@ test('plans by dragging, records effort and interruptions, collects history and 
     await expect(planner).not.toContainText('changed elsewhere');
     await today.locator('.planned-entry').getByRole('checkbox').check();
     await expect(today.locator('.planned-entry')).toContainText('worked');
-    await today.getByRole('button', { name: 'Record interruption' }).click();
+    await today.getByRole('button', { name: 'Log work' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('combobox', { name: 'Task worked on' }).click();
     await page.getByRole('option', { name: 'Beta', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Record worked' }).click();
+    await dialog.getByRole('button', { name: 'Log work' }).click();
     await expect(today.locator('.planned-entry').filter({ hasText: 'Beta' })).toContainText('worked');
     await planner.getByRole('button', { name: 'Collect undone' }).click();
     await expect.poll(() => {
@@ -517,7 +517,7 @@ test('loads missed history when opening the status view directly', async ({ cont
     await expect(page.locator('.status-view .task-list-item').filter({ hasText: 'Alpha' })).toContainText('3 missed days');
 });
 
-test('keeps the interruption selection fixed while its plan is saving', async ({ context, page }) => {
+test('keeps the task whose work is logged fixed while its plan is saving', async ({ context, page }) => {
     await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
     const repository = await mockBackend(context, {
         [`.tasks/${A}.md`]: task('Alpha'),
@@ -531,11 +531,11 @@ test('keeps the interruption selection fixed while its plan is saving', async ({
         await route.fallback();
     });
     await page.goto('/tasks-next/_/descendants/schedule');
-    await page.locator('.day.today').getByRole('button', { name: 'Record interruption' }).click();
+    await page.locator('.day.today').getByRole('button', { name: 'Log work' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('combobox', { name: 'Task worked on' }).click();
     await page.getByRole('option', { name: 'Alpha', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Record worked' }).click();
+    await dialog.getByRole('button', { name: 'Log work' }).click();
     try {
         await expect(dialog.getByRole('combobox', { name: 'Task worked on' })).toBeDisabled();
         await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
