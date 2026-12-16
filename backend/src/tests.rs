@@ -4041,6 +4041,33 @@ fn commit_rename_in_place_refuses_to_replace_or_remove_what_is_there() {
     assert_eq!(fixture.blob_at(head_of(&fixture), "dir/other.md").as_deref(), Some("other\n"));
 }
 
+/// A note with children renamed, or moved, onto a note already there is refused for the note
+/// there, as one without children is, though that note covers the directory its children would
+/// go to as well: the file is what is in the way, and on a rename that loses a race to it, the
+/// one asking is told it is there now.
+#[test]
+fn a_rename_or_a_move_onto_a_file_names_the_file() {
+    use crate::models::{commit_note_move, commit_rename_in_place, commit_save};
+    use crate::note_moves::Destination;
+    let fixture = write_fixture();
+    for path in ["rv/site.md", "rv/site/a.md", "rv/site2.md", "rv/site2/c.md", "archive.md", "archive/site.md"] {
+        commit_save(&fixture.repo, path, b"# x\n", "Add").unwrap();
+    }
+    let before = head_of(&fixture);
+    for dry_run in [true, false] {
+        for refused in [
+            commit_rename_in_place(&fixture.repo, "rv/site.md", "site2.md", None, dry_run).map(|_| ()),
+            commit_note_move(&fixture.repo, "rv/site.md", Destination::Under("archive.md"), None, dry_run).map(|_| ()),
+            commit_note_move(&fixture.repo, "rv/site.md", Destination::Into("archive"), None, dry_run).map(|_| ()),
+        ] {
+            let error = refused.expect_err("the file there is not replaced");
+            assert!(error.downcast_ref::<crate::models::PathConflict>().is_some(), "{error:#}");
+            assert!(error.to_string().ends_with("site2.md already exists") || error.to_string() == "archive/site.md already exists", "{error:#}");
+        }
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+}
+
 /// A rename writes nothing, so it gives no note its `created_at`, and a file that was no note,
 /// such as a text file, holds whatever time it was saved with. Given a note's name, it would be a
 /// note carrying a time moried never gave it.
@@ -4208,12 +4235,11 @@ fn commit_rename_in_place_renames_a_note_and_its_directory_in_one_commit() {
     assert_eq!(fixture.blob_at(commit, "folder/other.md").as_deref(), Some("other\n"));
     assert_eq!(fixture.blob_at(commit, "dir/other.md"), None);
 
-    // Onto a file there, nothing is renamed: one that covers nothing is refused as any rename is,
-    // and a note with files under it as a move is, since they would be under the other one too.
+    // Onto a file there, nothing is renamed, whether or not the file renamed covers anything: the
+    // file there is what is in the way.
     commit_save(&fixture.repo, "plain.txt", b"plain\n", "Add").unwrap();
     assert_conflict(commit_rename_in_place(&fixture.repo, "plain.txt", "note.md", None, false));
-    let refused = commit_rename_in_place(&fixture.repo, "folder.md", "note.md", None, false).expect_err("note.md is there");
-    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some(), "{refused:#}");
+    assert_conflict(commit_rename_in_place(&fixture.repo, "folder.md", "note.md", None, false));
     // Nor is a note made of a file carrying a time, nor a task given another UUID.
     commit_save(&fixture.repo, "draft.txt", b"---\ncreated_at: 2001-01-01 00:00:00+09:00\n---\n", "Add").unwrap();
     let refused = commit_rename_in_place(&fixture.repo, "draft.txt", "draft.md", None, false).expect_err("no note is made with that time");

@@ -221,6 +221,12 @@ pub(crate) fn relocate(
     cover_of: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<(String, String)>, Refused> {
     let mut renames = vec![(path.to_owned(), new_path.to_owned())];
+    // A file at `new_path` is left to making the renames to refuse, as the file there: it covers
+    // the directory the files under this one would go to as well, and would be named below as
+    // having that one for what is under it, which says nothing of the file in the way.
+    if files.contains(new_path) {
+        return Ok(renames);
+    }
     let rival_for = |directory: &str| {
         files.iter().find(|file| file.as_str() != path && cover_of(file).as_deref() == Some(directory))
     };
