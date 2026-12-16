@@ -1395,11 +1395,11 @@ function rename() {
     }
 }
 
-// Under the note at `parent`, or to the top level for `null`, with the files under it: moried lays
-// the move out and makes it in one commit.
-function move(parent: string | null) {
+// Into `folder`, the directory a note covers or a folder's, `''` for the top level, with the files
+// under it: moried lays the move out and makes it in one commit.
+function move(folder: string) {
     const oldPath = notePath.value;
-    void relocate(oldPath, async () => (await files.moveNote(oldPath, parent))[0]?.[1] ?? null);
+    void relocate(oldPath, async () => (await files.moveNote(oldPath, folder))[0]?.[1] ?? null);
 }
 
 // Gives the note at `from` another path, as `run` does, which resolves to it, or to `null` where

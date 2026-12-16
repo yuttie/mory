@@ -155,17 +155,19 @@ export async function mockBackend(
             }
             return;
         }
-        // A note moved under another, or to the top level, with the files in its directory, all
-        // of it or none. A stand-in for what moried lays out, which its own tests hold: the note
-        // keeps its name, and a file already at a path one of them would take refuses the move.
+        // A note moved under another, into a folder, or to the top level, with the files in its
+        // directory, all of it or none. A stand-in for what moried lays out, which its own tests
+        // hold: the note keeps its name, and a file already at a path one of them would take
+        // refuses the move.
         if (path === '/api/v2/note-moves' && request.method() === 'POST') {
-            const { path: note, parent, dry_run: dryRun } = request.postDataJSON() as { path: string; parent: string | null; dry_run?: boolean };
+            const { path: note, parent, folder, dry_run: dryRun } = request.postDataJSON() as { path: string; parent?: string | null; folder?: string; dry_run?: boolean };
             if (!files.has(note)) {
                 await route.fulfill({ status: 404, json: {} });
                 return;
             }
             const withoutExtension = (name: string) => name.replace(/\.[^./]+$/, '');
-            const to = (parent === null ? '' : `${withoutExtension(parent)}/`) + note.slice(note.lastIndexOf('/') + 1);
+            const directory = folder?.replace(/^\/+|\/+$/g, '') ?? (parent === undefined || parent === null ? '' : withoutExtension(parent));
+            const to = (directory === '' ? '' : `${directory}/`) + note.slice(note.lastIndexOf('/') + 1);
             const renames = to === note ? [] : [
                 { from: note, to },
                 ...Array.from(files.keys())
