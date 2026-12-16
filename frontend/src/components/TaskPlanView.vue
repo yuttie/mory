@@ -997,7 +997,9 @@ function saveEstimate(): void {
         return;
     }
     const estimate = estimateDraft.value.trim();
-    act(() => tasks.setEstimate(task.path, estimate));
+    // The menu closes whenever the listing is taken again, so the task drawn is the one the
+    // estimate was typed over.
+    act(() => tasks.setEstimate(task.path, estimate, task.version));
 }
 async function complete(date: string, uuid: string): Promise<void> {
     const task = taskOf(uuid);
@@ -1006,7 +1008,7 @@ async function complete(date: string, uuid: string): Promise<void> {
     }
     // Record effort before completing the note; a failure leaves a truthful work record to retry.
     await plans.recordResult(date, uuid, 'worked');
-    await tasks.setStatus(task.path, makeDefaultStatus('done'));
+    await tasks.setStatus(task.path, makeDefaultStatus('done'), task.version);
 }
 // Where a task left unfinished goes on: the day after, or today for a day gone by. Collect undone
 // passes over a day worked on, so without this a task set down for the day is on no day at all.

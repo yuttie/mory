@@ -155,6 +155,35 @@ test('leaves a task whose status changed elsewhere since the board was drawn, an
     await expect(column(page, 'In progress')).not.toContainText('Alpha');
 });
 
+// The version is the one the board drew the task at when it was dropped, not the one listed when
+// the move is asked for: the listing taken again while the fields are filled in can hold a status
+// set elsewhere, which the move, made of the board as it was, would replace unseen.
+test('leaves a task whose status changed elsewhere while its fields were filled in', async ({ context, page }) => {
+    const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'Waiting'));
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Move to Waiting');
+    await dialog.getByRole('textbox', { name: 'Waiting for' }).fill('the figures');
+
+    const done = note('Alpha', ['kind: done', 'completed_at: 2026-10-04 12:00:00+09:00']);
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
+        });
+        // As the window coming back to the view takes the listing again.
+        window.dispatchEvent(new Event('focus'));
+    }, [`${API_URL}notes/${ALPHA}`, done]);
+    await expect(column(page, 'Done')).toContainText('Alpha');
+
+    await dialog.getByRole('button', { name: 'Move' }).click();
+    await expect(page.getByText('Could not move "Alpha" to Waiting: Its status was changed elsewhere since this was drawn')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
+    expect(repository.writes.at(-1)?.content).toBe(done);
+});
+
 test('draws a dropped task in its new status before the write lands', async ({ context, page }) => {
     const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
     // The write held back, as a slow network would hold it.
