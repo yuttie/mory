@@ -4041,6 +4041,39 @@ fn commit_rename_in_place_refuses_to_replace_or_remove_what_is_there() {
     assert_eq!(fixture.blob_at(head_of(&fixture), "dir/other.md").as_deref(), Some("other\n"));
 }
 
+/// A file under `.tasks/` named by a UUID that is no `.md` note is a task by its name alone: the
+/// tree draws it as one, but the day plans and the task tools read a task only from a `.md` file.
+/// With nothing under it, it may leave the tree by a rename, as the health page advises; with
+/// something, it keeps the UUID that is drawn under it; and it is never given another UUID.
+#[test]
+fn a_file_the_plans_do_not_read_may_leave_the_task_tree_by_a_rename() {
+    use crate::models::commit_rename_in_place;
+    let fixture = write_fixture();
+    let lone = ".tasks/figure-5a1f0c3e-6b7d-4e2a-9f10-2c3d4e5f6a7b.png";
+    let held = ".tasks/b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e.txt";
+    let task = ".tasks/d4e5f6a7-b8c9-4d0e-8f1a-3b4c5d6e7f8a.md";
+    add_new(&fixture, lone, b"not a png");
+    add_new(&fixture, held, b"text");
+    add_new(&fixture, ".tasks/b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e/c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f.md", b"# Under\n");
+    add_new(&fixture, task, b"# Task\n");
+    let renamed = |path: &str, name: &str| commit_rename_in_place(&fixture.repo, path, name, None, true).map(|moved| moved.unwrap().renames);
+    let refused = |path: &str, name: &str| {
+        let error = renamed(path, name).expect_err(&format!("{path} is not renamed {name}"));
+        assert!(error.downcast_ref::<crate::note_moves::Refused>().is_some(), "{error:#}");
+    };
+
+    assert_eq!(renamed(lone, "figure.png").unwrap(), [(lone.to_owned(), ".tasks/figure.png".to_owned())]);
+    assert_eq!(renamed(lone, "figure-5a1f0c3e-6b7d-4e2a-9f10-2c3d4e5f6a7b.md").unwrap().len(), 1);
+    refused(lone, "figure-00000001-0000-4000-8000-000000000000.png");
+    refused(lone, "figure-5A1F0C3E-6B7D-4E2A-9F10-2C3D4E5F6A7B.png");
+    // What is under a file is drawn under it by its UUID, whatever the file is.
+    refused(held, "notes.txt");
+    assert_eq!(renamed(held, "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e.md").unwrap().len(), 1);
+    // A task the plans read keeps its UUID whatever is under it.
+    refused(task, "task.md");
+    refused(task, "task.txt");
+}
+
 /// A note with children renamed, or moved, onto a note already there is refused for the note
 /// there, as one without children is, though that note covers the directory its children would
 /// go to as well: the file is what is in the way, and on a rename that loses a race to it, the

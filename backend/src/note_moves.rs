@@ -196,7 +196,7 @@ pub fn rename(
         _ => {},
     }
     if path.starts_with(TASKS_DIR) {
-        crate::task_moves::keeping(path, &new_path)?;
+        crate::task_moves::keeping(files, path, &new_path)?;
         return Ok(Some(vec![(path.to_owned(), new_path)]));
     }
     if is_hidden(path) {
