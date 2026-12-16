@@ -605,7 +605,7 @@ import { assessTask, type TaskAssessmentResponse, type TaskWritten } from '@/api
 import { alarmProblems, sameTaskAlarms, taskAlarmsToWrite } from '@/alarms';
 import EditableViewer from '@/components/EditableViewer.vue';
 import InheritableAlarms from '@/components/InheritableAlarms.vue';
-import { extractFileUuid } from '@/api/task';
+import { extractFileUuid, taskOfNote } from '@/api/task';
 import type { EditorKey, UUID, Task, Status, StatusKind, WaitingStatus, BlockedStatus, OnHoldStatus, DoneStatus, CanceledStatus } from '@/task';
 import { STATUS_LABEL, nextOptions, makeDefaultStatus, canTransition, withoutBlanks } from '@/task';
 import type { TaskNode } from '@/task-forest';
@@ -1013,6 +1013,9 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
     }
     // As the save would read the form: a blank it trims away is no change.
     if (own ? differs(formOf(taskOf(written)), formOf(written)) : differs(form, base)) {
+        if (own && writtenNote !== undefined) {
+            await takeWhatWasNotTyped(formOf(written), writtenNote);
+        }
         return;
     }
     // Locked again only for the edit it was unlocked for, not by an unlock while the save ran.
@@ -1022,6 +1025,20 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
     Object.assign(form, formOf(task.value));
     formEtag = task.value?.etag;
     formSource = task.value?.source;
+}
+
+// The form, typed into while its save ran, takes what the note written holds wherever it still
+// holds what was saved. moried makes a save of the note as it stands where what the save changes
+// is as the editor read it (`reads_alike`), so the note written can hold a change made elsewhere
+// meanwhile -- a status set on a board -- which the form, showing the note as it was read, would
+// send back as the reader's own on the next save, undoing it unseen.
+async function takeWhatWasNotTyped(saved: EditableTask, written: TaskWritten): Promise<void> {
+    const left = formOf(await taskOfNote(props.taskPath, written.content, written.version));
+    for (const key of Object.keys(left) as (keyof EditableTask)[]) {
+        if (!differs({ ...saved, [key]: form[key] }, saved)) {
+            Object.assign(form, { [key]: left[key] });
+        }
+    }
 }
 
 function onBeforeunload(e: any) {

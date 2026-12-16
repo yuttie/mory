@@ -231,12 +231,14 @@ export const useTasksStore = defineStore('tasks', () => {
     // changed (`changeOf`), in place, so a save cannot rewrite what the reader did not touch.
     async function save(task: Task, path: string): Promise<TaskWritten | undefined> {
         let written: TaskWritten | undefined;
-        // Only over the note it was read from. The editor stays open after a save, so the note can
-        // move on while it is -- completed through MCP, its dates set on another device -- and
-        // changing that note as the form reads would undo it unannounced. A note read without a
-        // version is refused as one that changed, rather than changed unchecked. A task not read
-        // from a note is a new one, made only where there is none: a read that failed leaves the
-        // editor holding no task, and offering to create one over the note it could not read.
+        // Named as a change of the note it was read from. The editor stays open after a save, so
+        // the note can move on while it is -- completed through MCP, its dates set on another
+        // device -- and moried makes the change of the note as it stands only where what it changes
+        // is as it was read: a change elsewhere to anything else stays, and one to what it changes
+        // is not undone unannounced. A note read without a version is refused as one that changed,
+        // rather than changed unchecked. A task not read from a note is a new one, made only where
+        // there is none: a read that failed leaves the editor holding no task, and offering to
+        // create one over the note it could not read.
         try {
             if (task.source === undefined) {
                 const created = await files.createTasks([{ path, task: changeOf(undefined, task) }]);
@@ -251,8 +253,8 @@ export const useTasksStore = defineStore('tasks', () => {
         catch (error) {
             if (axios.isAxiosError(error) && error.response?.status === 412) {
                 throw new Error(
-                    'The task changed elsewhere since it was opened. Copy anything you want to '
-                        + 'keep, then close it and open it again.',
+                    'What this changes was changed elsewhere too since the task was opened. Copy '
+                        + 'anything you want to keep, then close it and open it again.',
                     { cause: error },
                 );
             }
