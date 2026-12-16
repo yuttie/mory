@@ -463,6 +463,8 @@ test('saves a done task whose time is written without its offset, keeping that t
     await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
     await listed(page, 'Step').click();
     await expect(title(page)).toHaveValue('Step');
+    // The focus the dialog moves to the title once it has opened would take what is typed.
+    await opened(page);
 
     await dialog(page).getByRole('textbox', { name: 'Completion note (optional)' }).fill('Shipped');
     await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
