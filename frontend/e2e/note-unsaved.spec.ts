@@ -278,7 +278,7 @@ test('does not ask when renaming a note with unsaved edits', async ({ context, p
     await openAndEdit(page);
 
     await page.getByRole('button', { name: 'Rename' }).click();
-    await page.getByLabel('New path').fill('projects/renamed.md');
+    await page.getByLabel('New name').fill('renamed.md');
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
 
     await expect(page).toHaveURL(/\/note\/projects\/renamed\.md$/);

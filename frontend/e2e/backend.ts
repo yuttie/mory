@@ -191,6 +191,44 @@ export async function mockBackend(
             await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
             return;
         }
+        // A file given another name where it stands, and a note of the note tree's children the
+        // name with it, all of it or none: a stand-in for what moried lays out, as the move's
+        // above is. A name holding a slash, or one in the way of a file there, is refused.
+        if (path === '/api/v2/renames' && request.method() === 'POST') {
+            const { path: file, name, dry_run: dryRun } = request.postDataJSON() as { path: string; name: string; dry_run?: boolean };
+            if (!files.has(file)) {
+                await route.fulfill({ status: 404, json: {} });
+                return;
+            }
+            const named = name.trim();
+            if (named === '' || named.includes('/')) {
+                await route.fulfill({ status: 409, body: 'A name holds no slash. To put it elsewhere, move it.', contentType: 'text/plain' });
+                return;
+            }
+            const to = file.slice(0, file.lastIndexOf('/') + 1) + named;
+            const withoutExtension = (name: string) => name.replace(/\.[^./]+$/, '');
+            const covers = (name: string) => /\.(md|markdown)$/i.test(name) && !name.split('/').some((part) => part.startsWith('.'));
+            const renames = to === file ? [] : [
+                { from: file, to },
+                ...(covers(file) && covers(to) ? Array.from(files.keys())
+                    .filter((name) => name.startsWith(`${withoutExtension(file)}/`))
+                    .map((name) => ({ from: name, to: withoutExtension(to) + name.slice(withoutExtension(file).length) })) : []),
+            ];
+            const taken = renames.find((rename) => files.has(rename.to) && !renames.some(({ from }) => from === rename.to));
+            if (taken !== undefined) {
+                await route.fulfill({ status: 409, body: `${taken.to} already exists`, contentType: 'text/plain' });
+                return;
+            }
+            if (dryRun !== true && renames.length > 0) {
+                const moved = renames.map(({ from }) => files.get(from) as string);
+                renames.forEach(({ from }) => files.delete(from));
+                renames.forEach(({ to }, i) => files.set(to, moved[i]));
+                repository.renames.push(...renames);
+                commit += 1;
+            }
+            await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
+            return;
+        }
         // A task moved under another, or to the top, with the files in its directory, all of it or
         // none: a stand-in for what moried lays out, as the note's above is. A task's directory is
         // the one beside its file named by its UUID, whatever readable name the file carries.

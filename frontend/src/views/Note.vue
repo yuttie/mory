@@ -154,13 +154,15 @@
                 <v-card>
                     <v-card-text>
                         <v-text-field
-                            ref="newPathField"
-                            label="New path"
-                            v-model="newPath"
-                            v-bind:error-messages="newPathMessages"
-                            v-on:focus="$event.target.select()"
-                            v-on:keydown="onNewPathKeydown"
-                            v-on:update:model-value="onNewPathInput"
+                            ref="newNameField"
+                            label="New name"
+                            v-model="newName"
+                            v-bind:error-messages="newNameMessages"
+                            hint="It stays in its folder, and what is under it stays under it: Move puts it elsewhere."
+                            persistent-hint
+                            v-on:focus="selectStem($event.target)"
+                            v-on:keydown="onNewNameKeydown"
+                            v-on:update:model-value="onNewNameInput"
                         ></v-text-field>
                     </v-card-text>
                     <v-card-actions>
@@ -173,7 +175,7 @@
                             variant="text"
                             color="primary"
                             v-on:click="rename(); renameDialogIsVisible = false;"
-                            v-bind:disabled="newPathConflicting"
+                            v-bind:disabled="!canRenameTo"
                         >Rename</v-btn>
                     </v-card-actions>
                 </v-card>
@@ -452,7 +454,7 @@ import type { DefinedError } from 'ajv';
 import AppBarContent from '@/components/AppBarContent.vue';
 import EditableViewer from '@/components/EditableViewer.vue';
 import NoteParentDialog from '@/components/NoteParentDialog.vue';
-import { refusalOf } from '@/api';
+import { refusalOf, renameNote } from '@/api';
 import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboard';
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
@@ -504,8 +506,12 @@ const sidebarIsVisible = ref(false);
 const sidebarPanelState = ref(["toc"]);
 const renameDialogIsVisible = ref(false);
 const moveDialogIsVisible = ref(false);
-const newPath = ref(null as null | string);
-const newPathConflicting = ref(true);
+const newName = ref(null as null | string);
+// What moried says of a rename to the name typed, asked as it is typed: whether it would rename
+// anything, and why not where it would be refused. moried lays a rename out, for the MCP tool as
+// for this dialog, so it is asked rather than worked out here a second way. `null` until the
+// answer for the name typed has come.
+const renameAnswer = ref<{ name: string; renames: boolean; refusal: string | null } | null>(null);
 const isLoading = ref(false);
 const isSaving = ref(false);
 const isRenaming = ref(false);
@@ -544,7 +550,7 @@ let latestRead = 0;
 
 // Template Refs
 const editableViewer = ref<InstanceType<typeof EditableViewer> | null>(null);
-const newPathField = ref<{ focus: () => void } | null>(null);
+const newNameField = ref<{ focus: () => void } | null>(null);
 const stayButton = ref<{ $el: HTMLElement } | null>(null);
 const tocEl = ref<HTMLElement | null>(null);
 const breadcrumbScroller = ref<HTMLElement | null>(null);
@@ -671,17 +677,21 @@ const needSave = computed((): boolean => {
     }
 });
 
+// The answer for the name in the field, and none for an earlier one.
+const newNameAnswer = computed(() => (
+    renameAnswer.value !== null && renameAnswer.value.name === (newName.value ?? '').trim() ? renameAnswer.value : null
+));
+
 // Given as the field's error rather than as a rule: a rule is judged once per keystroke, before the
 // answer for that keystroke has arrived, so the message would always describe the one before. The
-// note's own path is no reason to complain while nothing has been typed.
-const newPathMessages = computed((): string[] => {
-    if (newPathConflicting.value && newPath.value !== notePath.value) {
-        return ['Conflicting with existing path'];
-    }
-    else {
-        return [];
-    }
+// note's own name is no reason to complain while nothing has been typed.
+const newNameMessages = computed((): string[] => {
+    const refusal = newNameAnswer.value?.refusal;
+    return refusal === null || refusal === undefined ? [] : [refusal];
 });
+
+// Once moried has said the name typed renames the note.
+const canRenameTo = computed(() => newNameAnswer.value?.renames === true);
 
 // Load (or initialize, in create mode) the note pointed to by the current route.
 // Vue Router reuses this component instance when navigating between two routes
@@ -1363,35 +1373,62 @@ function save(expected: string): void {
     });
 }
 
-function onNewPathKeydown(e: KeyboardEvent) {
-    // The Rename button is disabled while the path is taken, and Enter has to wait for the same answer.
-    if (e.key === 'Enter' && !newPathConflicting.value) {
+function onNewNameKeydown(e: KeyboardEvent) {
+    // The Rename button is disabled until moried has said the name renames the note, and Enter has
+    // to wait for the same answer.
+    if (e.key === 'Enter' && canRenameTo.value) {
         rename();
         renameDialogIsVisible.value = false;
     }
 }
 
-function onNewPathInput(path: string) {
-    files.exists(path).then(taken => {
-        // The answer for an earlier keystroke can arrive after the one for the path now typed.
-        if (path === newPath.value) {
-            newPathConflicting.value = taken;
-        }
-    }).catch(() => {
-            if (path === newPath.value) {
-                newPathConflicting.value = false;
-            }
-        });
+// The name alone, without the directory: what the field shows.
+function nameOf(path: string): string {
+    return path.slice(path.lastIndexOf('/') + 1);
 }
 
+// The name without its extension, as a file manager selects it, so typing replaces the name and
+// keeps what kind of file it is.
+function selectStem(field: HTMLInputElement) {
+    const dot = field.value.lastIndexOf('.');
+    field.setSelectionRange(0, dot > 0 ? dot : field.value.length);
+}
+
+function onNewNameInput(typed: string | null) {
+    const name = (typed ?? '').trim();
+    const path = notePath.value;
+    renameAnswer.value = null;
+    if (name === nameOf(path)) {
+        return;
+    }
+    // The answer for an earlier keystroke can arrive after the one for the name now typed.
+    const current = () => renameDialogIsVisible.value && notePath.value === path && (newName.value ?? '').trim() === name;
+    renameNote(path, name, true).then((renames) => {
+        if (current()) {
+            renameAnswer.value = { name, renames: renames.length > 0, refusal: null };
+        }
+    }).catch((failure) => {
+        if (!current()) {
+            return;
+        }
+        if (axios.isAxiosError(failure) && failure.response?.status === 401) {
+            emit('tokenExpired', () => onNewNameInput(typed));
+            return;
+        }
+        const refusal = refusalOf(failure)
+            ?? (axios.isAxiosError(failure) && failure.response?.status === 404
+                ? 'The note is no longer there.'
+                : `Could not ask about the rename: ${failure instanceof Error ? failure.message : String(failure)}`);
+        renameAnswer.value = { name, renames: false, refusal };
+    });
+}
+
+// Where it stands, with the files under it: moried lays the rename out and makes it in one commit.
 function rename() {
     const oldPath = notePath.value;
-    const renamedTo = newPath.value;
-    if (renamedTo !== null && renamedTo !== oldPath) {
-        void relocate(oldPath, async () => {
-            await files.rename(oldPath, renamedTo);
-            return renamedTo;
-        });
+    const name = (newName.value ?? '').trim();
+    if (canRenameTo.value) {
+        void relocate(oldPath, async () => (await files.rename(oldPath, name))[0]?.[1] ?? null);
     }
 }
 
@@ -1457,13 +1494,13 @@ watch(breadcrumbs, revealCurrentBreadcrumb, { flush: 'post' });
 
 watch(renameDialogIsVisible, async (isVisible: boolean) => {
     if (isVisible) {
-        newPath.value = notePath.value;
-        newPathConflicting.value = true;
+        newName.value = nameOf(notePath.value);
+        renameAnswer.value = null;
         // The control that opened the dialog took focus as it was pressed and still holds it,
         // so the field claims it back once the dialog has put it in the DOM. `autofocus` does
         // not survive that, and the dialog's own `after-enter` never fires.
         await nextTick();
-        newPathField.value?.focus();
+        newNameField.value?.focus();
     }
 });
 
