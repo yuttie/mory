@@ -4112,8 +4112,6 @@ fn commit_rename_leaves_nothing_behind_a_task() {
         format!("archive/{a}.md"),
         // Elsewhere in it, under another task or under its own UUID in another directory.
         format!(".tasks/{c}/{a}.md"),
-        // Another UUID, which names another directory.
-        format!(".tasks/report-00000004-0000-4000-8000-000000000000.md"),
     ].into_iter().map(|to| (format!(".tasks/{a}.md"), to)).chain([
         // A file under it, not a subtask, holds it as surely.
         (format!(".tasks/report-{b}.md"), format!("archive/report-{b}.md")),
@@ -4132,9 +4130,36 @@ fn commit_rename_leaves_nothing_behind_a_task() {
     // Nor is anything left behind where another file covers the directory too, which is how one
     // of two files sharing a UUID is renamed away.
     add_new(&fixture, &format!(".tasks/{b}.md"), b"# Twin\n");
-    commit_rename(&fixture.repo, &format!(".tasks/report-{b}.md"), &format!(".tasks/report-00000005-0000-4000-8000-000000000000.md"), "Rename")
-        .unwrap()
-        .unwrap();
+    commit_rename(&fixture.repo, &format!(".tasks/report-{b}.md"), &format!("archive/report-{b}.md"), "Rename").unwrap().unwrap();
+}
+
+/// The day plans name a task by its UUID, so one renamed to another within the tree would be on
+/// none of its days, with nothing under it as with something. `rename_note` refused it alone
+/// while the note view's rename made it.
+#[test]
+fn commit_rename_keeps_a_task_its_uuid() {
+    use crate::models::commit_rename;
+    let fixture = write_fixture();
+    let a = "00000001-0000-4000-8000-000000000000";
+    let b = "00000002-0000-4000-8000-000000000000";
+    for path in [format!(".tasks/report-{a}.md"), format!(".tasks/{b}.md")] {
+        add_new(&fixture, &path, b"# Task\n");
+    }
+    let before = head_of(&fixture);
+
+    for to in [
+        ".tasks/report-00000004-0000-4000-8000-000000000000.md".to_owned(),
+        format!(".tasks/{b}/00000004-0000-4000-8000-000000000000.md"),
+        ".tasks/report.md".to_owned(),
+    ] {
+        let refused = commit_rename(&fixture.repo, &format!(".tasks/report-{a}.md"), &to, "Rename").expect_err("a task keeps its UUID");
+        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains(&format!("ending with its UUID, {a}")), "{to}: {why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    let renamed = commit_rename(&fixture.repo, &format!(".tasks/report-{a}.md"), &format!(".tasks/{b}/plan-{a}.md"), "Rename").unwrap().unwrap();
+    assert!(fixture.blob_at(renamed, &format!(".tasks/{b}/plan-{a}.md")).is_some());
 }
 
 /// A note moved with the notes under it is one commit, on top of the HEAD it started from.

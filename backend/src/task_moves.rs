@@ -133,15 +133,17 @@ pub fn making(files: &BTreeSet<String>, path: &str) -> Result<(), Refused> {
 /// holds: what a rename may not do to the task tree, which the web app's note view and the
 /// `rename_note` tool both ask through `models::commit_rename`.
 ///
-/// It brings nothing in from outside (`entering`), and leaves nothing behind. A task's subtasks,
-/// and any file kept with it, are in the directory beside its file named by its UUID, so a rename
-/// that takes the task from beside that directory -- out of the tree, to another directory in it,
-/// or to another UUID -- leaves them with nothing to say what they were part of, as deleting it
-/// would (`removal`). A move takes them along (`plan`); a rename may change only the readable name
-/// before the UUID, where the task stands. Where another file covers the directory too, as one of
-/// two files sharing a UUID does, nothing is left behind, and that is how one of them is mended.
+/// It brings nothing in from outside (`entering`), gives no task another UUID (`keeping`), and
+/// leaves nothing behind. A task's subtasks, and any file kept with it, are in the directory
+/// beside its file named by its UUID, so a rename that takes the task from beside that directory
+/// -- out of the tree, or to another directory in it -- leaves them with nothing to say what they
+/// were part of, as deleting it would (`removal`). A move takes them along (`plan`); a rename may
+/// change only the readable name before the UUID, where the task stands. Where another file
+/// covers the directory too, as one of two files sharing a UUID does, nothing is left behind, and
+/// that is how one of them is mended: renamed out of the tree, since within it both keep the UUID.
 pub fn renaming(files: &BTreeSet<String>, from: &str, to: &str) -> Result<(), Refused> {
     entering(from, to)?;
+    keeping(from, to)?;
     let Some(directory) = directory_of(from) else {
         return Ok(());
     };
@@ -188,6 +190,31 @@ pub fn entering(from: &str, to: &str) -> Result<(), Refused> {
          there is read as part of the task tree, and a task is made as one, which checks what it \
          holds: with New task in the web app, or create_task. Make the task so, and copy into it \
          what it needs from {from:?}.",
+    )))
+}
+
+/// Why a rename from `from` to `to` does not give a task another UUID, if it does not: within
+/// `.tasks/`, a task's file name goes on ending with the UUID it has. Apart from `renaming` for
+/// `rename_note`, which says this before it reads anything.
+///
+/// The day plans name a task by its UUID, and its subtasks are in the directory named by it, so a
+/// task given another would be on none of its days, whether or not anything is under it. Nothing
+/// the web app or a tool does needs one changed: a task moves with its UUID (`plan`). Two files
+/// sharing a UUID, which only a file copied by hand makes, are told apart with Git, or by renaming
+/// one out of the tree. A file under `.tasks/` named outside the convention has no UUID to keep,
+/// and out of the tree a task is an ordinary note, which the plans do not reach anyway.
+pub fn keeping(from: &str, to: &str) -> Result<(), Refused> {
+    let Some(uuid) = uuid_of(from).filter(|_| to.starts_with(TASKS_DIR)) else {
+        return Ok(());
+    };
+    if uuid_of(to).is_some_and(|kept| kept.eq_ignore_ascii_case(uuid)) {
+        return Ok(());
+    }
+    Err(Refused(format!(
+        "{from:?} was not renamed: it is a task, and under {TASKS_DIR} its file name must go on \
+         ending with its UUID, {uuid}: day plans name it by that UUID, and its subtasks live in \
+         the directory it names. Change only the readable name before the UUID; to put the task \
+         elsewhere in the tree, use Change Parent in the web app's task editor, or move_task.",
     )))
 }
 
@@ -300,6 +327,23 @@ mod tests {
         held.insert(format!(".tasks/{A}/{B}.md"));
         assert!(plan(&held, &format!(".tasks/{A}/report-{B}.md"), None).is_err());
         assert!(plan(&held, &format!(".tasks/{A}/{B}.md"), None).is_err());
+    }
+
+    #[test]
+    fn a_task_keeps_its_uuid_through_a_rename() {
+        let uuid = "4955857d-3267-4b94-83f2-538a428970d7";
+        let other = "2a997a71-0d2b-4938-b8ff-5178c28a5ad9";
+        let from = format!(".tasks/report-{uuid}.md");
+        assert!(keeping(&from, &format!(".tasks/final-report-{uuid}.md")).is_ok());
+        assert!(keeping(&from, &format!(".tasks/{other}/report-{}.md", uuid.to_uppercase())).is_ok());
+        let refused = keeping(&from, &format!(".tasks/report-{other}.md")).unwrap_err().0;
+        assert!(refused.contains(&format!("ending with its UUID, {uuid}")), "{refused}");
+        // Under `.tasks/` with no UUID at all, it would be out of the tree and off its days.
+        assert!(keeping(&from, ".tasks/report.md").is_err());
+        // Out of the tree is out of the plans' reach anyway, and a file with no UUID has none to keep.
+        assert!(keeping(&from, "archive/report.md").is_ok());
+        assert!(keeping(".tasks/misnamed.md", &format!(".tasks/misnamed-{other}.md")).is_ok());
+        assert!(keeping("ideas.md", &format!(".tasks/ideas-{other}.md")).is_ok());
     }
 
     #[test]
