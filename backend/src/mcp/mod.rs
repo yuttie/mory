@@ -244,7 +244,10 @@ impl Mory {
                        \n\nEach event also gives the `version` of its note it was listed at, which \
                        a change of it made of what this list showed passes to update_event or \
                        remove_event, as one made of read_note passes that version: they then \
-                       refuse a change where the event has changed since.",
+                       refuse a change where the event has changed since. An event keyed by a \
+                       number or a boolean is named by the key's text, and one of an `events` \
+                       written as a list by its place in it, as the calendar names them; the \
+                       event tools refuse those, saying how to make the key text.",
         annotations(title = "List events", read_only_hint = true, open_world_hint = false)
     )]
     pub async fn list_events(
