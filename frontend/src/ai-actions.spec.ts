@@ -2,12 +2,16 @@ import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiMocks = vi.hoisted(() => ({
-    getFile: vi.fn<(path: string) => Promise<{ content: string | null; etag: string }>>(),
+    getFile: vi.fn<(path: string) => Promise<{ content: string | null; etag: string | undefined }>>(),
     saveFileChecked: vi.fn<(path: string, content: string, expectedETag: string) => Promise<void>>(
         async () => undefined),
 }));
 
-vi.mock('@/api', () => apiMocks);
+// The refusal of a save over a file read without its version is the module's own to throw, as is.
+vi.mock('@/api', async (importOriginal) => ({
+    ReadWithoutVersion: (await importOriginal<typeof import('@/api')>()).ReadWithoutVersion,
+    ...apiMocks,
+}));
 
 import { AI_ACTIONS_PATH, updateAiActions } from '@/ai-actions';
 
@@ -137,5 +141,15 @@ prompt = """
         apiMocks.saveFileChecked.mockRejectedValueOnce(status(412));
 
         await expect(updateAiActions((current) => [...current, added])).rejects.toThrow('changed while saving');
+    });
+
+    // Sent without a version, moried would write it whatever the file holds now: a change made
+    // meanwhile would be put back unseen.
+    it('writes nothing over a file read without its version, and says why', async () => {
+        apiMocks.getFile.mockResolvedValue({ content: FILE, etag: undefined });
+
+        await expect(updateAiActions((current) => [...current, added]))
+            .rejects.toThrow(`${AI_ACTIONS_PATH} was read without the version it was at`);
+        expect(apiMocks.saveFileChecked).not.toHaveBeenCalled();
     });
 });
