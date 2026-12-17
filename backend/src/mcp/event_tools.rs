@@ -694,6 +694,43 @@ fn has_event(text: &str, name: &str) -> bool {
     event_in(text, name).is_some()
 }
 
+/// Refuses a call where the note declares events the calendar draws but these tools cannot reach:
+/// items of an `events` written as a list, which it names by their place in it, and an event keyed
+/// by a number or a boolean, which it names by the key's text (`note_events::declared_events`),
+/// as list_events and list_agenda name them too. The tools find an event only by a key that is
+/// text, as the in-place editor edits one, so an update or a removal of such an event answered
+/// that the note declares none of that name, against the list it was named from, and an add was
+/// refused for the shape of the note, without saying what in it.
+///
+/// Teaching the editor such keys is not worth it: quoting the key, or writing `events` as a
+/// mapping, makes the event one the tools change, and the calendar draws it as before.
+fn check_reachable(text: &str, name: &str) -> Result<(), String> {
+    let events = frontmatter::value(text).and_then(|root| root.get("events").cloned());
+    match events {
+        Some(Value::Sequence(_)) => Err(format!(
+            "`events` in this note's frontmatter is a list, not a mapping: the calendar draws each \
+             item as an event named by its place in the list (\"0\", \"1\", ...), but the event \
+             tools find an event only by its key in a mapping, so nothing was written. Write \
+             `events` as a mapping, each event under its name. {}",
+            frontmatter::AS_TEXT,
+        )),
+        Some(Value::Mapping(events)) if !events.contains_key(name) => {
+            let keyed = events.keys().find(|key| !key.is_string() && note_events::key_name(key).as_deref() == Some(name));
+            let Some(key) = keyed else {
+                return Ok(());
+            };
+            let kind = if key.is_bool() { "boolean" } else { "number" };
+            Err(format!(
+                "{name:?} is keyed by the {kind} {name} in this note's `events`, not by text: the \
+                 calendar draws it under that name, but the event tools find an event only by a \
+                 key that is text, so nothing was written. Quote its key, as `\"{name}\":`. {}",
+                frontmatter::AS_TEXT,
+            ))
+        },
+        _ => Ok(()),
+    }
+}
+
 fn event_in(text: &str, name: &str) -> Option<Value> {
     frontmatter::value(text).and_then(|root| root.get("events")?.as_mapping()?.get(name).cloned())
 }
@@ -796,9 +833,13 @@ pub async fn add_event(state: &AppState, args: EventArgs) -> Result<CallToolResu
     let Some((text, expected)) = note_to_edit(state, &path).await? else {
         return Ok(tool_error(format!("No note at {path:?}.")));
     };
-    // Before looking for the event, which a block these tools do not read would hide.
+    // Before looking for the event, which a block these tools do not read would hide, as would a
+    // key they do not take.
     if let Err(error) = frontmatter::check_fences(&text) {
         return Ok(tool_error(error.to_string()));
+    }
+    if let Err(message) = check_reachable(&text, &args.name) {
+        return Ok(tool_error(message));
     }
     let zone = crate::urgency::local_zone();
     let made_of = |version: &str| state.content_at_version(version);
@@ -834,9 +875,13 @@ pub async fn update_event(state: &AppState, args: EventArgs) -> Result<CallToolR
     let Some((text, expected)) = note_to_edit(state, &path).await? else {
         return Ok(tool_error(format!("No note at {path:?}.")));
     };
-    // Before looking for the event, which a block these tools do not read would hide.
+    // Before looking for the event, which a block these tools do not read would hide, as would a
+    // key they do not take.
     if let Err(error) = frontmatter::check_fences(&text) {
         return Ok(tool_error(error.to_string()));
+    }
+    if let Err(message) = check_reachable(&text, &args.name) {
+        return Ok(tool_error(message));
     }
     let zone = crate::urgency::local_zone();
     let made_of = |version: &str| state.content_at_version(version);
@@ -1020,9 +1065,13 @@ pub async fn remove_event(
     let Some((text, expected)) = note_to_edit(state, &path).await? else {
         return Ok(tool_error(format!("No note at {path:?}.")));
     };
-    // Before looking for the event, which a block these tools do not read would hide.
+    // Before looking for the event, which a block these tools do not read would hide, as would a
+    // key they do not take.
     if let Err(error) = frontmatter::check_fences(&text) {
         return Ok(tool_error(error.to_string()));
+    }
+    if let Err(message) = check_reachable(&text, &args.name) {
+        return Ok(tool_error(message));
     }
     // An event already gone is what a removal made again finds.
     let gone = !has_event(&text, &args.name);
@@ -1267,6 +1316,45 @@ mod tests {
 
     /// A datetime with no offset would be drawn at an hour that moves with whoever reads it, so
     /// it is refused with both spellings that are right.
+    /// list_events names an event keyed by a number or a boolean by the key's text, and an item
+    /// of `events` written as a list by its place in it, as the calendar draws them. The tools
+    /// find an event only by a key that is text, so they refuse those saying what is in the way
+    /// and how to fix it, rather than that the note declares no such event, and an add saying so
+    /// rather than that the note's shape is one the editor cannot change.
+    #[test]
+    fn an_event_the_tools_cannot_reach_is_refused_saying_why() {
+        let keyed = "---\nevents:\n    2024:\n        start: 2026-12-20\n    true:\n        start: 2026-12-21\n    Retro:\n        start: 2026-12-22\n---\n";
+        let listed = "---\nevents:\n    - start: 2026-12-23\n    - start: 2026-12-24\n---\n";
+        let names = |text: &str| {
+            let entry = crate::models::ListEntry::note("a.md", &frontmatter::value(text).map(|value| serde_yaml::to_string(&value).unwrap()).unwrap());
+            note_events::declared_events(&entry).into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(keyed), ["2024", "true", "Retro"]);
+        assert_eq!(names(listed), ["0", "1"]);
+
+        for (name, kind) in [("2024", "the number 2024"), ("true", "the boolean true")] {
+            assert!(!has_event(keyed, name), "the tools take a text key alone");
+            let refused = check_reachable(keyed, name).expect_err("an event the tools cannot reach");
+            assert!(refused.contains(kind), "{refused}");
+            assert!(refused.contains(&format!("Quote its key, as `\"{name}\":`")), "{refused}");
+            assert!(refused.contains("with read_note and update_note, or by hand"), "{refused}");
+        }
+        for name in ["0", "1", "Standup"] {
+            let refused = check_reachable(listed, name).expect_err("no event of a list is reachable");
+            assert!(refused.contains("Write `events` as a mapping"), "{refused}");
+        }
+        // An event keyed by text, beside them, is one the tools change, and so is a name to add.
+        assert_eq!(check_reachable(keyed, "Retro"), Ok(()));
+        assert_eq!(check_reachable(keyed, "Standup"), Ok(()));
+        assert!(frontmatter::apply(keyed, &[Change::set(&["events", "Retro", "location"], "Room 4")]).is_ok());
+        // Quoted, the key is one the tools find.
+        let quoted = keyed.replace("    2024:", "    \"2024\":");
+        assert_eq!(names(&quoted), ["2024", "true", "Retro"]);
+        assert_eq!(check_reachable(&quoted, "2024"), Ok(()));
+        assert!(has_event(&quoted, "2024"));
+        assert_eq!(check_reachable("# No frontmatter\n", "Standup"), Ok(()));
+    }
+
     #[test]
     fn a_moment_is_a_bare_date_or_a_datetime_carrying_its_offset() {
         for start in ["2026-03-12", "2026-03-12 19:00:00+09:00", "2026-03-12 19:00+09:00", "2026-03-12T10:00:00Z"] {
