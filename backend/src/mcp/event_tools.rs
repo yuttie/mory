@@ -1080,10 +1080,7 @@ pub async fn remove_event(
         return Ok(tool_error(message));
     }
     if gone {
-        return Ok(tool_error(format!(
-            "{:?} declares no event named {:?}, so nothing was committed.",
-            path, args.name,
-        )));
+        return Ok(tool_error(not_declared(&path, &args.name, text_at(args.version.as_deref(), &made_of).as_deref())));
     }
 
     let edited = match frontmatter::apply(&text, &[Change::remove(&["events", &args.name])]) {
@@ -1091,6 +1088,26 @@ pub async fn remove_event(
         Err(e) => return Ok(tool_error(e.to_string())),
     };
     write_note(state, &path, &edited, &args.message, &expected).await
+}
+
+/// What remove_event answers for an event the note at `path` does not declare. One the version
+/// named had (`read`) was taken away since, as by this removal made before, whose answer was lost,
+/// so nothing is left to do. Any other name is none the note has had there, as one mistyped, and
+/// list_events says which it has, as update_event says for a name it does not find.
+fn not_declared(path: &str, name: &str, read: Option<&str>) -> String {
+    if read.is_some_and(|read| has_event(read, name)) {
+        format!(
+            "{path:?} no longer declares an event named {name:?}: the version named had it, and \
+             it was removed since, by this removal made before or by another change, so nothing \
+             was committed.",
+        )
+    }
+    else {
+        format!(
+            "{path:?} declares no event named {name:?}, so nothing was committed. Use list_events \
+             or read_note to see the events it has.",
+        )
+    }
 }
 
 #[cfg(test)]
@@ -1353,6 +1370,26 @@ mod tests {
         assert_eq!(check_reachable(&quoted, "2024"), Ok(()));
         assert!(has_event(&quoted, "2024"));
         assert_eq!(check_reachable("# No frontmatter\n", "Standup"), Ok(()));
+    }
+
+    /// A removal made again finds the event gone, and is told it was removed since the version it
+    /// names, rather than as a name mistyped is; a name the note has not had is pointed to the
+    /// names it has.
+    #[test]
+    fn a_removal_tells_an_event_removed_since_from_a_name_never_there() {
+        let read = "---\nevents:\n    Standup:\n        start: 2026-12-21\n    Retro:\n        start: 2026-12-22\n---\n";
+        let now = "---\nevents:\n    Retro:\n        start: 2026-12-22\n---\n";
+        let again = not_declared("a.md", "Standup", Some(read));
+        assert!(again.contains("no longer declares an event named \"Standup\""), "{again}");
+        assert!(again.contains("removed since"), "{again}");
+        assert!(!again.contains("list_events"), "{again}");
+        for read in [Some(read), Some(now), None] {
+            let mistyped = not_declared("a.md", "Stand-up", read);
+            assert!(mistyped.contains("declares no event named \"Stand-up\""), "{mistyped}");
+            assert!(mistyped.contains("Use list_events"), "{mistyped}");
+        }
+        // Named by the version it left, a removal made again is told the note has no such event.
+        assert!(not_declared("a.md", "Standup", Some(now)).contains("Use list_events"));
     }
 
     #[test]
