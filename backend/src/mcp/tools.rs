@@ -133,9 +133,11 @@ struct ReadOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     truncated_at_bytes: Option<usize>,
     /// Which version of the note `content` is, for `update_note` to replace that one and no
-    /// other. Left out of a note cut short, which `update_note` does not replace.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
+    /// other, and for the task and event tools to change what it holds of a task or an event.
+    /// Given for a note cut short too: those tools change only what they are given, which is no
+    /// sign the note was read whole, and need a version for every note the web app can change,
+    /// while `update_note` does not replace one cut short whatever version it names.
+    version: String,
 }
 
 pub async fn read_note(state: &AppState, args: ReadArgs) -> Result<CallToolResult, ErrorData> {
@@ -151,21 +153,30 @@ pub async fn read_note(state: &AppState, args: ReadArgs) -> Result<CallToolResul
         )));
     };
 
-    if let Some(what) = not_text(path, &bytes) {
-        return Ok(tool_error(format!("{what} This tool reads notes.")));
+    match read_of(path, blob, &bytes) {
+        Ok(read) => json_result(&read),
+        Err(what) => Ok(tool_error(format!("{what} This tool reads notes."))),
+    }
+}
+
+/// What read_note gives of the file `bytes` at `path`, the blob `blob`, or what it is where it is
+/// not text.
+fn read_of(path: &str, blob: git2::Oid, bytes: &[u8]) -> Result<ReadOutput, String> {
+    if let Some(what) = not_text(path, bytes) {
+        return Err(what);
     }
 
     let truncated = is_cut_short(bytes.len());
     // `not_text` has checked it is UTF-8.
-    let text = std::str::from_utf8(&bytes).unwrap_or_default();
+    let text = std::str::from_utf8(bytes).unwrap_or_default();
     let content = if truncated { within_limit(text) } else { text }.to_owned();
 
     let truncated_at_bytes = truncated.then_some(content.len());
-    json_result(&ReadOutput {
+    Ok(ReadOutput {
         path: path.to_owned(),
         content,
         truncated_at_bytes,
-        version: (!truncated).then(|| blob.to_string()),
+        version: blob.to_string(),
     })
 }
 
@@ -2282,6 +2293,23 @@ mod tests {
         assert!(check_read_whole("long.md", &[b'a'; MAX_NOTE_BYTES]).is_ok());
         let refused = check_read_whole("long.md", &[b'a'; MAX_NOTE_BYTES + 1]).unwrap_err();
         assert!(refused.contains("cannot have been read whole"), "{refused}");
+    }
+
+    /// The task and event tools need a version for every note the web app can change, a note
+    /// longer than read_note returns too, where they change what it says of a task or an event:
+    /// no other tool gives one for a note with no task and no event listed. That it is given is
+    /// no sign the note was read whole, which update_note and a task's `body` are refused for.
+    #[test]
+    fn a_note_cut_short_gives_its_version_with_what_was_read() {
+        let blob = git2::Oid::from_str("ce013625030ba8dba906f756967f9e9ca394464a").unwrap();
+        let long = "a".repeat(MAX_NOTE_BYTES + 10);
+        let read = serde_json::to_value(read_of("long.md", blob, long.as_bytes()).unwrap()).unwrap();
+        assert_eq!(read["truncated_at_bytes"], MAX_NOTE_BYTES);
+        assert_eq!(read["version"], blob.to_string());
+        assert_eq!(version_tag(read["version"].as_str()).as_deref(), Some("\"ce013625030ba8dba906f756967f9e9ca394464a\""));
+        let whole = serde_json::to_value(read_of("short.md", blob, b"# Short\n").unwrap()).unwrap();
+        assert_eq!(whole, serde_json::json!({ "path": "short.md", "content": "# Short\n", "version": blob.to_string() }));
+        assert!(read_of("photo.png", blob, b"short enough").unwrap_err().contains("image/png"));
     }
 
     /// read_note returns nothing of these, so text sent back for one replaces a file unseen.

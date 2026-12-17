@@ -792,11 +792,12 @@ impl Mory {
         name = "read_note",
         description = "Read one note's Markdown source, YAML frontmatter included, by the \
                        exact repository path a search result reported.\n\n`version` names \
-                       what was read, for update_note to replace that and nothing newer. A file \
-                       over 256 KiB \
+                       what was read, for update_note to replace that and nothing newer, and for \
+                       the task and event tools to check what they change. A file over 256 KiB \
                        is cut there, at a character boundary, and `truncated_at_bytes` says how \
                        much was returned; search_notes in `grep` mode still finds text in the \
-                       rest. One cut so carries no version, as update_note does not replace it.",
+                       rest. One cut so still gives its version, for the task and event tools, \
+                       which change only what they are given; update_note does not replace it.",
         annotations(title = "Read a note", read_only_hint = true, open_world_hint = false)
     )]
     pub async fn read_note(

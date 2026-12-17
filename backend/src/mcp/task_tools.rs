@@ -382,7 +382,7 @@ pub async fn update_task(
 /// as update_note refuses to replace such a note (`check_read_whole`): a body replaces everything
 /// under the title with what was sent back of what was read, so the rest, which no model can have
 /// read, would go unseen. Naming a version does not show a note was read whole: read_note gives
-/// none for such a note, but list_tasks gives every task's, from the listing.
+/// one for a note it cuts short too, and list_tasks gives every task's, from the listing.
 fn check_body_read_whole(path: &str, text: &str, args: &UpdateTaskArgs) -> Result<(), String> {
     let len = text.len();
     if args.body.is_none() || !super::tools::is_cut_short(len) {
@@ -1448,9 +1448,9 @@ mod tests {
         assert!(check(&moved, &empty_update(), Some(&other)).unwrap_err().contains("changed since"));
     }
 
-    /// read_note hands over no more than `MAX_NOTE_BYTES` of a note and no version with it, but
-    /// list_tasks gives the version of every task: a body made of what was read of a longer one
-    /// would delete the rest, unseen, whichever version it named.
+    /// read_note hands over no more than `MAX_NOTE_BYTES` of a note, with its version all the
+    /// same, and list_tasks gives the version of every task: a body made of what was read of a
+    /// longer one would delete the rest, unseen, whichever version it named.
     #[test]
     fn a_body_is_refused_for_a_note_read_note_does_not_return_whole() {
         use super::super::tools::MAX_NOTE_BYTES;
