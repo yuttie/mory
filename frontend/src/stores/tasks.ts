@@ -313,12 +313,13 @@ export const useTasksStore = defineStore('tasks', () => {
     // a change elsewhere to anything else is no bar. Taken when the view drew the task rather than
     // when the change is sent, since the listing can be taken again in between -- whenever the
     // window comes back to the view, while a drop's fields are filled in -- and hold a change the
-    // reader has not seen. None from a listing too old to carry one, and the change is then of the
-    // note as it stands. moried replaces the status and nothing else, and commits nothing for a
-    // note that already says so.
+    // reader has not seen. A listing too old to carry one names none, and the change is refused as
+    // one of a task changed since, as the editor's of a note read without a version is, rather than
+    // made unchecked: the listing taken again carries one. moried replaces the status and nothing
+    // else, and commits nothing for a note that already says so.
     async function setStatus(path: string, status: Status, version: string | undefined): Promise<void> {
         try {
-            await files.changeTask(path, version, { status: withoutBlanks(status) });
+            await files.changeTask(path, version ?? 'absent', { status: withoutBlanks(status) });
         }
         catch (error) {
             throw await refusedAsListed(error, 'Its status');
@@ -337,7 +338,7 @@ export const useTasksStore = defineStore('tasks', () => {
     // shorter than it was thought.
     async function setEstimate(path: string, estimate: string, version: string | undefined): Promise<void> {
         try {
-            await files.changeTask(path, version, { estimate });
+            await files.changeTask(path, version ?? 'absent', { estimate });
         }
         catch (error) {
             throw await refusedAsListed(error, 'Its estimate');

@@ -311,7 +311,7 @@ describe('the derived forest', () => {
         ]);
         expect(titles(store.tree)).toEqual(['Newer', 'Older']);
 
-        await store.setStatus(`.tasks/${uuid(1)}.md`, { kind: 'in_progress' }, undefined);
+        await store.setStatus(`.tasks/${uuid(1)}.md`, { kind: 'in_progress' }, '"drawn"');
 
         expect(titles(store.tree)).toEqual(['Older', 'Newer']);
     });
@@ -672,7 +672,7 @@ describe('setStatus', () => {
         const path = `.tasks/${uuid(3)}.md`;
         repo.lag(2);
 
-        await store.setStatus(path, { kind: 'in_progress' }, undefined);
+        await store.setStatus(path, { kind: 'in_progress' }, '"drawn"');
 
         expect(store.node(uuid(3))?.metadata?.task?.status?.kind).toBe('in_progress');
     });
@@ -683,15 +683,28 @@ describe('setStatus', () => {
         apiMocks.changeTask.mockResolvedValueOnce({ commit: null, task: { path, version: '"v"', content: '' } });
         const syncs = apiMocks.getEntries.mock.calls.length;
 
-        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' }, undefined);
+        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' }, '"drawn"');
 
         expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
+    });
+
+    // The view names the version it drew: a task drawn from a listing too old to carry one is
+    // named so that moried refuses the change as one of a task changed since, rather than
+    // making it unchecked.
+    it('names a version for a task drawn without one, which moried refuses', async () => {
+        const { store } = await storeWith(sample);
+        const path = `.tasks/${uuid(3)}.md`;
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 412 } });
+
+        await expect(store.setStatus(path, { kind: 'in_progress' }, undefined)).rejects.toThrow('changed elsewhere');
+
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, 'absent', { status: { kind: 'in_progress' } });
     });
 
     it('says why moried refused', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: '`blocked` needs blocked_by: what is blocking it.' } });
-        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: '' }, undefined)).rejects.toThrow('needs blocked_by');
+        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: '' }, '"drawn"')).rejects.toThrow('needs blocked_by');
     });
 });
 
@@ -711,7 +724,7 @@ describe('setEstimate', () => {
     it('says why moried refused', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'estimate must be hours and minutes, such as 3h, 90m or 1h 30m.' } });
-        await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, 'soon', undefined)).rejects.toThrow('estimate must be');
+        await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, 'soon', '"drawn"')).rejects.toThrow('estimate must be');
     });
 });
 
