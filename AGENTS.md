@@ -244,7 +244,10 @@ task editor names `absent` for such a task, which moried refuses. A deletion nam
 the file -- `delete_note` and `delete_task` given the `version` `read_note` gave, the task editor
 with the task it shows, the settings with the prompt they hold -- and `commit_delete` and
 `commit_task_delete` leave a file at another version (`models::Stale`, a 412); a deletion from a
-listing, as the Files view makes one, names none and removes what is there. `update_note` also refuses a file `read_note` does
+listing, as the Files view makes one, names none and removes what is there. Every door that reads
+a version, the tools', the web API's and `If-None-Match`, reads it one way
+(`models::version_named`): a version names its blob however it is spelt, quoted or bare, marked
+weak by a proxy or not, in either case. `update_note` also refuses a file `read_note` does
 not return whole -- one longer than it returns (`MAX_NOTE_BYTES`), an image, or text not in UTF-8:
 a model cannot have read that one whole, so what it sent back would delete the rest. It and
 `create_note` also refuse a `.mory/calendars.yaml` holding a value moried or the web app leaves
