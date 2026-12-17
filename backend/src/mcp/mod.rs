@@ -536,7 +536,8 @@ impl Mory {
                        is how a task is made: create_note checks none of this.\n\nUrgency and \
                        progress are worked out from these and cannot be \
                        set. To put it on a day's plan, use plan_task. The result echoes the \
-                       whole file back so the defaults are visible.",
+                       whole file back so the defaults are visible, with its `version` for the \
+                       first change of it to name.",
         annotations(title = "Create a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]
@@ -574,7 +575,8 @@ impl Mory {
                        `done` and `canceled` default their timestamp to now. Setting the status \
                        a task already has changes only the keys given and keeps the rest; to \
                        take an optional one off -- contact, expected_by, follow_up_at, \
-                       review_at, completion_note -- give it empty.",
+                       review_at, completion_note -- give it empty. The result gives the \
+                       `version` the task now has, for the next change of it to name.",
         annotations(title = "Update a task", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -597,7 +599,8 @@ impl Mory {
                        ones are given, so completing it again with nothing new is refused, and \
                        nothing is committed. A parent's progress follows from it. It needs the \
                        `version` read_note or list_tasks gave for the task: one whose status \
-                       changed since is left as it is, and the change refused.",
+                       changed since is left as it is, and the change refused. The result \
+                       gives the `version` the task now has.",
         annotations(title = "Complete a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -618,7 +621,8 @@ impl Mory {
                        schema requires a reason, which is the point: a cancelled task with no \
                        reason is indistinguishable later from one that was forgotten. It needs \
                        the `version` read_note or list_tasks gave for the task: one whose status \
-                       changed since is left as it is, and the change refused.",
+                       changed since is left as it is, and the change refused. The result \
+                       gives the `version` the task now has.",
         annotations(title = "Cancel a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -648,7 +652,8 @@ impl Mory {
                        (`-1h`) or times on its day (`09:00`, `-1d 18:00`). It needs the \
                        `version` read_note or list_tasks gave for the task: one where a date this \
                        call sets or clears changed since, or any of its alarms where the call \
-                       sets or clears some, is left as it is, and the change refused.",
+                       sets or clears some, is left as it is, and the change refused. The \
+                       result gives the `version` the task now has.",
         annotations(title = "Set a task's dates", read_only_hint = false,
                     destructive_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
@@ -1000,9 +1005,9 @@ ordinal: `3wed` is the third Wednesday of the month.
 
 Start with search_notes to find a path, then read_note to read it. read_note gives the note's \
 `version` with it, which update_note and the task tools ask for, and list_tasks gives each task's, \
-which the task tools take for a change made of what it listed: a note changed since you read it \
-is not replaced, nor a task's field changed since that a task tool sets, so read it again and make \
-your change to what it holds now. To ask what is on, use \
+which the task tools take for a change made of what it listed, as they take the one each of them \
+answers with: a note changed since you read it is not replaced, nor a task's field changed since \
+that a task tool sets, so read it again and make your change to what it holds now. To ask what is on, use \
 list_agenda: it lists the notes' events, the subscribed calendars' and the tasks' dates together, \
 as the calendar shows them.";
 
