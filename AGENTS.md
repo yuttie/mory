@@ -418,8 +418,10 @@ by key, since what one of its keys means hangs on the rest: an exclusion on the 
 an occurrence added on the order of the list. A model names the version `read_note` gave, or the one
 `list_events` gives each event for a change made of what it listed. As with a task, a change the
 note already says all of writes nothing whatever version it names, and each answers with the
-version it left. An add says all of its event, as it makes one, so an event of its name made since
-with more to it is not taken for the add made again, but refused as a change since.
+version it left. A change made again with the version it was made of finds the event as it left it
+(`event_tools::says_already`), an occurrence it added or took away included, which adding or taking
+away again would be refused for. An add says all of its event, as it makes one, so an event of its
+name made since with more to it is not taken for the add made again, but refused as a change since.
 
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask
