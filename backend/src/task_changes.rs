@@ -443,7 +443,27 @@ mod tests {
         let change = |json: serde_json::Value| serde_json::from_value::<crate::v2::TaskChange>(json);
         let unnamed = change(serde_json::json!({"path": ".tasks/t.md", "change": {"estimate": "1h"}}));
         assert!(unnamed.unwrap_err().to_string().contains("`version`"));
+        assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": null, "change": {"estimate": "1h"}})).is_err());
         assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": "\"0\"", "change": {"estimate": "1h"}})).is_ok());
+    }
+
+    /// What a refusal says is what the reader can do about it, so the checks come in an order: no
+    /// note at the path before any version, a note that cannot hold a task before its version, and
+    /// a version moved on from before a value refused, since the reader shown the note as it is now
+    /// may not ask for that value again.
+    #[test]
+    fn a_change_is_refused_for_the_first_thing_in_its_way() {
+        let path = ".tasks/00000001-0000-4000-8000-000000000000.md";
+        let found = |bytes: &[u8]| Some((git2::Oid::hash_object(git2::ObjectType::Blob, bytes).unwrap(), bytes.to_vec()));
+        let at = |bytes: &[u8]| format!("\"{}\"", git2::Oid::hash_object(git2::ObjectType::Blob, bytes).unwrap());
+        let blocked = body(serde_json::json!({"status": {"kind": "blocked"}}));
+        let note = b"# T\n";
+
+        assert!(matches!(edit(path, None, "absent", &|_| None, &blocked), Err(Refusal::Missing)));
+        let latin1 = b"# Caf\xe9\n";
+        assert!(matches!(edit(path, found(latin1), "absent", &|_| None, &blocked), Err(Refusal::Refused(why)) if why.contains("not UTF-8")));
+        assert!(matches!(edit(path, found(note), "absent", &|_| None, &blocked), Err(Refusal::Stale)));
+        assert!(matches!(edit(path, found(note), &at(note), &|_| None, &blocked), Err(Refusal::Refused(why)) if why.contains("needs blocked_by")));
     }
 
     #[test]
