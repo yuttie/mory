@@ -999,9 +999,10 @@ Write new ones with the offset.
 ordinal: `3wed` is the third Wednesday of the month.
 
 Start with search_notes to find a path, then read_note to read it. read_note gives the note's \
-`version` with it, and list_tasks each task's, which update_note and the task tools ask for: a \
-note changed since you read it is not replaced, nor a task's field changed since that a task tool \
-sets, so read it again and make your change to what it holds now. To ask what is on, use \
+`version` with it, which update_note and the task tools ask for, and list_tasks gives each task's, \
+which the task tools take for a change made of what it listed: a note changed since you read it \
+is not replaced, nor a task's field changed since that a task tool sets, so read it again and make \
+your change to what it holds now. To ask what is on, use \
 list_agenda: it lists the notes' events, the subscribed calendars' and the tasks' dates together, \
 as the calendar shows them.";
 
