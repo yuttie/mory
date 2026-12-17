@@ -453,7 +453,10 @@ impl Mory {
         description = "Delete a note and commit the deletion. Requires the notes:write \
                        scope.\n\nThe content stays in the Git history, so this is recoverable, \
                        but the note leaves the app. Ask before deleting anything you were not \
-                       explicitly told to delete.\n\nDo not delete a task with this: use \
+                       explicitly told to delete. If you read the note, pass the `version` \
+                       read_note gave: a note changed since, in the web app or by another tool, \
+                       is then left rather than deleted with a change nobody has seen.\n\nDo \
+                       not delete a task with this: use \
                        delete_task, which refuses one that still has subtasks. This deletes the \
                        file whatever is under it, which would leave a task's subtasks at the top \
                        of the tree with nothing to say what they were part of. It is for \
@@ -486,7 +489,9 @@ impl Mory {
                        cancelled, with complete_task or cancel_task, than deleted: it then \
                        stays as a record. The content stays in the Git history, so this is \
                        recoverable, but the task leaves the app. Ask before deleting anything \
-                       you were not explicitly told to delete.",
+                       you were not explicitly told to delete. If you read the task, pass the \
+                       `version` read_note gave: a task changed since is then left rather than \
+                       deleted with a change nobody has seen.",
         annotations(title = "Delete a task", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -543,8 +548,9 @@ impl Mory {
                        hand-formatting included: this, with set_task_dates for its dates and \
                        alarms, changes everything the web app's task editor does, so a task \
                        needs no update_note. title replaces the note's first `#` heading; body \
-                       replaces everything under it, whole, so read the note first; tags \
-                       replaces the list. Changing \
+                       replaces everything under it, whole, so read the note first and pass the \
+                       `version` read_note gave, and a body made of a note changed since is \
+                       refused; tags replaces the list. Changing \
                        status replaces the whole status block, so the keys the new one requires \
                        must come with it: `waiting` needs waiting_for, `blocked` needs \
                        blocked_by, `on_hold` needs hold_reason, `canceled` needs cancel_reason, \

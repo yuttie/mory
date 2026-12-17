@@ -738,6 +738,16 @@ describe('remove', () => {
         await expect(store.remove(`.tasks/${uuid(3)}.md`)).rejects.toBe(failure);
     });
 
+    // The editor deletes the task it shows, and a task saved since is another.
+    it('deletes only the version named, and says so where the task has changed', async () => {
+        const { store } = await storeWith(sample);
+        const path = `.tasks/${uuid(3)}.md`;
+        apiMocks.deleteTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 412 } });
+        await expect(store.remove(path, '"v1"')).rejects.toThrow('The task changed elsewhere since it was opened.');
+        expect(apiMocks.deleteTask).toHaveBeenLastCalledWith(path, '"v1"');
+        expect(store.allTasks.map((t) => t.title)).toContain('Alpha');
+    });
+
     // Its subtasks live in the directory it names, which deleting its file leaves behind: they
     // would be shown at the top of the tree, with nothing to say what they were part of. moried
     // is what refuses, for the web app as for `delete_task`.
@@ -783,7 +793,7 @@ describe('remove', () => {
 
         await refused;
         // Asked of the path the move left the task at, not of one it had not reached yet.
-        expect(apiMocks.deleteTask.mock.calls).toEqual([[moved]]);
+        expect(apiMocks.deleteTask.mock.calls).toEqual([[moved, undefined]]);
     });
 });
 

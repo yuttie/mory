@@ -266,9 +266,15 @@ export async function mockBackend(
         // A task deleted as moried deletes one: not while anything is in the directory named by
         // its UUID, where its subtasks are.
         if (path === '/api/v2/task-deletions' && request.method() === 'POST') {
-            const { path: task } = request.postDataJSON() as { path: string };
-            if (!files.has(task)) {
+            const { path: task, version } = request.postDataJSON() as { path: string; version?: string };
+            const current = files.get(task);
+            if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
+                return;
+            }
+            // Only the version named, where one is: a task saved since is left.
+            if (version !== undefined && version !== etagOf(current)) {
+                await route.fulfill({ status: 412, json: {} });
                 return;
             }
             const directory = `${task.slice(0, task.lastIndexOf('/'))}/${task.replace(/\.[^./]+$/, '').slice(-36)}/`;
@@ -338,10 +344,18 @@ export async function mockBackend(
             }
             // As moried answers: `true` once deleted, and 404 for a path HEAD does not hold.
             if (request.method() === 'DELETE') {
-                if (!files.delete(notePath)) {
+                const current = files.get(notePath);
+                if (current === undefined) {
                     await route.fulfill({ status: 404, json: {} });
                     return;
                 }
+                // Only the version the query names, where it names one.
+                const version = new URL(request.url()).searchParams.get('version');
+                if (version !== null && version !== etagOf(current)) {
+                    await route.fulfill({ status: 412, json: {} });
+                    return;
+                }
+                files.delete(notePath);
                 repository.deletes.push(notePath);
                 commit += 1;
                 await route.fulfill({ json: true });

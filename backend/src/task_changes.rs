@@ -81,6 +81,8 @@ impl TaskBody {
         Ok(UpdateTaskArgs {
             path: String::new(),
             message: String::new(),
+            // `change` holds the note to the version the web app names.
+            version: None,
             status: self.status.as_ref().map(|status| status.kind.clone()),
             waiting_for: status.waiting_for,
             expected_by: status.expected_by,

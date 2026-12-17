@@ -828,6 +828,26 @@ test('deletes no task that has subtasks', async ({ context, page }) => {
     await expect(title(page)).toHaveValue('Project');
 });
 
+// The editor deletes the task it shows. One completed through MCP, or edited on another device,
+// since it was opened holds a change its reader has not seen, and moried leaves it.
+test('deletes no task that has changed since it was opened', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+    await expect(title(page)).toHaveValue('Errand');
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Edited elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${ERRAND}.md`, note('Errand, with more to it')]);
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    // Named as the listing has it by then, which may have caught up with the change.
+    await expect(page.getByText(/Could not delete "Errand.*": The task changed elsewhere since it was opened\./)).toBeVisible();
+    expect(repository.deletes).toEqual([]);
+    await expect(title(page)).toHaveValue('Errand');
+});
+
 // Its list was of what lay under it, which went with it.
 test('deletes the selected task, and lists every task', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);

@@ -679,7 +679,8 @@ const taskDateRule = (key: 'available_from' | 'due_by' | 'deadline') => {
 // Emits
 const emit = defineEmits<{
     (e: 'save', value: Task): void;
-    (e: 'delete', path: string): void;
+    // With the version the form was read as, so that a task changed since is not deleted unseen.
+    (e: 'delete', path: string, version: string | undefined): void;
     (e: 'cancel'): void;
     (e: 'change-parent'): void;
     (e: 'add-subtask'): void;
@@ -1114,7 +1115,7 @@ function onDelete(): void {
     if (!isEdit.value) {
         return;
     }
-    emit('delete', props.taskPath);
+    emit('delete', props.taskPath, formEtag);
 }
 
 function onCancel(): void {
