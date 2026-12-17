@@ -379,7 +379,7 @@ export const useFilesStore = defineStore('files', () => {
 
     // Changes a task as moried changes one. What the listing holds of it is decided by the
     // backend, so the listing is invalidated rather than patched.
-    async function changeTask(path: string, version: string | undefined, change: TaskChange) {
+    async function changeTask(path: string, version: string, change: TaskChange) {
         const changed = await api.changeTask(path, version, change);
         if (changed.commit !== null) {
             invalidate();

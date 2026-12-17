@@ -184,6 +184,9 @@ export interface ListEntry2 {
   // What some reader does not take of the file's frontmatter, one sentence each: fences the
   // readers find in different places, and keys the listing leaves out. Absent when there is none.
   unread?: string[];
+  // The file's version, as the files API's ETag gives it, for a view changing what it lists to
+  // name. Absent from a listing taken from a moried too old to give it.
+  version?: string;
 }
 
 export function compareTags(a: string, b: string): number {
@@ -307,15 +310,16 @@ export interface TaskWritten {
 }
 
 // Changes a task as moried changes one for `update_task` and `set_task_dates`: the fields named,
-// in place. `version` is the note the change was made of, and moried answers 412 where the note
-// has moved on; without one the change is of the note as it stands. 409 says why a change was
-// refused. `commit` is null for a task that already said all of it.
+// in place. `version` is the note the change was made of, which moried requires, and it answers
+// 412 where what the change sets has moved on since, or where it holds no such version, as for
+// `absent`. 404 says there is no note at `path`, and 409 why a change was refused. `commit` is
+// null for a task that already said all of it.
 export async function changeTask(
     path: string,
-    version: string | undefined,
+    version: string,
     change: TaskChange,
 ): Promise<{ commit: string | null; task: TaskWritten }> {
-    const response = await getAxios().post('/v2/task-changes', { path, ...(version === undefined ? {} : { version }), change });
+    const response = await getAxios().post('/v2/task-changes', { path, version, change });
     return response.data;
 }
 

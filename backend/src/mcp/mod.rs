@@ -178,7 +178,11 @@ impl Mory {
                        a task by its path, so one without a `task:` block, or whose block holds \
                        no status, is listed too, with `task` as written (null where there is \
                        none); the web app draws it as Backlog, but a status filter matches only a \
-                       status the note writes.",
+                       status the note writes.\n\nEach result also gives the `version` the task \
+                       was listed at. A change made of what this list showed -- completing, \
+                       cancelling or rescheduling a task, or setting its status or estimate -- \
+                       passes it, as one made of read_note passes that version: the task \
+                       tools then refuse a change where what it sets has changed since.",
         annotations(title = "List tasks", read_only_hint = true, open_world_hint = false)
     )]
     pub async fn list_tasks(
@@ -532,7 +536,8 @@ impl Mory {
                        is how a task is made: create_note checks none of this.\n\nUrgency and \
                        progress are worked out from these and cannot be \
                        set. To put it on a day's plan, use plan_task. The result echoes the \
-                       whole file back so the defaults are visible.",
+                       whole file back so the defaults are visible, with its `version` for the \
+                       first change of it to name.",
         annotations(title = "Create a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]
@@ -554,10 +559,14 @@ impl Mory {
                        given changes, and the rest of the note is untouched, comments and \
                        hand-formatting included: this, with set_task_dates for its dates and \
                        alarms, changes everything the web app's task editor does, so a task \
-                       needs no update_note. title replaces the note's first `#` heading; body \
-                       replaces everything under it, whole, so read the note first and pass the \
-                       `version` read_note gave, and a body made of a note changed since is \
-                       refused; tags replaces the list. Changing \
+                       needs no update_note. It needs the `version` read_note or list_tasks \
+                       gave for the task, as the web app names the version it read or drew with \
+                       every change: what \
+                       this call sets is refused where it changed since, and a change since to \
+                       anything else is kept. title replaces the note's first `#` heading; body \
+                       replaces everything under it, whole, so read the note first, and a body \
+                       is refused where the text under the title changed since, or where the \
+                       note is longer than read_note returns; tags replaces the list. Changing \
                        status replaces the whole status block, so the keys the new one requires \
                        must come with it: `waiting` needs waiting_for, `blocked` needs \
                        blocked_by, `on_hold` needs hold_reason, `canceled` needs cancel_reason, \
@@ -566,7 +575,8 @@ impl Mory {
                        `done` and `canceled` default their timestamp to now. Setting the status \
                        a task already has changes only the keys given and keeps the rest; to \
                        take an optional one off -- contact, expected_by, follow_up_at, \
-                       review_at, completion_note -- give it empty.",
+                       review_at, completion_note -- give it empty. The result gives the \
+                       `version` the task now has, for the next change of it to name.",
         annotations(title = "Update a task", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -587,7 +597,10 @@ impl Mory {
                        the status to done with a completed_at of now unless one is given. A \
                        task already done keeps its completed_at and completion_note unless new \
                        ones are given, so completing it again with nothing new is refused, and \
-                       nothing is committed. A parent's progress follows from it.",
+                       nothing is committed. A parent's progress follows from it. It needs the \
+                       `version` read_note or list_tasks gave for the task: one whose status \
+                       changed since is left as it is, and the change refused. The result \
+                       gives the `version` the task now has.",
         annotations(title = "Complete a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -606,7 +619,10 @@ impl Mory {
         name = "cancel_task",
         description = "Cancel a task and commit it. Requires the notes:write scope.\n\nThe \
                        schema requires a reason, which is the point: a cancelled task with no \
-                       reason is indistinguishable later from one that was forgotten.",
+                       reason is indistinguishable later from one that was forgotten. It needs \
+                       the `version` read_note or list_tasks gave for the task: one whose status \
+                       changed since is left as it is, and the change refused. The result \
+                       gives the `version` the task now has.",
         annotations(title = "Cancel a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -633,7 +649,11 @@ impl Mory {
                        events as well as fields: list_agenda lists them with the rest of what is \
                        on, and list_events under `task_dates`. \
                        `due_by_alarms` and `deadline_alarms` say when each rings, as offsets \
-                       (`-1h`) or times on its day (`09:00`, `-1d 18:00`).",
+                       (`-1h`) or times on its day (`09:00`, `-1d 18:00`). It needs the \
+                       `version` read_note or list_tasks gave for the task: one where a date this \
+                       call sets or clears changed since, or any of its alarms where the call \
+                       sets or clears some, is left as it is, and the change refused. The \
+                       result gives the `version` the task now has.",
         annotations(title = "Set a task's dates", read_only_hint = false,
                     destructive_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
@@ -984,8 +1004,10 @@ Write new ones with the offset.
 ordinal: `3wed` is the third Wednesday of the month.
 
 Start with search_notes to find a path, then read_note to read it. read_note gives the note's \
-`version` with it, which update_note asks for: a note changed since you read it is not replaced, \
-so read it again and make your change to what it holds now. To ask what is on, use \
+`version` with it, which update_note and the task tools ask for, and list_tasks gives each task's, \
+which the task tools take for a change made of what it listed, as they take the one each of them \
+answers with: a note changed since you read it is not replaced, nor a task's field changed since \
+that a task tool sets, so read it again and make your change to what it holds now. To ask what is on, use \
 list_agenda: it lists the notes' events, the subscribed calendars' and the tasks' dates together, \
 as the calendar shows them.";
 
@@ -1066,6 +1088,36 @@ mod argument_tests {
             }
         }
         assert_eq!(refused, Vec::<String>::new());
+    }
+
+    /// A task changed in part names the version it was made of, as the web app's changes do, so
+    /// the schema asks for one as text; a new task, a move and a deletion name none, nor need to.
+    /// Left out or sent as null all the same, it reaches the tool, which says what to name, rather
+    /// than failing the call as arguments it cannot read.
+    #[test]
+    fn a_task_change_requires_the_version_it_was_made_of() {
+        let mut requiring = Vec::new();
+        for tool in Mory::tool_router().list_all() {
+            let schema = serde_json::Value::Object((*tool.input_schema).clone());
+            if schema["required"].as_array().is_some_and(|names| names.iter().any(|name| name == "version")) {
+                assert_eq!(schema["properties"]["version"]["type"], "string", "{}", tool.name);
+                requiring.push(tool.name.to_string());
+            }
+        }
+        requiring.sort();
+        assert_eq!(requiring, ["cancel_task", "complete_task", "set_task_dates", "update_note", "update_task"]);
+
+        for version in [serde_json::json!({}), serde_json::json!({"version": null})] {
+            let mut args = serde_json::json!({"path": "a.md", "message": "m", "cancel_reason": "r"});
+            args.as_object_mut().unwrap().extend(version.as_object().unwrap().clone());
+            let cancel: crate::mcp::task_tools::CancelTaskArgs = serde_json::from_value(args.clone()).unwrap();
+            assert_eq!(cancel.version, None);
+            args.as_object_mut().unwrap().remove("cancel_reason");
+            let complete: crate::mcp::task_tools::CompleteTaskArgs = serde_json::from_value(args.clone()).unwrap();
+            let update: crate::mcp::task_tools::UpdateTaskArgs = serde_json::from_value(args.clone()).unwrap();
+            let dates: crate::mcp::task_tools::SetTaskDatesArgs = serde_json::from_value(args).unwrap();
+            assert_eq!((complete.version, update.version, dates.version), (None, None, None));
+        }
     }
 
     #[test]

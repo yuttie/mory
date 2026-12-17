@@ -305,9 +305,11 @@ fn mcp_routes(oauth_state: oauth::OauthState) -> Router {
 /// a blob does, as well as when its columns do: 3 refilled the rows written before keys JSON cannot
 /// hold were left out of the listing one by one, 4 added whether a file is text, and 5 dated the
 /// rows again once `attribute_times` passed over bulk commits and moves, since a blob it had dated
-/// by one keeps that time otherwise, 6 recorded whether only bulk commits wrote a file, and 7
-/// recorded what some reader does not take of a file's frontmatter (`unread`).
-const ENTRY_SCHEMA_VERSION: i64 = 7;
+/// by one keeps that time otherwise, 6 recorded whether only bulk commits wrote a file, 7
+/// recorded what some reader does not take of a file's frontmatter (`unread`), and 8 listed each
+/// file's version, which the rows held already but a browser's copy of the listing does not until
+/// it is taken whole again.
+const ENTRY_SCHEMA_VERSION: i64 = 8;
 
 async fn init_cache_database(
     conn: &mut SqliteConnection,
@@ -3020,10 +3022,11 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     pub struct TaskChange {
         /// The task to change.
         pub path: String,
-        /// The version of the note the change was made of, as the files API's ETag gave it. Left
-        /// out for a change of whatever the note now holds, as a status set from a board is.
-        #[serde(default)]
-        pub version: Option<String>,
+        /// The version of the note the change was made of, as the files API's ETag or the
+        /// listing gave it: the change is made only while what it sets reads as it did there.
+        /// Required, as the task tools require one: a change of whatever the note holds by the
+        /// time it arrives would undo, unseen, what was changed there since the reader looked.
+        pub version: String,
         pub change: crate::task_changes::TaskBody,
     }
 
@@ -3054,7 +3057,7 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         Json(body): Json<TaskChange>,
     ) -> Response {
         tracing::debug!("v2::post_task_changes");
-        match crate::task_changes::change(&state, &body.path, body.version.as_deref(), &body.change).await {
+        match crate::task_changes::change(&state, &body.path, &body.version, &body.change).await {
             Ok((commit, written)) => Json(serde_json::json!({
                 "commit": commit.map(|commit| commit.to_string()),
                 "task": written,
@@ -3415,6 +3418,11 @@ mod models {
         /// out. Left out when there is nothing, as it is for nearly every file.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub unread: Vec<String>,
+        /// The file's version, as the files API's ETag gives it: its blob's ID. A view changing
+        /// what it lists rather than a note it read, such as a board moving a task, names this
+        /// one, so moried can tell what changed since the view was drawn.
+        #[serde(default)]
+        pub version: String,
     }
 
     #[cfg(test)]
@@ -3431,6 +3439,7 @@ mod models {
                 time: "2024-01-01T00:00:00+00:00".parse().expect("a valid time"),
                 binary: false,
                 unread: Vec::new(),
+                version: String::new(),
             }
         }
     }
@@ -3690,6 +3699,7 @@ mod models {
             binary: row.get("binary"),
             // Only this moried writes the column, and a row it cannot read has nothing to say.
             unread: serde_json::from_str(&row.get::<String, _>("unread")).unwrap_or_default(),
+            version: format!("\"{}\"", row.get::<String, _>("blob_id")),
         }
     }
 
@@ -4622,6 +4632,16 @@ mod models {
             let commit_id = commit_save(&self.repo.lock().unwrap(), path, content, message)?;
             self.nudge_cache().await;
             Ok(commit_id)
+        }
+
+        /// What a file held at `version`, as an ETag names one: the blob of that ID, which the
+        /// repository keeps once a commit has written it. `None` for a version naming no blob here.
+        pub fn content_at_version(&self, version: &str) -> Option<Vec<u8>> {
+            let id = version.strip_prefix("W/").unwrap_or(version).trim_matches('"');
+            let oid = Oid::from_str(id).ok()?;
+            let repo = self.repo.lock().unwrap();
+            let blob = repo.find_blob(oid).ok()?;
+            Some(blob.content().to_vec())
         }
 
         /// Refuse a stale plan edit while holding the same repository lock as its commit.

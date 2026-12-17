@@ -3,7 +3,7 @@ import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
 import { CREATED_AT, held } from './creation';
-import { type TaskBody, changed as changedTask, composed as composedTask, unreadChange, unreadCreation } from './task-changes';
+import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike, unreadChange, unreadCreation } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
 // VITE_APP_API_URL of its own: `playwright.config.ts` hands this value to the dev
@@ -58,9 +58,13 @@ export interface Repository {
 //
 // `zone` is the one moried reads a time without an offset in. Without it, moried answers as one
 // too old to say, and the app keeps to the browser's.
+//
+// `unversioned` lists the files as a moried too old to give each one's version does. It is read
+// at each listing, so a test can set it as the moried answering changes.
 export interface MockOptions {
     times?: Record<string, string>;
     zone?: string;
+    unversioned?: boolean;
 }
 
 // A repository of notes, listed with the metadata their frontmatter holds, so a write shows up in
@@ -74,7 +78,17 @@ export async function mockBackend(
     const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], taskChanges: [], taskCreations: [], deletes: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
-    const etagOf = (content: string) => `"${createHash('sha1').update(content).digest('hex')}"`;
+    // Every version handed out, by the ID it names, with what it named, as moried reads a version
+    // named from the blobs the repository keeps.
+    const versions = new Map<string, string>();
+    const etagOf = (content: string) => {
+        const id = createHash('sha1').update(content).digest('hex');
+        versions.set(id, content);
+        return `"${id}"`;
+    };
+    // What a change's version names, read as moried reads one (`content_at_version`): the ID, weak
+    // or strong, quoted or not, in either case.
+    const contentAt = (version: string) => versions.get(version.replace(/^W\//, '').replace(/^"+|"+$/g, '').toLowerCase());
 
     await signIn(context);
     await context.route(`${API_URL}**`, async (route) => {
@@ -95,6 +109,7 @@ export async function mockBackend(
                     metadata: document && document.errors.length === 0 ? document.toJSON() : null,
                     title: /^# (.*)$/m.exec(body)?.[1] ?? null,
                     time: options.times?.[notePath] ?? '2026-09-01T12:00:00+00:00',
+                    ...(options.unversioned ? {} : { version: etagOf(content) }),
                 };
             });
             await route.fulfill({ json: { kind: 'full', commit: commitId(), head: commitId(), entries } });
@@ -208,25 +223,31 @@ export async function mockBackend(
             await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
             return;
         }
-        // A task changed as moried changes one: only what is named, of the version named.
+        // A task changed as moried changes one: only what is named, of the note as it stands where
+        // what it names is as it was in the version named.
         if (path === '/api/v2/task-changes' && request.method() === 'POST') {
             const unread = unreadChange(request.postDataJSON());
             if (unread !== undefined) {
                 await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
                 return;
             }
-            const { path: task, version, change } = request.postDataJSON() as { path: string; version?: string; change: TaskBody };
+            const { path: task, version, change } = request.postDataJSON() as { path: string; version: string; change: TaskBody };
             const current = files.get(task);
             if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
                 return;
             }
-            if (version !== undefined && version !== etagOf(current)) {
+            // The note as it stands is one of the versions a change can name.
+            etagOf(current);
+            const madeOf = contentAt(version);
+            const content = changedTask(current, change);
+            // A change the note already says all of passes whatever version it names, as it writes
+            // nothing: one sent again finds its own change there.
+            if (content !== current && (madeOf === undefined || !readsAlike(madeOf, current, change))) {
                 await route.fulfill({ status: 412, json: {} });
                 return;
             }
             repository.taskChanges.push({ path: task, change });
-            const content = changedTask(current, change);
             if (content === current) {
                 await route.fulfill({ json: { commit: null, task: { path: task, version: etagOf(current), content } } });
                 return;

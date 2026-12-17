@@ -10,8 +10,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::mcp::task_tools::{
-    changed, create_tasks, task_path, CreateTaskArgs, Importance, NotCreated, SetTaskDatesArgs,
-    StatusGiven, UpdateTaskArgs,
+    changed, create_tasks, reads_alike, task_path, CreateTaskArgs, Importance, NotCreated,
+    SetTaskDatesArgs, StatusGiven, UpdateTaskArgs,
 };
 use crate::models::AppState;
 
@@ -111,6 +111,8 @@ impl TaskBody {
         SetTaskDatesArgs {
             path: String::new(),
             message: String::new(),
+            // `change` holds the note to the version the web app names.
+            version: None,
             available_from: self.available_from.clone(),
             due_by: self.due_by.clone(),
             deadline: self.deadline.clone(),
@@ -123,6 +125,11 @@ impl TaskBody {
     /// The note `text` as this leaves it: `changed`, of a status given whole.
     pub fn applied(&self, text: &str) -> Result<String, String> {
         changed(text, &self.update()?, Some(&self.dates()), StatusGiven::Whole)
+    }
+
+    /// Whether this means the same made of `now` as of `made_of`: `task_tools::reads_alike`.
+    fn reads_alike(&self, made_of: &str, now: &str) -> Result<bool, String> {
+        Ok(reads_alike(made_of, now, &self.update()?, Some(&self.dates())))
     }
 
     /// This as a new task at `path`, or at a path made for it.
@@ -180,7 +187,7 @@ fn version_of(content: &str) -> anyhow::Result<String> {
 pub enum Refusal {
     /// There is no note at the path.
     Missing,
-    /// The note is no longer the version the change was made of.
+    /// What the change sets is no longer what it was in the version the change was made of.
     Stale,
     /// What was asked for cannot be: why, in words for the reader.
     Refused(String),
@@ -189,10 +196,20 @@ pub enum Refusal {
 
 /// What `change` makes of the blob `found` at `path`: the version it was read at, its text, and
 /// the text `body` leaves, or why there is nothing to change.
+///
+/// A change named as made of `version` is made of the note as it stands, where that is another,
+/// only if what it sets reads the same in both (`reads_alike`), as `made_of` gives the one it was
+/// made of: a board moving a task, or an editor left open, is not refused over a change elsewhere
+/// to something else, which would leave the reader nothing to do but redo it, and a change
+/// elsewhere to what it sets is not undone unseen. A change the note already says all of passes
+/// whatever version it names, as it writes nothing: one sent again, as a request is whose answer
+/// was lost, finds its own change there rather than being refused as made of a note changed since,
+/// as `check_version` lets the same call to a task tool through.
 fn edit(
     path: &str,
     found: Option<(git2::Oid, Vec<u8>)>,
-    version: Option<&str>,
+    version: &str,
+    made_of: &dyn Fn(&str) -> Option<Vec<u8>>,
     body: &TaskBody,
 ) -> Result<(String, String, String), Refusal> {
     // As the tools hold one: in the task tree, and a note rather than any other file there.
@@ -201,36 +218,47 @@ fn edit(
         return Err(Refusal::Missing);
     };
     let read = format!("\"{oid}\"");
-    if version.is_some_and(|version| !crate::models::same_version(version, &read)) {
-        return Err(Refusal::Stale);
-    }
     let text = String::from_utf8(bytes)
         .map_err(|_| Refusal::Refused(format!("{path} is not UTF-8 text, so it holds no task to change.")))?;
-    let edited = body.applied(&text).map_err(Refusal::Refused)?;
+    let edited = body.applied(&text);
+    let says_it = matches!(&edited, Ok(edited) if *edited == text);
+    if !says_it && !crate::models::same_version(version, &read) {
+        let made_of = made_of(version).and_then(|bytes| String::from_utf8(bytes).ok()).ok_or(Refusal::Stale)?;
+        if !body.reads_alike(&made_of, &text).map_err(Refusal::Refused)? {
+            return Err(Refusal::Stale);
+        }
+    }
+    let edited = edited.map_err(Refusal::Refused)?;
     Ok((read, text, edited))
 }
 
-/// Changes the task at `path` as `body` asks, if it is still at `version`, or as it stands for
-/// `None`. The commit is `None` for a task that already says all of it.
+/// Changes the task at `path` as `body` asks, made of `version`. The commit is `None` for a task
+/// that already says all of it.
 pub async fn change(
     state: &AppState,
     path: &str,
-    version: Option<&str>,
+    version: &str,
     body: &TaskBody,
 ) -> Result<(Option<git2::Oid>, Written), Refusal> {
-    let (read, text, edited) = edit(path, crate::find_entry_blob(state, path).await, version, body)?;
-    if edited == text {
-        return Ok((None, Written { path: path.to_owned(), version: read, content: text }));
-    }
     let message = format!("Update {path}");
-    match state.save_note_checked(path, edited.as_bytes(), &message, &read).await {
-        Ok(Some(commit)) => {
-            let version = version_of(&edited).map_err(Refusal::Failed)?;
-            Ok((Some(commit), Written { path: path.to_owned(), version, content: edited }))
-        },
-        Ok(None) => Err(Refusal::Stale),
-        Err(error) => Err(Refusal::Failed(error)),
+    let made_of = |version: &str| state.content_at_version(version);
+    // The commit is checked against the note read, under the lock it is made under, and a note
+    // that moved on in between is read again and the change weighed against it once more.
+    for _ in 0..3 {
+        let (read, text, edited) = edit(path, crate::find_entry_blob(state, path).await, version, &made_of, body)?;
+        if edited == text {
+            return Ok((None, Written { path: path.to_owned(), version: read, content: text }));
+        }
+        match state.save_note_checked(path, edited.as_bytes(), &message, &read).await {
+            Ok(Some(commit)) => {
+                let version = version_of(&edited).map_err(Refusal::Failed)?;
+                return Ok((Some(commit), Written { path: path.to_owned(), version, content: edited }));
+            },
+            Ok(None) => continue,
+            Err(error) => return Err(Refusal::Failed(error)),
+        }
     }
+    Err(Refusal::Stale)
 }
 
 /// Makes the tasks `tasks` gives, each at its path, in one commit or not at all.
@@ -375,16 +403,97 @@ mod tests {
         let todo = body(serde_json::json!({"status": {"kind": "todo"}}));
         let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n".to_vec();
         let found = |bytes: &[u8]| Some((git2::Oid::hash_object(git2::ObjectType::Blob, bytes).unwrap(), bytes.to_vec()));
+        let at = |bytes: &[u8]| format!("\"{}\"", git2::Oid::hash_object(git2::ObjectType::Blob, bytes).unwrap());
         let uuid = "00000001-0000-4000-8000-000000000000";
         for path in [format!(".tasks/{uuid}.svg"), format!(".tasks/{uuid}")] {
-            let refused = edit(&path, found(&svg), None, &todo);
+            let refused = edit(&path, found(&svg), &at(&svg), &|_| None, &todo);
             assert!(matches!(&refused, Err(Refusal::Refused(why)) if why.contains("not a note")), "{path}: {refused:?}");
         }
-        assert!(matches!(edit("notes/a.md", found(b"# T\n"), None, &todo), Err(Refusal::Refused(_))));
-        let (_, _, edited) = edit(&format!(".tasks/{uuid}.md"), found(b"# T\n"), None, &todo).unwrap();
+        assert!(matches!(edit("notes/a.md", found(b"# T\n"), &at(b"# T\n"), &|_| None, &todo), Err(Refusal::Refused(_))));
+        let (_, _, edited) = edit(&format!(".tasks/{uuid}.md"), found(b"# T\n"), &at(b"# T\n"), &|_| None, &todo).unwrap();
         assert!(edited.contains("kind: todo"));
-        assert!(matches!(edit(&format!(".tasks/{uuid}.md"), None, None, &todo), Err(Refusal::Missing)));
-        assert!(matches!(edit(&format!(".tasks/{uuid}.md"), found(b"# T\n"), Some("\"0\""), &todo), Err(Refusal::Stale)));
+        assert!(matches!(edit(&format!(".tasks/{uuid}.md"), None, "\"0\"", &|_| None, &todo), Err(Refusal::Missing)));
+        assert!(matches!(edit(&format!(".tasks/{uuid}.md"), found(b"# T\n"), "\"0\"", &|_| None, &todo), Err(Refusal::Stale)));
+    }
+
+    /// A view left open, or a board drawn before a change elsewhere, names the version it holds: its
+    /// change is made of the note as it stands where what it sets is unchanged since, and refused
+    /// where that has changed, or where the version cannot be read.
+    #[test]
+    fn a_change_of_an_older_version_is_made_where_what_it_sets_is_unchanged() {
+        let path = ".tasks/00000001-0000-4000-8000-000000000000.md";
+        let read = "---\ntask:\n    status: {kind: todo}\n---\n\n# Report\n";
+        let now = read.replace("# Report", "# Final report");
+        let blob = |text: &str| git2::Oid::hash_object(git2::ObjectType::Blob, text.as_bytes()).unwrap();
+        let version = format!("\"{}\"", blob(read));
+        let made_of = |asked: &str| (asked == version).then(|| read.as_bytes().to_vec());
+        let found = || Some((blob(&now), now.as_bytes().to_vec()));
+
+        let done = body(serde_json::json!({"status": {"kind": "done", "completed_at": "2031-03-10"}}));
+        let (at, _, edited) = edit(path, found(), &version, &made_of, &done).unwrap();
+        assert_eq!(at, format!("\"{}\"", blob(&now)), "checked against the note it was made of");
+        assert_eq!(edited, now.replace(" {kind: todo}", "\n        kind: done\n        completed_at: 2031-03-10"));
+        let retitled = body(serde_json::json!({"title": "Draft"}));
+        assert!(matches!(edit(path, found(), &version, &made_of, &retitled), Err(Refusal::Stale)));
+        assert!(matches!(edit(path, found(), "\"0\"", &made_of, &done), Err(Refusal::Stale)));
+        // Named as it stands, a change is made whatever it sets.
+        let current = format!("W/\"{}\"", blob(&now));
+        assert!(edit(path, found(), &current, &|_| None, &retitled).is_ok());
+    }
+
+    /// The web app names a version with every change, as the task tools must name one: a change
+    /// naming none is not read, rather than made of whatever the note holds by the time it arrives.
+    #[test]
+    fn a_change_names_the_version_it_was_made_of() {
+        let change = |json: serde_json::Value| serde_json::from_value::<crate::v2::TaskChange>(json);
+        let unnamed = change(serde_json::json!({"path": ".tasks/t.md", "change": {"estimate": "1h"}}));
+        assert!(unnamed.unwrap_err().to_string().contains("`version`"));
+        assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": null, "change": {"estimate": "1h"}})).is_err());
+        assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": "\"0\"", "change": {"estimate": "1h"}})).is_ok());
+    }
+
+    /// A change sent again of the version it was first made of, as a request is whose answer was
+    /// lost, finds the note saying all of it: nothing is written, and it is not refused as made of
+    /// a note changed since, when what changed was its own doing. Another change of that version,
+    /// which the note does not already say, is still held to it.
+    #[test]
+    fn a_change_sent_again_finds_its_own_change() {
+        let path = ".tasks/00000001-0000-4000-8000-000000000000.md";
+        let before = "---\ntask:\n    status: {kind: todo}\n---\n\n# Report\n";
+        let blob = |text: &str| git2::Oid::hash_object(git2::ObjectType::Blob, text.as_bytes()).unwrap();
+        let found = |text: &str| Some((blob(text), text.as_bytes().to_vec()));
+        let version = format!("\"{}\"", blob(before));
+        let made_of = |asked: &str| (asked == version).then(|| before.as_bytes().to_vec());
+        let started = body(serde_json::json!({"status": {"kind": "in_progress"}}));
+
+        let (_, _, first) = edit(path, found(before), &version, &made_of, &started).unwrap();
+        let (at, text, again) = edit(path, found(&first), &version, &made_of, &started).unwrap();
+        assert_eq!((at, text), (format!("\"{}\"", blob(&first)), first.clone()));
+        assert_eq!(again, first, "nothing more to write");
+
+        let done = body(serde_json::json!({"status": {"kind": "done", "completed_at": "2031-03-10"}}));
+        assert!(matches!(edit(path, found(&first), &version, &made_of, &done), Err(Refusal::Stale)));
+        let estimated = body(serde_json::json!({"status": {"kind": "in_progress"}, "estimate": "2h"}));
+        assert!(matches!(edit(path, found(&first), &version, &made_of, &estimated), Err(Refusal::Stale)));
+    }
+
+    /// What a refusal says is what the reader can do about it, so the checks come in an order: no
+    /// note at the path before any version, a note that cannot hold a task before its version, and
+    /// a version moved on from before a value refused, since the reader shown the note as it is now
+    /// may not ask for that value again.
+    #[test]
+    fn a_change_is_refused_for_the_first_thing_in_its_way() {
+        let path = ".tasks/00000001-0000-4000-8000-000000000000.md";
+        let found = |bytes: &[u8]| Some((git2::Oid::hash_object(git2::ObjectType::Blob, bytes).unwrap(), bytes.to_vec()));
+        let at = |bytes: &[u8]| format!("\"{}\"", git2::Oid::hash_object(git2::ObjectType::Blob, bytes).unwrap());
+        let blocked = body(serde_json::json!({"status": {"kind": "blocked"}}));
+        let note = b"# T\n";
+
+        assert!(matches!(edit(path, None, "absent", &|_| None, &blocked), Err(Refusal::Missing)));
+        let latin1 = b"# Caf\xe9\n";
+        assert!(matches!(edit(path, found(latin1), "absent", &|_| None, &blocked), Err(Refusal::Refused(why)) if why.contains("not UTF-8")));
+        assert!(matches!(edit(path, found(note), "absent", &|_| None, &blocked), Err(Refusal::Stale)));
+        assert!(matches!(edit(path, found(note), &at(note), &|_| None, &blocked), Err(Refusal::Refused(why)) if why.contains("needs blocked_by")));
     }
 
     #[test]

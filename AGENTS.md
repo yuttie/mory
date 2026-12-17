@@ -380,8 +380,34 @@ brings a file into `.tasks/` from outside it (`task_moves::entering`); within it
 outside the convention is renamed into it to mend it. `update_note` still replaces a task whole,
 as the way to mend one the task tools refuse to edit, and the web app's note view still opens and
 saves one as text for the same reason. A body replaces what was under the title when the model read it, whole, as `update_note`
-replaces a note, so `update_task` takes one only with the `version` `read_note` gave, and
-refuses it for a note changed since.
+replaces a note, so `update_task` refuses one where the text under the title changed since the
+version it names, which for a body is the one `read_note` gave with the text; a change since to
+the title, or to anything else, is kept. It also refuses a body for a note longer than
+`read_note` returns, as `update_note` refuses to replace one (`check_body_read_whole`): `read_note`
+gives no version for such a note, but `list_tasks` does, so a version named is no sign the note was
+read whole.
+
+A task changed in part, rather than replaced, names the version it was made of and is checked for
+what it sets rather than for the whole note: where the note has moved on, the change is made of the
+note as it stands if what it sets -- its title, the text under it, `tags`, and each key under
+`task:` it names, a status whole -- reads the same in the version named as now
+(`task_tools::reads_alike`), and refused otherwise. A change elsewhere to something else is then
+neither undone nor in the way, and one to what the change sets is not undone unseen.
+`update_task`, `complete_task`, `cancel_task` and `set_task_dates` check a version so
+(`check_version`), as the web app's task changes are checked (`task_changes::edit`): the editor's,
+of the note it read, and a board's or the Plan view's, of the version the listing gave a task when
+the view drew it (`TaskNode.version`), as they change what they list rather than a note they read,
+and the listing may be taken again before a change is sent. Every change names one:
+`POST /v2/task-changes` reads none without it, and the tools refuse one that names none, since a
+change made of whatever the note holds by the time it arrives would undo, unseen, what was changed
+there since its reader looked. A model names the version `read_note` gave, or the one `list_tasks`
+gives each task from the same listing for a change made of what it listed; a view drawn from a
+listing too old to carry one names one no note has, and its change is refused as made of a note
+that changed. A change the note already says all of writes nothing and says so, whatever version
+it names, so a call or a save made again after its answer was lost is not told the task changed
+since. Each answers with the version it left, the web app's (`task_changes::Written`) and the task
+tools' alike, for the next change of the task to name. A deletion still names the whole file, as
+does `update_note`.
 
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask

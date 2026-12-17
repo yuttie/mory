@@ -17,7 +17,7 @@ use crate::tasks::{
 /// Notes are prose and nothing like this large, but the repository also holds images and the
 /// occasional generated file, and a tool must not be able to spend a whole context window by
 /// being pointed at one.
-const MAX_NOTE_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_NOTE_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SearchArgs {
@@ -186,7 +186,7 @@ fn not_text(path: &str, bytes: &[u8]) -> Option<String> {
 }
 
 /// Whether read_note hands over less than the whole of a file of `len` bytes.
-fn is_cut_short(len: usize) -> bool {
+pub(crate) fn is_cut_short(len: usize) -> bool {
     len > MAX_NOTE_BYTES
 }
 
@@ -393,6 +393,11 @@ struct TaskSummary {
     progress: Option<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
+    /// The version of the note the task was listed at, spelt as read_note gives one, for a change
+    /// made of what this listed to name, as a board in the web app names the version it drew a
+    /// task at (`TaskNode.version`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    version: String,
 }
 
 pub async fn task_settings(state: &AppState) -> Result<(crate::urgency::Settings, Vec<String>), ErrorData> {
@@ -499,6 +504,7 @@ fn task_summaries(
                 urgency,
                 progress,
                 tags,
+                version: entry.version.trim_matches('"').to_owned(),
             },
         ));
     }
@@ -1236,19 +1242,67 @@ pub async fn write_note(
     message: &str,
     expected: &str,
 ) -> Result<CallToolResult, ErrorData> {
-    match state.save_note_checked(path, content.as_bytes(), message, expected).await {
-        Ok(Some(commit)) => json_result(&WriteOutput {
+    match save_checked(state, path, content, message, expected).await {
+        Ok(commit) => json_result(&WriteOutput {
             path: path.to_owned(),
             commit: commit.to_string(),
             message: message.to_owned(),
         }),
-        Ok(None) => Ok(tool_error(format!(
+        Err(refused) => Ok(refused),
+    }
+}
+
+/// What a task tool's change answers with: a `WriteOutput`, and the version of the note it left,
+/// for the next change of the task to name, as the web app's task changes answer with theirs
+/// (`task_changes::Written`). The text is left out: a task tool changes only what it names, and
+/// `read_note` gives the rest, with the version `update_note` takes.
+#[derive(Debug, Serialize)]
+pub struct TaskWritten {
+    #[serde(flatten)]
+    pub written: WriteOutput,
+    /// The note's version after the change, spelt as `read_note` gives one.
+    pub version: String,
+}
+
+/// `write_note` for a task tool's change, answering with the version it left (`TaskWritten`).
+pub async fn write_task(
+    state: &AppState,
+    path: &str,
+    content: &str,
+    message: &str,
+    expected: &str,
+) -> Result<CallToolResult, ErrorData> {
+    match save_checked(state, path, content, message, expected).await {
+        Ok(commit) => {
+            let (version, _) = state.written(commit, path)
+                .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+            json_result(&TaskWritten {
+                written: WriteOutput { path: path.to_owned(), commit: commit.to_string(), message: message.to_owned() },
+                version: version.to_string(),
+            })
+        },
+        Err(refused) => Ok(refused),
+    }
+}
+
+/// Commits `content` at `path` only while it is still the blob `expected` names, or the answer
+/// saying why nothing was committed.
+async fn save_checked(
+    state: &AppState,
+    path: &str,
+    content: &str,
+    message: &str,
+    expected: &str,
+) -> Result<git2::Oid, CallToolResult> {
+    match state.save_note_checked(path, content.as_bytes(), message, expected).await {
+        Ok(Some(commit)) => Ok(commit),
+        Ok(None) => Err(tool_error(format!(
             "{path:?} changed while this edit was being made, so nothing was committed. Make the \
              call again to apply it to the note as it is now.",
         ))),
         Err(e) => {
             tracing::error!("MCP could not write {}: {:?}", path, e);
-            Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
+            Err(tool_error(format!("{path:?} could not be written: {e:#}")))
         },
     }
 }
@@ -1477,9 +1531,15 @@ pub struct DeleteNoteArgs {
 }
 
 /// A `version` as a tool is given one, spelt as the ETag the checked writes compare: the blob's
-/// ID in quotes, whether or not it came with them.
+/// ID in quotes, in the lower case Git writes it in, whether or not it came with them, and with
+/// no weak mark, which names the same blob (`models::same_version`). Spelt otherwise, the version
+/// a note is at would be refused as one it has changed since.
 pub fn version_tag(version: Option<&str>) -> Option<String> {
-    version.map(|version| format!("\"{}\"", version.trim().trim_matches('"')))
+    version.map(|version| {
+        let id = version.trim();
+        let id = id.strip_prefix("W/").unwrap_or(id).trim_matches('"');
+        format!("\"{}\"", id.to_ascii_lowercase())
+    })
 }
 
 pub async fn delete_note(
@@ -1702,6 +1762,25 @@ mod tests {
         }
     }
 
+    /// A version names a blob by its ID, so it is the same version however it is given: in
+    /// quotes or not, marked weak as a proxy marks an ETag it compressed, or in capitals, which a
+    /// hexadecimal ID reads alike.
+    #[test]
+    fn a_version_names_its_blob_however_it_is_spelt() {
+        let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
+        for given in [
+            blob.to_owned(),
+            format!("\"{blob}\""),
+            format!(" {blob}\n"),
+            format!("W/\"{blob}\""),
+            format!("W/{blob}"),
+            blob.to_ascii_uppercase(),
+        ] {
+            assert_eq!(version_tag(Some(&given)), Some(format!("\"{blob}\"")), "{given:?}");
+        }
+        assert_eq!(version_tag(None), None);
+    }
+
     /// A write answers with the version of what it wrote, and with the text only where that is
     /// not the text it was sent.
     #[test]
@@ -1720,6 +1799,23 @@ mod tests {
         let other = answer("hello\n", stamped);
         assert_eq!(other["version"], blob(stamped).to_string());
         assert_eq!(other["content"], stamped);
+    }
+
+    /// A task tool's change answers with the version it left beside what any write answers with,
+    /// spelt as read_note spells one, for the next change of the task to name.
+    #[test]
+    fn a_task_change_names_the_version_it_left() {
+        let answer = serde_json::to_value(TaskWritten {
+            written: WriteOutput { path: "t.md".to_owned(), commit: "c0".to_owned(), message: "Done".to_owned() },
+            version: "ce013625030ba8dba906f756967f9e9ca394464a".to_owned(),
+        }).unwrap();
+        assert_eq!(answer, serde_json::json!({
+            "path": "t.md",
+            "commit": "c0",
+            "message": "Done",
+            "version": "ce013625030ba8dba906f756967f9e9ca394464a",
+        }));
+        assert_eq!(version_tag(answer["version"].as_str()).as_deref(), Some("\"ce013625030ba8dba906f756967f9e9ca394464a\""));
     }
 
     fn yaml(text: &str) -> serde_yaml::Value {
@@ -1921,6 +2017,23 @@ mod tests {
         ]);
         assert_eq!(listed(Some("backlog")), vec![]);
         assert_eq!(listed(Some("todo")).len(), 1);
+    }
+
+    /// A task is listed with the version the listing gave it, spelt as read_note spells one, so a
+    /// change made of what list_tasks showed can name it.
+    #[test]
+    fn list_tasks_names_the_version_each_task_was_listed_at() {
+        let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
+        let entries = vec![crate::models::ListEntry {
+            version: format!("\"{blob}\""),
+            ..listed(TASK_A, "task: {status: {kind: todo}}")
+        }];
+        let args = ListTasksArgs { status: None, tag: None, limit: None, offset: None };
+        let now = chrono::DateTime::parse_from_rfc3339("2026-10-04T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        let summaries = task_summaries(&entries, &args, &crate::urgency::Settings::default(), now, chrono_tz::Asia::Tokyo);
+        let summary = serde_json::to_value(&summaries[0].1).unwrap();
+        assert_eq!(summary["version"], blob);
+        assert_eq!(super::version_tag(summary["version"].as_str()).as_deref(), Some(entries[0].version.as_str()));
     }
 
     const TASK_A: &str = ".tasks/6f1c2c1e-2b1a-4d6e-9f3a-1b2c3d4e5f60.md";
