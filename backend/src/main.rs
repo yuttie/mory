@@ -3024,9 +3024,9 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         pub path: String,
         /// The version of the note the change was made of, as the files API's ETag or the
         /// listing gave it: the change is made only while what it sets reads as it did there.
-        /// Left out for a change of whatever the note now holds.
-        #[serde(default)]
-        pub version: Option<String>,
+        /// Required, as the task tools require one: a change of whatever the note holds by the
+        /// time it arrives would undo, unseen, what was changed there since the reader looked.
+        pub version: String,
         pub change: crate::task_changes::TaskBody,
     }
 
@@ -3057,7 +3057,7 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         Json(body): Json<TaskChange>,
     ) -> Response {
         tracing::debug!("v2::post_task_changes");
-        match crate::task_changes::change(&state, &body.path, body.version.as_deref(), &body.change).await {
+        match crate::task_changes::change(&state, &body.path, &body.version, &body.change).await {
             Ok((commit, written)) => Json(serde_json::json!({
                 "commit": commit.map(|commit| commit.to_string()),
                 "task": written,

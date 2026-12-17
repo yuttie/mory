@@ -310,9 +310,9 @@ export interface TaskWritten {
 }
 
 // Changes a task as moried changes one for `update_task` and `set_task_dates`: the fields named,
-// in place. `version` is the note the change was made of, and moried answers 412 where what the
-// change sets has moved on since. 409 says why a change was refused. `commit` is null for a task
-// that already said all of it.
+// in place. `version` is the note the change was made of, which moried requires, and it answers
+// 412 where what the change sets has moved on since. 409 says why a change was refused. `commit`
+// is null for a task that already said all of it.
 export async function changeTask(
     path: string,
     version: string,

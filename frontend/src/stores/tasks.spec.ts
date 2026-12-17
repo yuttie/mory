@@ -688,9 +688,9 @@ describe('setStatus', () => {
         expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
 
-    // The view names the version it drew: a task drawn from a listing too old to carry one is
-    // named so that moried refuses the change as one of a task changed since, rather than
-    // making it unchecked.
+    // moried requires a version, and the view names the one it drew: a task drawn from a listing
+    // too old to carry one is named so that moried refuses the change as one of a task changed
+    // since, rather than making it unchecked.
     it('names a version for a task drawn without one, which moried refuses', async () => {
         const { store } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;

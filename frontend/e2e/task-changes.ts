@@ -49,6 +49,10 @@ function unknownInBody(body: TaskBody, where: string): string | undefined {
 // What moried would refuse to deserialize in the body of `POST /v2/task-changes` (`TaskChange` in
 // `backend/src/main.rs`), or `undefined` for one it reads.
 export function unreadChange(request: object): string | undefined {
+    // A change names the version it was made of: moried reads none of a change without one.
+    if (typeof (request as { version?: unknown }).version !== 'string') {
+        return 'request: missing field `version`';
+    }
     return unknownKey(request, ['path', 'version', 'change'], 'request')
         ?? unknownInBody((request as { change: TaskBody }).change, 'change');
 }
