@@ -413,7 +413,8 @@ fn check_version(
     (read, now): (&str, &str),
     made_of: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<(), String> {
-    let Some(version) = version_tag(version) else {
+    // A blank one names no version, rather than one the note has changed since.
+    let Some(version) = version_tag(version).filter(|version| version != "\"\"") else {
         return Err(format!(
             "{path:?} was not changed: name the `version` read_note or list_tasks gave for it, so \
              that a change made there since, in the web app or by another tool, is not undone \
@@ -1474,9 +1475,13 @@ mod tests {
         assert!(dated(serde_json::json!({"clear": ["due_by"]}), Some("moved")).is_err());
         assert!(dated(serde_json::json!({"due_by_alarms": ["-1d 09:00"]}), Some("moved")).is_ok());
         assert!(dated(serde_json::json!({"deadline": "2031-04-01"}), Some("moved")).is_ok());
-        // Naming none, a change is refused, as the web app names one with every change.
+        // Naming none, a change is refused, as the web app names one with every change, and a
+        // blank one names none: nothing has changed since it.
         assert!(dated(due(), None).unwrap_err().contains("`version`"));
-        assert!(status("done", "").is_err());
+        for blank in ["", "  ", "\"\""] {
+            let refused = status("done", blank).unwrap_err();
+            assert!(refused.contains("`version`") && !refused.contains("changed since"), "{blank:?}: {refused}");
+        }
     }
 
     #[test]
