@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
-import { API_URL, mockBackend } from './backend';
+import { API_URL, mockBackend, uuid } from './backend';
 
 // A file read without the version it was at -- the answer carried no ETag, which moried always
 // sends but whatever stands between may drop -- is never written unchecked: a save sent without a
@@ -118,3 +118,37 @@ test.describe('a note read without its version', () => {
     });
 });
 
+test.describe('a task opened without its version', () => {
+    test.use({ timezoneId: 'Asia/Tokyo' });
+
+    const TASK = uuid(3);
+    const TASK_PATH = `.tasks/${TASK}.md`;
+    const CONTENT = '---\ntask:\n  status:\n    kind: todo\n---\n\n# Errand\n';
+
+    // The editor's dialog, told apart from any other.
+    function dialog(page: Page): Locator {
+        return page.getByRole('dialog').filter({ has: page.locator('.task-editor-next') });
+    }
+
+    // Deleted without a version, moried would remove whatever the task holds by then: one completed
+    // through MCP since would go unseen. It names `absent`, which moried refuses, as for a save.
+    test('is not deleted, and its reader told why', async ({ context, page }) => {
+        await page.clock.setFixedTime(new Date('2026-10-04T03:00:00Z'));
+        const repository = await mockBackend(context, { [TASK_PATH]: CONTENT });
+        await readWithoutVersion(page, TASK_PATH, CONTENT);
+        const deletions: (string | null)[] = [];
+        page.on('request', (request) => {
+            if (request.url() === `${API_URL}v2/task-deletions`) {
+                deletions.push((request.postDataJSON() as { version?: string }).version ?? null);
+            }
+        });
+        await page.goto(`/tasks-next/_/descendants/status?task=${TASK}`);
+        await expect(dialog(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Errand');
+        await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+
+        await expect(page.getByText('Could not delete "Errand": The task was opened without the version it was read at, so this deletion could not be checked against it and was not made.')).toBeVisible();
+        expect(deletions).toEqual(['absent']);
+        expect(repository.deletes).toEqual([]);
+        await expect(dialog(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Errand');
+    });
+});

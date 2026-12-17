@@ -1382,7 +1382,7 @@ async function onTaskStatusChange(task: TaskNode, status: Status) {
     }
 }
 
-async function onEditedTaskDelete(path: string, version?: string) {
+async function onEditedTaskDelete(path: string, version: string) {
     const uuid = store.idByPath(path);
     if (!uuid) {
         return;
