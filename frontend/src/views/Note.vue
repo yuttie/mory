@@ -422,7 +422,6 @@
 </template>
 
 <script lang="ts" setup>
-import { withCreatedAt } from '@/time';
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 
 import {
@@ -1290,23 +1289,25 @@ function saveIfNeeded() {
 function save(expected: string): void {
     isSaving.value = true;
     const path = notePath.value;
-    let content = text.value;
+    const content = text.value;
     // The view reads another note in over this one once its reader agrees to leave, save or not:
     // whatever this save then comes to is of a note the view no longer holds, and its text, version
     // and address are not that note's to take.
     const read = latestRead;
-    void Promise.resolve().then(() => {
-        content = noteHasUpstream.value ? text.value : withCreatedAt(text.value);
-        text.value = content;
-        return files.writeChecked(path, content, expected);
-    }).then((written) => {
+    void files.writeNote(path, content, expected).then((written) => {
         if (read !== latestRead) {
             return;
         }
-        initialText.value = content;
+        // What moried wrote is not always what it was sent: it gives a new note its `created_at`,
+        // and puts back the one a note had. The editor takes that text, unless more was typed
+        // while the save ran: that is still to save, and the next save has the line put back.
+        if (text.value === content) {
+            text.value = written.content;
+        }
+        initialText.value = written.content;
         // moried says which version it left. One that did not would be a save that the next
         // could not be checked against, so that one is refused and the reader asked.
-        baseVersion = written ?? '';
+        baseVersion = written.version ?? '';
         noteHasUpstream.value = true;
         if (Object.hasOwn(route.query, 'mode')) {
             const newQuery = { ...route.query };
