@@ -802,7 +802,8 @@ pub async fn add_event(state: &AppState, args: EventArgs) -> Result<CallToolResu
     }
     let zone = crate::urgency::local_zone();
     let made_of = |version: &str| state.content_at_version(version);
-    let says_already = says_already(&text, &args, Asks::Whole, zone);
+    let read = text_at(args.version.as_deref(), &made_of);
+    let says_already = says_already(&text, read.as_deref(), &args, Asks::Whole, zone);
     if let Err(message) = check_version(&path, &args.name, args.version.as_deref(), (&expected, &text), says_already, &made_of) {
         return Ok(tool_error(message));
     }
@@ -822,7 +823,7 @@ pub async fn add_event(state: &AppState, args: EventArgs) -> Result<CallToolResu
              whole day, or a datetime carrying its offset.",
         ));
     }
-    apply_event(state, &path, (&text, &expected), &args, zone).await
+    apply_event(state, &path, (&text, &expected), &args, zone, false).await
 }
 
 pub async fn update_event(state: &AppState, args: EventArgs) -> Result<CallToolResult, ErrorData> {
@@ -839,7 +840,8 @@ pub async fn update_event(state: &AppState, args: EventArgs) -> Result<CallToolR
     }
     let zone = crate::urgency::local_zone();
     let made_of = |version: &str| state.content_at_version(version);
-    let says_already = says_already(&text, &args, Asks::Part, zone);
+    let read = text_at(args.version.as_deref(), &made_of);
+    let says_already = says_already(&text, read.as_deref(), &args, Asks::Part, zone);
     if let Err(message) = check_version(&path, &args.name, args.version.as_deref(), (&expected, &text), says_already, &made_of) {
         return Ok(tool_error(message));
     }
@@ -850,7 +852,7 @@ pub async fn update_event(state: &AppState, args: EventArgs) -> Result<CallToolR
             path, args.name,
         )));
     }
-    apply_event(state, &path, (&text, &expected), &args, zone).await
+    apply_event(state, &path, (&text, &expected), &args, zone, says_already).await
 }
 
 /// Whether a change of the event `name` may be made of the note at `version`, where `read` is the
@@ -903,23 +905,36 @@ enum Asks {
     Part,
 }
 
-/// Whether the note `text` already says all `args` asks of its event, which it then has.
+/// Whether the note `text` already says all `args` asks of its event, which it then has: where
+/// the call, made of `text` or of the note it was made of (`read`), leaves the event as `text` has
+/// it.
 ///
-/// An add says the whole event, so it is said only where the event is what the add makes of the
-/// note without it: one of that name made since with more to it, a rule or an alarm, is an event
-/// the call has not seen, and taking it for the add made again would tell the model the event is
-/// there as it gave it.
-fn says_already(text: &str, args: &EventArgs, asks: Asks, zone: Tz) -> bool {
+/// Made of `text`, a change of keys the note already has finds them. Made of `read`, a call made
+/// again after its answer was lost finds itself whatever it did: an occurrence it added is there,
+/// and one it took away is gone, so adding or taking it away again would be refused, and the
+/// event then reads otherwise than in `read`.
+///
+/// An add says the whole event, so it is made of the note without it: one of its name made since
+/// with more to it, a rule or an alarm, is an event the call has not seen, and taking it for the
+/// add made again would tell the model the event is there as it gave it.
+fn says_already(text: &str, read: Option<&str>, args: &EventArgs, asks: Asks, zone: Tz) -> bool {
     let Some(event) = event_in(text, &args.name) else {
         return false;
     };
-    match asks {
-        Asks::Part => edited_event(text, args, zone).is_ok_and(|edited| edited == text),
-        Asks::Whole => frontmatter::apply(text, &[Change::remove(&["events", &args.name])])
-            .ok()
-            .and_then(|without| edited_event(&without, args, zone).ok())
-            .is_some_and(|made| event_in(&made, &args.name).as_ref() == Some(&event)),
-    }
+    let leaves_it = |of: &str| {
+        let of = match asks {
+            Asks::Part => Some(of.to_owned()),
+            Asks::Whole => frontmatter::apply(of, &[Change::remove(&["events", &args.name])]).ok(),
+        };
+        of.and_then(|of| edited_event(&of, args, zone).ok())
+            .is_some_and(|made| event_in(&made, &args.name).as_ref() == Some(&event))
+    };
+    leaves_it(text) || read.is_some_and(leaves_it)
+}
+
+/// The note at the version a call names, where the repository holds one.
+fn text_at(version: Option<&str>, made_of: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<String> {
+    made_of(&version_tag(version)?).and_then(|bytes| String::from_utf8(bytes).ok())
 }
 
 async fn apply_event(
@@ -928,6 +943,7 @@ async fn apply_event(
     (text, expected): (&str, &str),
     args: &EventArgs,
     zone: Tz,
+    says_already: bool,
 ) -> Result<CallToolResult, ErrorData> {
     if let Some(category) = &args.category {
         let config = match crate::v2::read_calendar_config(state).await {
@@ -941,6 +957,9 @@ async fn apply_event(
         if let Err(message) = check_category(category, &config.category_ids()) {
             return Ok(tool_error(message));
         }
+    }
+    if says_already {
+        return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
     match edited_event(text, args, zone) {
         Ok(edited) if edited == text => {
@@ -1648,14 +1667,14 @@ mod tests {
         let note = "---\nevents:\n    Standup:\n        start: 2026-09-23\n        location: Room 4\n---\n";
         let zone = chrono_tz::Asia::Tokyo;
         assert_eq!(edit_and_check(note, serde_json::json!({ "location": "Room 4" })).as_deref(), Ok(note));
-        assert!(says_already(note, &event(serde_json::json!({ "location": "Room 4" })), Asks::Part, zone));
-        assert!(says_already(note, &event(serde_json::json!({ "start": "2026-09-23" })), Asks::Part, zone));
-        assert!(!says_already(note, &event(serde_json::json!({ "location": "Room 5" })), Asks::Part, zone));
-        assert!(!says_already(note, &event(serde_json::json!({ "location": "Room 4", "end": "+1h" })), Asks::Part, zone));
+        assert!(says_already(note, None, &event(serde_json::json!({ "location": "Room 4" })), Asks::Part, zone));
+        assert!(says_already(note, None, &event(serde_json::json!({ "start": "2026-09-23" })), Asks::Part, zone));
+        assert!(!says_already(note, None, &event(serde_json::json!({ "location": "Room 5" })), Asks::Part, zone));
+        assert!(!says_already(note, None, &event(serde_json::json!({ "location": "Room 4", "end": "+1h" })), Asks::Part, zone));
         // An event the note does not have is made by the change, never already said.
         let other = EventArgs { name: "Retro".into(), ..event(serde_json::json!({ "start": "2026-09-23" })) };
         for asks in [Asks::Part, Asks::Whole] {
-            assert!(!says_already(note, &other, asks, zone));
+            assert!(!says_already(note, None, &other, asks, zone));
         }
     }
 
@@ -1667,16 +1686,16 @@ mod tests {
         let zone = chrono_tz::Asia::Tokyo;
         let add = event(serde_json::json!({ "start": "2026-12-21 09:30:00+09:00", "location": "Room 4" }));
         let made = "---\nevents:\n    Standup:\n        start: 2026-12-21 09:30:00+09:00\n        location: Room 4\n---\n";
-        assert!(says_already(made, &add, Asks::Whole, zone));
+        assert!(says_already(made, None, &add, Asks::Whole, zone));
         // Beside another event, and respelt.
         let beside = "---\nevents:\n    Retro:\n        start: 2026-12-22\n    Standup: {location: Room 4, start: '2026-12-21 09:30:00+09:00'}\n---\n";
-        assert!(says_already(beside, &add, Asks::Whole, zone));
+        assert!(says_already(beside, None, &add, Asks::Whole, zone));
 
         // Made since in the web app as a weekly series: an update of those keys would change
         // nothing, but the add would have made a lone occurrence.
         let weekly = "---\nevents:\n    Standup:\n        start: 2026-12-21 09:30:00+09:00\n        location: Room 4\n        repeat:\n            freq: weekly\n---\n";
-        assert!(says_already(weekly, &add, Asks::Part, zone));
-        assert!(!says_already(weekly, &add, Asks::Whole, zone));
+        assert!(says_already(weekly, None, &add, Asks::Part, zone));
+        assert!(!says_already(weekly, None, &add, Asks::Whole, zone));
         let blob = |text: &str| format!("\"{}\"", git2::Oid::hash_object(git2::ObjectType::Blob, text.as_bytes()).unwrap());
         let read = "---\nevents:\n    Retro:\n        start: 2026-12-22\n---\n";
         let made_of = |version: &str| crate::models::same_version(&blob(read), version).then(|| read.as_bytes().to_vec());
@@ -1687,8 +1706,50 @@ mod tests {
         // An add of listed occurrences makes them in the order it gives them a place in.
         let listed = event(serde_json::json!({ "add_instances": [{ "start": "2026-12-22" }, { "start": "2026-12-29" }] }));
         let made = "---\nevents:\n    Standup:\n        instances:\n            - start: 2026-12-29\n            - start: 2026-12-22\n---\n";
-        assert!(says_already(made, &listed, Asks::Whole, zone));
+        assert!(says_already(made, None, &listed, Asks::Whole, zone));
         let more = "---\nevents:\n    Standup:\n        instances:\n            - start: 2027-01-05\n            - start: 2026-12-29\n            - start: 2026-12-22\n---\n";
-        assert!(!says_already(more, &listed, Asks::Whole, zone));
+        assert!(!says_already(more, None, &listed, Asks::Whole, zone));
+    }
+
+    /// A call made again after its answer was lost, with the version it was first made of, finds
+    /// itself whatever it did, an occurrence added or taken away included, which made again of
+    /// the note as it stands would be refused as already listed or as not listed: it is not told
+    /// the event changed since, when what changed it was the call itself.
+    #[test]
+    fn a_list_edit_made_again_finds_itself() {
+        let zone = chrono_tz::Asia::Tokyo;
+        let retro = |fields: serde_json::Value| EventArgs { name: "Retro".into(), ..event(fields) };
+        let read = "---\nevents:\n    Retro:\n        instances:\n            - start: 2026-12-29\n            - start: 2026-12-22\n---\n";
+        let blob = |text: &str| format!("\"{}\"", git2::Oid::hash_object(git2::ObjectType::Blob, text.as_bytes()).unwrap());
+        let made_of = |version: &str| crate::models::same_version(&blob(read), version).then(|| read.as_bytes().to_vec());
+
+        let add = retro(serde_json::json!({ "add_instances": [{ "start": "2027-01-05" }] }));
+        let remove = retro(serde_json::json!({ "remove_instances": ["2026-12-22"] }));
+        let both = retro(serde_json::json!({ "remove_instances": ["2026-12-22"], "add_instances": [{ "start": "2027-01-05" }], "location": "Room 4" }));
+        for args in [&add, &remove, &both] {
+            let made = edited_event(read, args, zone).expect("a change");
+            // Made again of the note as it stands, it is refused as already listed or not listed.
+            assert!(edited_event(&made, args, zone).is_err());
+            assert!(!says_already(&made, None, args, Asks::Part, zone));
+            let already = says_already(&made, text_at(Some(&blob(read)), &made_of).as_deref(), args, Asks::Part, zone);
+            assert!(already, "{made}");
+            assert_eq!(check_version("a.md", "Retro", Some(&blob(read)), (&blob(&made), &made), already, &made_of), Ok(()));
+
+            // The event changed since beyond what the call did: no call made again.
+            let since = made.replace("        instances:", "        alarms: [-10m]\n        instances:");
+            assert!(!says_already(&since, Some(read), args, Asks::Part, zone), "{since}");
+        }
+        // A new call, named with the version the note is at, is no call made again.
+        assert!(!says_already(read, Some(read), &add, Asks::Part, zone));
+        assert!(!says_already(read, Some(read), &remove, Asks::Part, zone));
+
+        // An add made again finds its event as made of the note it was made of, and one made
+        // since with more to it, as made of neither.
+        let lone = "---\nevents:\n    Other:\n        start: 2026-12-22\n---\n";
+        let standup = event(serde_json::json!({ "start": "2026-12-21 09:30:00+09:00" }));
+        let made = edited_event(lone, &standup, zone).expect("an add");
+        assert!(says_already(&made, Some(lone), &standup, Asks::Whole, zone));
+        let weekly = made.replace("09:30:00+09:00\n", "09:30:00+09:00\n        repeat: {freq: weekly}\n");
+        assert!(!says_already(&weekly, Some(lone), &standup, Asks::Whole, zone), "{weekly}");
     }
 }
