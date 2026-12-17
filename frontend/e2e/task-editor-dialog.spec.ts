@@ -480,6 +480,39 @@ test('refuses to save over a change made since the task was opened to what it ch
     await expect(title(page)).toHaveValue('First step');
 });
 
+// A save whose answer was lost was made all the same, and the editor, still counting from the note
+// it read, sends it again: the note already says all of it, so moried writes nothing and the save
+// goes through, rather than being refused as made of a note changed since by its own first try.
+test('saves again a change already made of the note it was read from', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    // The first try, which reached moried, of the version the editor read.
+    const path = `.tasks/${PROJECT}/${STEP}.md`;
+    const first = await page.evaluate(async ([url, path]) => {
+        const files = await fetch(`${url}v2/files/${path}`);
+        const response = await fetch(`${url}v2/task-changes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, version: files.headers.get('etag'), change: { title: 'First step' } }),
+        });
+        return response.status;
+    }, [API_URL, path]);
+    expect(first).toBe(200);
+    expect(repository.writes).toHaveLength(1);
+
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => repository.taskChanges).toHaveLength(2);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(page.getByText('changed elsewhere')).toBeHidden();
+    expect(repository.taskChanges[1]).toEqual({ path, change: { title: 'First step' } });
+    expect(repository.writes).toHaveLength(1);
+    await expect(title(page)).toHaveValue('First step');
+});
+
 // The editor saves to the path it read the task from, which a move, a rename or a deletion
 // elsewhere empties: moried finds no note there. Said so, rather than as moried's bare 404, and the
 // editor stays open on what was typed.

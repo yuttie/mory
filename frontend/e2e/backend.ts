@@ -240,12 +240,14 @@ export async function mockBackend(
             // The note as it stands is one of the versions a change can name.
             etagOf(current);
             const madeOf = contentAt(version);
-            if (madeOf === undefined || !readsAlike(madeOf, current, change)) {
+            const content = changedTask(current, change);
+            // A change the note already says all of passes whatever version it names, as it writes
+            // nothing: one sent again finds its own change there.
+            if (content !== current && (madeOf === undefined || !readsAlike(madeOf, current, change))) {
                 await route.fulfill({ status: 412, json: {} });
                 return;
             }
             repository.taskChanges.push({ path: task, change });
-            const content = changedTask(current, change);
             if (content === current) {
                 await route.fulfill({ json: { commit: null, task: { path: task, version: etagOf(current), content } } });
                 return;
