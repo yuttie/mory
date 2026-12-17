@@ -111,6 +111,8 @@ impl TaskBody {
         SetTaskDatesArgs {
             path: String::new(),
             message: String::new(),
+            // `change` holds the note to the version the web app names.
+            version: None,
             available_from: self.available_from.clone(),
             due_by: self.due_by.clone(),
             deadline: self.deadline.clone(),
