@@ -405,6 +405,10 @@ fn check_body_read_whole(path: &str, text: &str, args: &UpdateTaskArgs) -> Resul
 /// holds by the time it arrives would undo, unseen, what was changed there since the model looked.
 /// Each task tool that changes a task in part asks here, so that what is checked is what the web
 /// app's task changes are checked for (`task_changes::edit`), whichever of them sets a field.
+///
+/// A change the note already says all of passes whatever version it names, as it writes nothing:
+/// the tool then says the note already says it. A call made again, as a client makes one whose
+/// answer was lost, so finds its own change rather than being told the task changed since.
 fn check_version(
     path: &str,
     version: Option<&str>,
@@ -427,7 +431,7 @@ fn check_version(
     let alike = made_of(&version)
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .is_some_and(|made_of| reads_alike(&made_of, now, update, dates));
-    if alike {
+    if alike || changed(now, update, dates, StatusGiven::Merged).is_ok_and(|edited| edited == now) {
         return Ok(());
     }
     Err(format!(
@@ -1410,6 +1414,32 @@ mod tests {
         // Required for the rest too, as the web app names one with every change.
         assert!(check(serde_json::json!({"title": "New"})).unwrap_err().contains("`version`"));
         assert!(check(serde_json::json!({"title": "New", "version": "89ab"})).is_err());
+    }
+
+    /// A change made again with the version it was first made of, as a client makes one whose
+    /// answer was lost, finds the note saying all of it: nothing is written, and the call is told
+    /// so rather than that the task changed since, when what changed was its own doing. A change
+    /// the note does not already say is still held to the version.
+    #[test]
+    fn a_change_made_again_is_not_taken_for_one_made_since() {
+        let before = "---\ntask:\n    status: {kind: todo}\n    due_by: 2031-03-10\n---\n\n# Report\n\nDraft.\n";
+        let made_of = |version: &str| (version == "\"before\"").then(|| before.as_bytes().to_vec());
+        let complete = UpdateTaskArgs { status: Some("done".into()), ..empty_update() };
+        let due = dates(serde_json::json!({"due_by": "2031-03-20"}));
+        let check = |now: &str, update: &UpdateTaskArgs, dates: Option<&SetTaskDatesArgs>| {
+            check_version("t.md", Some("before"), update, dates, ("\"now\"", now), &made_of)
+        };
+
+        let completed = changed(before, &complete, None, StatusGiven::Merged).unwrap();
+        assert!(check(&completed, &complete, None).is_ok());
+        assert_eq!(changed(&completed, &complete, None, StatusGiven::Merged).unwrap(), completed);
+        let moved = changed(before, &empty_update(), Some(&due), StatusGiven::Merged).unwrap();
+        assert!(check(&moved, &empty_update(), Some(&due)).is_ok());
+
+        let held = before.replace("{kind: todo}", "{kind: on_hold, hold_reason: Waiting on the budget}");
+        assert!(check(&held, &complete, None).unwrap_err().contains("changed since"));
+        let other = dates(serde_json::json!({"due_by": "2031-03-25"}));
+        assert!(check(&moved, &empty_update(), Some(&other)).unwrap_err().contains("changed since"));
     }
 
     /// read_note hands over no more than `MAX_NOTE_BYTES` of a note and no version with it, but

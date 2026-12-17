@@ -403,7 +403,9 @@ change made of whatever the note holds by the time it arrives would undo, unseen
 there since its reader looked. A model names the version `read_note` gave, or the one `list_tasks`
 gives each task from the same listing for a change made of what it listed; a view drawn from a
 listing too old to carry one names one no note has, and its change is refused as made of a note
-that changed. A deletion still names the whole file, as does `update_note`.
+that changed. A tool's change the note already says all of writes nothing and says so, whatever
+version it names, so a call made again after its answer was lost is not told the task changed
+since. A deletion still names the whole file, as does `update_note`.
 
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask
