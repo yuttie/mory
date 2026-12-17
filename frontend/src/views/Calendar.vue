@@ -659,7 +659,8 @@ async function convertSelected() {
         const note = canConvertSeries(series)
             ? buildSeriesNote(occurrence, series)
             : buildOccurrenceNote(occurrence, series);
-        await files.write(note.path, withCreatedAt(note.content));
+        // A new note, under a name made for it: written only where there is none.
+        await files.writeChecked(note.path, withCreatedAt(note.content), 'absent');
         await settle(note.path);
 
         // `selectedEvent` holds the imported object by reference, so rebuilding `events` leaves
