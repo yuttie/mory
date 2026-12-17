@@ -50,8 +50,12 @@ function unknownInBody(body: TaskBody, where: string): string | undefined {
 // `backend/src/main.rs`), or `undefined` for one it reads.
 export function unreadChange(request: object): string | undefined {
     // A change names the version it was made of: moried reads none of a change without one.
-    if (typeof (request as { version?: unknown }).version !== 'string') {
+    const { version } = request as { version?: unknown };
+    if (version === undefined) {
         return 'request: missing field `version`';
+    }
+    if (typeof version !== 'string') {
+        return 'request.version: invalid type, expected a string';
     }
     return unknownKey(request, ['path', 'version', 'change'], 'request')
         ?? unknownInBody((request as { change: TaskBody }).change, 'change');
