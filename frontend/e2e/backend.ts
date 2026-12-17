@@ -3,7 +3,7 @@ import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
 import { CREATED_AT, held } from './creation';
-import { move, rename } from './moves';
+import { inTaskTree, move, rename, taskDirectoryOf } from './moves';
 import { NEW_TASKS, NOTE_SAVE, TASK_CHANGE, TASK_DELETION, readBody } from './bodies';
 import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike } from './task-changes';
 
@@ -197,6 +197,17 @@ export async function mockBackend(
                 return;
             }
             const { path: task, version, change } = read.value as { path: string; version: string; change: TaskBody };
+            // Held to the task tree before the note is looked for, as moried holds it
+            // (`task_tools::task_path`): a `task:` block outside it makes no task, and a file in it
+            // that is not a note holds none.
+            if (!inTaskTree(task)) {
+                await route.fulfill({ status: 409, body: `${JSON.stringify(task)} is not in the task tree, so a \`task:\` block there would not make it a task.`, contentType: 'text/plain' });
+                return;
+            }
+            if (mimeTypeOf(task) !== 'text/markdown') {
+                await route.fulfill({ status: 409, body: `${JSON.stringify(task)} is ${mimeTypeOf(task)}, not a note, so it holds no task to change.`, contentType: 'text/plain' });
+                return;
+            }
             const current = files.get(task);
             if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
@@ -275,14 +286,27 @@ export async function mockBackend(
                 await route.fulfill({ status: 404, json: {} });
                 return;
             }
+            // In moried's order (`commit_task_delete`): a file outside the tree is no task, and one
+            // with anything under it is refused whatever version it is at.
+            const directory = taskDirectoryOf(task);
+            if (directory === null) {
+                await route.fulfill({ status: 409, body: `${task} is not in the task tree: a task's file is under .tasks/ and its name ends with a UUIDv4.`, contentType: 'text/plain' });
+                return;
+            }
+            const under = [...files.keys()].filter((name) => name.startsWith(`${directory}/`));
+            if (under.length > 0) {
+                await route.fulfill({
+                    status: 409,
+                    body: under.some(inTaskTree)
+                        ? 'It has subtasks. Delete them, or move them elsewhere, first.'
+                        : `It has files under it, in ${directory}/. Delete them, or move them elsewhere, first.`,
+                    contentType: 'text/plain',
+                });
+                return;
+            }
             // Only the version named, where one is: a task saved since is left.
             if (!atVersion(version, current)) {
                 await route.fulfill({ status: 412, json: {} });
-                return;
-            }
-            const directory = `${task.slice(0, task.lastIndexOf('/'))}/${task.replace(/\.[^./]+$/, '').slice(-36)}/`;
-            if ([...files.keys()].some((name) => name.startsWith(directory))) {
-                await route.fulfill({ status: 409, body: 'It has subtasks. Delete them, or move them elsewhere, first.', contentType: 'text/plain' });
                 return;
             }
             files.delete(task);
