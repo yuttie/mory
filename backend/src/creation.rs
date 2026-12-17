@@ -107,8 +107,10 @@ fn spelt(time: &Value) -> String {
 /// A rename writes nothing, so it gives a note no time and changes none, and a note moved to
 /// another note's path keeps what it holds. But a file that is no note, a text file or a setting
 /// under `.mory/`, holds whatever it was saved with, `created_at` included: made a note by a
-/// rename, it would be one carrying a time moried never gave it. So that rename is refused while
-/// the listing would read a time in it, rather than the file rewritten, which a rename is not.
+/// rename, it could be one carrying a time moried never gave it. Which it is cannot be told from
+/// the file -- a note renamed to a text file and back holds the time it was given -- so that
+/// rename is refused while the listing would read a time in it, rather than the file rewritten,
+/// which a rename is not.
 pub fn moved(from: &str, to: &str, content: &[u8]) -> Result<(), Refused> {
     if applies(from) || !applies(to) {
         return Ok(());
@@ -117,10 +119,10 @@ pub fn moved(from: &str, to: &str, content: &[u8]) -> Result<(), Refused> {
         return Ok(());
     };
     Err(Refused(format!(
-        "{from:?} was not renamed: it carries `created_at: {}`, which moried did not give it, and \
-         at {to:?} it would be a note holding that time. moried gives a note its `created_at` only \
-         as it makes the note, and a rename makes nothing. Remove the key from {from:?} first, and \
-         then rename it.",
+        "{from:?} carries `created_at: {}`, and as {to:?} it would be a note holding that time. \
+         It is no note, so it holds whatever it was saved with, and moried cannot tell whether \
+         the time is one it gave: it gives a note its `created_at` only as it makes the note, \
+         and a rename makes nothing. Remove the key from {from:?} first, and then rename it.",
         spelt(&time),
     )))
 }
@@ -363,6 +365,16 @@ mod tests {
             assert!(moved("draft.txt", "draft.md", content.as_bytes()).is_ok(), "{content:?}");
         }
         assert!(moved("draft.bin", "draft.md", b"\xff\xfe").is_ok());
+    }
+
+    /// A note renamed to a text file holds the time moried gave it, and is refused its way back
+    /// all the same: what the refusal says of the time must hold of that one too.
+    #[test]
+    fn a_rename_refused_claims_nothing_of_where_the_time_came_from() {
+        assert!(moved("rv/kana.md", "rv/kana.txt", MADE.as_bytes()).is_ok());
+        let why = moved("rv/kana.txt", "rv/kana.md", MADE.as_bytes()).unwrap_err().0;
+        assert!(!why.contains("did not give"), "{why}");
+        assert!(why.contains("cannot tell"), "{why}");
     }
 
     /// Settings, templates and other files hold whatever they are given.

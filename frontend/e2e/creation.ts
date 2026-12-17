@@ -72,3 +72,17 @@ export function held(path: string, content: string, existing: string | undefined
         ? { content }
         : { refused: `"${path}" was not saved: \`created_at\` says when the note was made, so it is not changed. It is \`${String(had)}\`: write it so, or leave the key out and it is kept.` };
 }
+
+// Why the file at `from`, holding `content`, is not renamed to `to`, if it is not (`moved`): a
+// file that is no note, carrying a time, would be made a note holding it.
+export function moved(from: string, to: string, content: string): string | undefined {
+    const isNote = (path: string) => /\.(?:md|markdown)$/i.test(path) && !path.startsWith('.mory/');
+    if (isNote(from) || !isNote(to)) {
+        return undefined;
+    }
+    const before = said(content);
+    if (before === 'unreadable' || before.time === undefined || before.time === null) {
+        return undefined;
+    }
+    return `"${from}" carries \`created_at: ${String(before.time)}\`, and as "${to}" it would be a note holding that time. It is no note, so it holds whatever it was saved with, and moried cannot tell whether the time is one it gave: it gives a note its \`created_at\` only as it makes the note, and a rename makes nothing. Remove the key from "${from}" first, and then rename it.`;
+}

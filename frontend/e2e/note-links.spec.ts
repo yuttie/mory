@@ -43,8 +43,8 @@ test('redirects to the path a note is renamed to, whatever its name', async ({ c
     await page.goto('/note/notes/old.md');
 
     await page.getByRole('button', { name: 'Rename' }).click();
-    const field = page.getByLabel('New path');
-    await field.fill(ODD_PATH);
+    const field = page.getByLabel('New name');
+    await field.fill(ODD_PATH.slice('notes/'.length));
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
 
     await expect.poll(() => pageLocation(page)).toEqual({ path: `/note/${ODD_PATH}`, search: '', hash: '' });

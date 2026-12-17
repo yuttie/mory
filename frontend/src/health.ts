@@ -426,11 +426,17 @@ export function taskChecks(entries: readonly ListEntry2[]): HealthCheck[] {
             continue;
         }
         const task = entry.metadata?.task;
+        // What is under it is drawn under it by its UUID, so moried renames it only to keep that
+        // UUID while anything is (`task_moves::keeping`).
+        const under = `${taskDirectoryOf(entry.path)}/`;
+        const holding = entries.some((other) => other.path.startsWith(under));
         notNotes.push({
             severity: 'warning',
             message: typeof task === 'object' && task !== null && !Array.isArray(task)
                 ? 'Not a Markdown note, yet the task tree and moried\'s list_tasks take it for a task, and the calendar draws its dates and rings them; day plans in moried\'s tools and the checks here take only a .md file. Rename it to end with .md.'
-                : 'Not a Markdown note, yet the task tree shows it as a task, its name ending with a UUID; day plans in moried\'s tools take only a .md file. Rename it to end with .md, or so that its name does not end with a UUID.',
+                : holding
+                    ? `Not a Markdown note, yet the task tree shows it as a task, its name ending with a UUID, and draws what is in ${under} under it by that UUID; day plans in moried's tools take only a .md file. Rename it to end with .md, keeping the UUID.`
+                    : 'Not a Markdown note, yet the task tree shows it as a task, its name ending with a UUID; day plans in moried\'s tools take only a .md file. Rename it to end with .md, or so that its name does not end with a UUID.',
             path: entry.path,
         });
     }

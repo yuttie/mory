@@ -245,6 +245,16 @@ describe('taskChecks', () => {
         expect(problems[1].message).toContain('list_tasks take it for a task');
     });
 
+    // moried renames such a file out of the tree only while nothing is under it, which the tree
+    // draws under it by its UUID (`task_moves::keeping`): the advice is what moried will do.
+    it('advises a rename out of the tree only for a file with nothing under it', () => {
+        const advice = (paths: string[]) => problemsOf(taskChecks(paths.map((path) => ({ ...entry(path, null), mime_type: 'image/png' }))))['task-files'][0].message;
+        expect(advice([`.tasks/${A}.png`])).toContain('or so that its name does not end with a UUID');
+        const held = advice([`.tasks/${A}.png`, `.tasks/${A}/${B}.md`]);
+        expect(held).not.toContain('does not end with a UUID');
+        expect(held).toContain(`.tasks/${A}/`);
+    });
+
     it('reports every file of a UUID that names more than one', () => {
         const paths = [`.tasks/${A}.md`, `.tasks/old-${A}.md`, `.tasks/${B}/${A}.md`];
         const problems = problemsOf(taskChecks([...paths, `.tasks/${B}.md`].map((path) => entry(path, null))))['task-ids'];

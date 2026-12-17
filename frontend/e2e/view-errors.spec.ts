@@ -16,14 +16,15 @@ async function reported(page: Page): Promise<void> {
 
 test('says so when a note cannot be renamed', async ({ context, page }) => {
     await mockBackend(context, { 'notes/old.md': '# Old\n' });
-    await page.route(`${API_URL}notes/**`, (route) => route.request().method() === 'PUT'
-        ? route.fulfill({ status: 500, json: {} })
-        : route.fallback());
+    // Only once asked to rename: asked what the rename would do, moried saw nothing in its way.
+    await page.route(`${API_URL}v2/renames`, (route) => route.request().postDataJSON().dry_run === true
+        ? route.fallback()
+        : route.fulfill({ status: 500, json: {} }));
     await page.goto('/note/notes/old.md');
     await expect(page.getByRole('heading', { name: 'Old' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Rename' }).click();
-    await page.getByLabel('New path').fill('notes/new.md');
+    await page.getByLabel('New name').fill('new.md');
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
 
     await reported(page);

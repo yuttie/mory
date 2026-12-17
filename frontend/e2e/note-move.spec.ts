@@ -18,10 +18,14 @@ function dialog(page: Page): Locator {
 }
 
 function parents(page: Page): Locator {
-    return dialog(page).getByRole('listbox', { name: 'Parent notes' });
+    return dialog(page).getByRole('listbox', { name: 'Places' });
 }
 
-// What the button beside it moves the note under.
+function newFolder(page: Page): Locator {
+    return dialog(page).getByRole('textbox', { name: 'New folder' });
+}
+
+// Where the button beside it moves the note.
 function chosen(page: Page): Locator {
     return dialog(page).locator('.chosen-parent');
 }
@@ -79,8 +83,8 @@ test('moves a note under another, with the files under it', async ({ context, pa
     await expect(page).toHaveURL(/\/note\/ideas\/plan\.md$/);
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'ideas/plan.md' },
-        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'ideas/plan/figure.png' },
+        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
     ]);
     await expect(page.getByRole('heading', { name: 'Plan', level: 1 })).toBeVisible();
 });
@@ -104,7 +108,7 @@ test('starts from the note it is under once the listing comes', async ({ context
     await mockBackend(context, NOTES);
     const release = await holdListing(context);
     await openMove(page, 'projects/plan.md');
-    await expect(chosen(page)).toHaveText('Under: projects');
+    await expect(chosen(page)).toHaveText('In: projects');
     await expect(moveHere(page)).toBeDisabled();
 
     release();
@@ -128,8 +132,8 @@ test('moves nothing until the listing has come', async ({ context, page }) => {
     await moveHere(page).click();
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'plan.md' },
-        { from: 'projects/plan/step.md', to: 'plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'plan/figure.png' },
+        { from: 'projects/plan/step.md', to: 'plan/step.md' },
     ]);
 });
 
@@ -148,21 +152,21 @@ test('takes along a note added under it since the page was listed', async ({ con
     await moveHere(page).click();
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'ideas/plan.md' },
-        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'ideas/plan/figure.png' },
         { from: 'projects/plan/later.md', to: 'ideas/plan/later.md' },
+        { from: 'projects/plan/step.md', to: 'ideas/plan/step.md' },
     ]);
 });
 
-// The tree draws such a note under its directory, which no row stands for: the top level is
-// somewhere else, for the reader to choose.
-test('moves a note in a directory no note covers only once a parent is chosen', async ({ context, page }) => {
+// The tree draws such a note in a folder, which a row stands for as a note's does: the top level
+// is somewhere else, for the reader to choose.
+test('moves a note out of a folder no note covers only once another place is chosen', async ({ context, page }) => {
     const repository = await mockBackend(context, { ...NOTES, 'loose/orphan.md': '# Orphan\n' });
     await openMove(page, 'loose/orphan.md');
     await expect(parents(page).getByText('ideas.md', { exact: true })).toBeVisible();
-    await expect(chosen(page)).toHaveText('Under: loose');
+    await expect(chosen(page)).toHaveText('In: loose');
     await expect(chosen(page)).toHaveAttribute('title', 'loose/');
-    await expect(parents(page).getByRole('option', { selected: true })).toHaveCount(0);
+    await expect(parents(page).getByRole('option', { selected: true })).toHaveText(/^loose\s*loose\/\s*Current$/);
     await expect(moveHere(page)).toBeDisabled();
 
     await parents(page).getByText('Top level (no parent)').click();
@@ -171,6 +175,74 @@ test('moves a note in a directory no note covers only once a parent is chosen', 
     await expect.poll(() => repository.renames).toEqual([
         { from: 'loose/orphan.md', to: 'orphan.md' },
     ]);
+});
+
+// A folder no note covers is a place as a note is, found and chosen alike, and dated by the newest
+// file in it: here every file has one time, so the places are in the order of their paths.
+test('moves a note into a folder no note covers', async ({ context, page }) => {
+    const repository = await mockBackend(context, { ...NOTES, 'loose/deep/orphan.md': '# Orphan\n' });
+    await openMove(page, 'ideas.md');
+    await expect(parents(page).getByRole('option')).toHaveText([
+        /^Top level \(no parent\)\s*Current$/,
+        /^Archive\s*archive\.md$/,
+        /^Old ideas\s*archive\/ideas\.md$/,
+        /^loose\s*loose\/$/,
+        /^deep\s*loose\/deep\/$/,
+        /^Orphan\s*loose\/deep\/orphan\.md$/,
+        /^Projects\s*projects\.md$/,
+        /^Plan\s*projects\/plan\.md$/,
+        /^Step\s*projects\/plan\/step\.md$/,
+    ]);
+    await dialog(page).getByRole('textbox', { name: 'Search notes' }).fill('deep/');
+    await parents(page).getByRole('option', { name: /^deep / }).click();
+    await expect(chosen(page)).toHaveText('In: deep');
+    await expect(chosen(page)).toHaveAttribute('title', 'loose/deep/');
+    await moveHere(page).click();
+
+    await expect(page).toHaveURL(/\/note\/loose\/deep\/ideas\.md$/);
+    await expect.poll(() => repository.renames).toEqual([{ from: 'ideas.md', to: 'loose/deep/ideas.md' }]);
+});
+
+// Git keeps no empty directory, so a folder is made by moving the note into it, in the place chosen.
+test('moves a note into a new folder made in the place chosen', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    const asked: unknown[] = [];
+    page.on('request', (request) => {
+        if (request.url() === `${API_URL}v2/note-moves`) {
+            asked.push(request.postDataJSON());
+        }
+    });
+    await openMove(page, 'projects/plan.md');
+    await parents(page).getByRole('option', { name: /^Archive / }).click();
+    await newFolder(page).fill('2026/');
+    await expect(chosen(page)).toHaveText('In: 2026 (new)');
+    await expect(chosen(page)).toHaveAttribute('title', 'archive/2026/');
+    // The row of the place it is made in stays chosen.
+    await expect(parents(page).getByRole('option', { selected: true })).toHaveAccessibleName(/^Archive/);
+    await expect(moveHere(page)).toBeEnabled();
+    await newFolder(page).press('Enter');
+
+    await expect(page).toHaveURL(/\/note\/archive\/2026\/plan\.md$/);
+    await expect.poll(() => repository.renames).toEqual([
+        { from: 'projects/plan.md', to: 'archive/2026/plan.md' },
+        { from: 'projects/plan/figure.png', to: 'archive/2026/plan/figure.png' },
+        { from: 'projects/plan/step.md', to: 'archive/2026/plan/step.md' },
+    ]);
+    expect(asked.at(-1)).toEqual({ path: 'projects/plan.md', folder: 'archive/2026', dry_run: false });
+});
+
+// Where the note already is, a folder typed there is a move all the same, and one already there
+// is not new.
+test('says whether the folder typed is there already', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await openMove(page, 'ideas.md');
+    await newFolder(page).fill('projects/plan');
+    await expect(chosen(page)).toHaveText('In: plan');
+    await expect(chosen(page)).toHaveAttribute('title', 'projects/plan/');
+    await expect(moveHere(page)).toBeEnabled();
+    await newFolder(page).clear();
+    await expect(chosen(page)).toHaveText('Under: Top level');
+    await expect(moveHere(page)).toBeDisabled();
 });
 
 test('marks where the note is, at the top level too', async ({ context, page }) => {
@@ -199,7 +271,7 @@ test('offers the parents as options, the one chosen selected', async ({ context,
     await expect(selected).toHaveCount(1);
     await expect(selected).toHaveAccessibleName(/^Ideas/);
     await dialog(page).getByRole('textbox', { name: 'Search notes' }).fill('nothing like it');
-    await expect(dialog(page).getByRole('status')).toHaveText('No notes match.');
+    await expect(dialog(page).getByRole('status')).toHaveText('Nothing matches.');
     await expect(options).toHaveText(['Top level (no parent)']);
 });
 
@@ -216,16 +288,19 @@ test('moves a note with the keyboard alone', async ({ context, page }) => {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await expect(chosen(page)).toHaveText('Under: Archive');
-    // Once moried has said the move can be made: Tab passes a button still disabled.
+    // Once moried has said the move can be made: Tab passes a button still disabled. Past the
+    // field for a new folder and Cancel.
     await expect(moveHere(page)).toBeEnabled();
+    await page.keyboard.press('Tab');
+    await expect(newFolder(page)).toBeFocused();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(moveHere(page)).toBeFocused();
     await page.keyboard.press('Enter');
     await expect.poll(() => repository.renames).toEqual([
         { from: 'projects/plan.md', to: 'archive/plan.md' },
-        { from: 'projects/plan/step.md', to: 'archive/plan/step.md' },
         { from: 'projects/plan/figure.png', to: 'archive/plan/figure.png' },
+        { from: 'projects/plan/step.md', to: 'archive/plan/step.md' },
     ]);
 });
 
@@ -240,7 +315,7 @@ test('names a note whose heading is empty by its file name', async ({ context, p
     await dialog(page).getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog(page)).toBeHidden();
     await openMove(page, 'blank.md');
-    await expect(dialog(page).getByText('Select the note to put blank.md under:')).toBeVisible();
+    await expect(dialog(page).getByText('Select where to put blank.md: under a note, or in a folder.')).toBeVisible();
 });
 
 // Escape gives up a reading being composed, and leaves the dialog open.
@@ -315,9 +390,11 @@ test('finds a parent by its title or its path', async ({ context, page }) => {
     await openMove(page, 'ideas.md');
     const paths = parents(page).getByRole('option').locator('.v-list-item-subtitle');
     await expect(paths).toHaveCount(50);
-    await expect(paths.first()).toHaveText('many/0.md');
-    await expect(paths.last()).toHaveText('many/49.md');
-    await expect(dialog(page).getByRole('status')).toHaveText('15 more: search to find one.');
+    // The folder they are in, as new as the newest of them, and then they.
+    await expect(paths.first()).toHaveText('many/');
+    await expect(paths.nth(1)).toHaveText('many/0.md');
+    await expect(paths.last()).toHaveText('many/48.md');
+    await expect(dialog(page).getByRole('status')).toHaveText('16 more: search to find one.');
 
     const search = dialog(page).getByRole('textbox', { name: 'Search notes' });
     await search.fill('many 7');
@@ -344,8 +421,8 @@ test('names the parent chosen beside the button, though a search leaves its row 
     await moveHere(page).click();
     await expect.poll(() => repository.renames.map(({ to }) => to)).toEqual([
         'ideas/plan.md',
-        'ideas/plan/step.md',
         'ideas/plan/figure.png',
+        'ideas/plan/step.md',
     ]);
 });
 
@@ -375,7 +452,7 @@ test('scales out with the rows it had', async ({ context, page }) => {
         const drawn: string[] = [];
         (window as unknown as { drawn: string[] }).drawn = drawn;
         const record = (): void => {
-            const options = [...document.querySelectorAll('[role="listbox"][aria-label="Parent notes"] [role="option"]')];
+            const options = [...document.querySelectorAll('[role="listbox"][aria-label="Places"] [role="option"]')];
             const label = document.querySelector('.chosen-parent')?.textContent ?? '';
             drawn.push(options.length === 0 ? 'gone' : `${options.length} options, ${label}`);
             if (options.length > 0) {
