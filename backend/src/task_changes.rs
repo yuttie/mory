@@ -358,6 +358,25 @@ mod tests {
         assert!(serde_json::from_value::<TaskBody>(serde_json::json!({"importance": "urgent"})).is_err());
     }
 
+    /// A note the in-place editor will not change is refused with what to do instead, which the
+    /// web app shows its reader as it is: the way there, beside the tools' way for a model.
+    #[test]
+    fn a_note_edited_in_place_by_no_one_is_sent_to_its_text() {
+        let estimate = body(serde_json::json!({"estimate": "1h"}));
+        for note in [
+            "---\ntask: {status: {kind: todo}}\n---\n\n# Flow\n",
+            "---\r\ntask:\r\n    status:\r\n        kind: todo\r\n---\r\n\r\n# CRLF\r\n",
+            "--- \ntask:\n    status:\n        kind: todo\n---\n\n# Fence\n",
+            "\u{feff}---\ntask:\n    status:\n        kind: todo\n---\n\n# Marked\n",
+            "---\ntask:\n    status:\n        kind: todo\n\n# Unclosed\n",
+        ] {
+            let why = estimate.applied(note).unwrap_err();
+            assert!(why.contains("note's own view in the web app"), "{note:?}: {why}");
+            assert!(why.contains("update_note"), "{note:?}: {why}");
+            assert!(!why.contains("these tools"), "{note:?}: {why}");
+        }
+    }
+
     /// Many older notes write a time without an offset, which every reader takes and no tool
     /// writes. The editor sends a status whole when any field of it changes, so such a time comes
     /// back with an edit of the note it was read from: it is kept as written, not refused for a

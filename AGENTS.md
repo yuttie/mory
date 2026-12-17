@@ -283,7 +283,9 @@ listing reads after a byte-order mark, or behind a fence with white space after 
 (`frontmatter::check_fences`): an edit would put a second block above it and turn the note's own
 keys into text. YAML's `...` closes nothing, as the listing takes no such line for a fence. Neither
 spelling is taught to the editor, which would only spread it; the refusal says to fix the note
-with `update_note` or by hand.
+as text, as every refusal of this editor says what to do instead. The web app's task changes are
+edited here too and show a refusal as it comes, so each names the way there -- the note's own view
+-- beside `update_note` and a hand edit (`frontmatter::AS_TEXT`).
 
 A path under `.tasks/` must keep the UUIDv4 naming the web app derives the task tree from
 (`taskUuidOf` in `frontend/src/task-forest.ts`), which leaves a task named otherwise out of it,
