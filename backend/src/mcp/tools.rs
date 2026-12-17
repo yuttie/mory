@@ -17,7 +17,7 @@ use crate::tasks::{
 /// Notes are prose and nothing like this large, but the repository also holds images and the
 /// occasional generated file, and a tool must not be able to spend a whole context window by
 /// being pointed at one.
-const MAX_NOTE_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_NOTE_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SearchArgs {
@@ -186,7 +186,7 @@ fn not_text(path: &str, bytes: &[u8]) -> Option<String> {
 }
 
 /// Whether read_note hands over less than the whole of a file of `len` bytes.
-fn is_cut_short(len: usize) -> bool {
+pub(crate) fn is_cut_short(len: usize) -> bool {
     len > MAX_NOTE_BYTES
 }
 
