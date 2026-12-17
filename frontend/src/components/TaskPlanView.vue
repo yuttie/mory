@@ -986,14 +986,8 @@ function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry;
             }
         }
         else if (event.moved) {
-            const ordered = (plans.days[date] ?? []).map((entry) => entry.task);
-            const current = ordered.indexOf(event.moved.element.entry.task);
-            if (current === -1) {
-                throw new Error('The plan changed during reordering. Reload and retry.');
-            }
-            const [uuid] = ordered.splice(current, 1);
-            ordered.splice(event.moved.newIndex, 0, uuid);
-            await plans.reorder(date, ordered);
+            // A day is reordered as an entry is moved to another: to its place among the rest.
+            await plans.moveTask(date, date, event.moved.element.entry.task, event.moved.newIndex);
         }
     });
 }
@@ -1020,32 +1014,24 @@ function continuationOf(date: string): string {
     return date < today.value ? today.value : dayjs(date).add(1, 'day').format('YYYY-MM-DD');
 }
 async function continueLater(date: string, uuid: string): Promise<void> {
-    const next = continuationOf(date);
-    await plans.recordResult(date, uuid, 'worked');
-    try {
-        await plans.planTask(next, uuid, 'planned');
-    }
-    catch (failure) {
-        // The day is worked by now, which is all the task's chip shows, and the day it was to go on
-        // may be out of sight: said, or the task is left on no day ahead unawares.
-        throw new Error(`Recorded as worked, but planning it on ${next} failed: ${failure instanceof Error ? failure.message : String(failure)}`, { cause: failure });
-    }
+    // Both or neither: recorded as worked and on no day ahead, the task would be left behind
+    // unawares, since the day it was to go on may be out of sight.
+    await plans.change([
+        { kind: 'record', date, task: uuid, result: 'worked' },
+        { kind: 'plan', date: continuationOf(date), task: uuid, origin: 'planned' },
+    ]);
 }
 async function recordInterruption(): Promise<void> {
     const date = interruptionDate.value;
     const task = interruptionTask.value;
     if (date && task) {
-        await plans.planTask(date, task, 'interruption');
         // An already planned task keeps its origin but still records that work happened.
-        await plans.recordResult(date, task, 'worked');
+        await plans.planTask(date, task, 'interruption');
         interruptionDate.value = null;
     }
 }
 async function collect(): Promise<void> {
-    await plans.collect(today.value, (uuid) => {
-        const task = taskOf(uuid);
-        return task ? task.metadata?.task?.status?.kind ?? 'backlog' : undefined;
-    });
+    await plans.collect(today.value);
 }
 
 // A task typed where it is planned from, as a line of Quick add: a title, and its fields in

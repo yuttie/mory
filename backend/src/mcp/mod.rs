@@ -673,8 +673,9 @@ impl Mory {
                        by the UUIDv4 its file name ends with, says whether it was `planned` or \
                        an `interruption`, and carries its `result` once one is recorded: \
                        `worked`, meaning effort went into it that day rather than that it is \
-                       done, or `missed`. The web app's Collect undone marks each open task's \
-                       unrecorded entry on a past day missed and plans it again for today.\n\n\
+                       done, or `missed`. collect_undone, the web app's Collect undone, marks \
+                       each open task's unrecorded entry on a past day missed and plans it \
+                       again for today.\n\n\
                        `tasks` gives the path, title and status of each task the window's \
                        plans name, keyed by its UUID; a note without a title, or a task that \
                        names no status, leaves that field out. A UUID that names no task, or a \
@@ -692,8 +693,9 @@ impl Mory {
     #[tool(
         name = "plan_task",
         description = "Add a task to a day's plan and commit it. Requires the notes:write \
-                       scope.\n\nThe task goes to the end of the day's list, and a task \
-                       already on it stays where it is: a day lists a task once. `planned` \
+                       scope.\n\nThe task goes to `position` on the day's list, or to its end, \
+                       and a task already on it stays where it is: a day lists a task once, and \
+                       move_planned_task is what moves one. `planned` \
                        leaves its result unrecorded; `interruption` is for work that came up \
                        unplanned, and records it as worked -- on an entry already there too, \
                        whose origin and place are kept. A call that would leave the plan as it \
@@ -755,6 +757,56 @@ impl Mory {
             return Ok(needs_write_scope());
         }
         plan_tools::unplan_task(&self.state, args).await
+    }
+
+    #[tool(
+        name = "move_planned_task",
+        description = "Move a task's entry on a day's plan to another place on that day, or to \
+                       another day, and commit it. Requires the notes:write scope.\n\nThe entry \
+                       moves as it is, its origin and result with it. `position` counts from 0 \
+                       among the destination's other entries, and omitted puts it last; to \
+                       reorder a day, give the same day as `from` and `to`. The task must be on \
+                       `from`'s plan and, when the days differ, not yet on `to`'s. A move \
+                       between two months is one commit all the same, and one that would leave \
+                       the plans as they were is refused.",
+        annotations(title = "Move a plan entry", read_only_hint = false, destructive_hint = false,
+                    idempotent_hint = true, open_world_hint = false)
+    )]
+    pub async fn move_planned_task(
+        &self,
+        Parameters(args): Parameters<plan_tools::MoveArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        plan_tools::move_planned_task(&self.state, args).await
+    }
+
+    #[tool(
+        name = "collect_undone",
+        description = "Bring forward what was planned and not done, and commit it: the web \
+                       app's Collect undone. Requires the notes:write scope.\n\nEvery entry on \
+                       a day before `today` that has no result, and whose task is neither done \
+                       nor canceled, is marked `missed`, and each such task is put on `today`'s \
+                       plan once, after what is there. An entry with a result is left alone, so \
+                       a task worked on and not finished is not brought forward: plan it again \
+                       with plan_task. An entry naming no task is left alone too. A past month \
+                       whose file cannot be read is passed over and named in `left_out`, or in \
+                       the refusal when nothing else is left undone; today's must read. With \
+                       nothing left undone, nothing is committed.",
+        annotations(title = "Collect undone tasks", read_only_hint = false,
+                    destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    pub async fn collect_undone(
+        &self,
+        Parameters(args): Parameters<plan_tools::CollectArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        plan_tools::collect_undone(&self.state, args).await
     }
 }
 

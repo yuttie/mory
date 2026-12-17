@@ -263,6 +263,8 @@ test('sets a task down for the day and takes it up on the next', async ({ contex
     await expect(day(page, '2026-10-06').locator('.plan-entry-title')).toHaveText('Alpha');
     await expect.poll(() => planOf(repository.writes, '2026-10-05')?.[0]).toEqual({ task: A, origin: 'planned', result: 'worked' });
     expect(planOf(repository.writes, '2026-10-06')).toEqual([{ task: A, origin: 'planned' }]);
+    // Both in one commit.
+    expect(repository.writes).toHaveLength(1);
     // What is worked on is no longer poured into the day: Beta begins at once.
     await expect(day(page, '2026-10-05').locator('.day-load')).toHaveText('3h / 7h');
 });
@@ -309,23 +311,20 @@ test('opens a planned task\'s menu on a click that moves a pixel', async ({ cont
     await expect(page.locator('.plan-entry-menu .v-card-title')).toHaveText('Alpha');
 });
 
-test('says what was done when a task set down for the day cannot be planned on the next', async ({ context, page }) => {
+// The day's record and the next day's plan are one change: recorded as worked and on no day ahead,
+// the task would be left behind unawares.
+test('leaves a task as it was when it cannot be set down for the day and planned on the next', async ({ context, page }) => {
     await page.clock.setFixedTime(MORNING);
-    await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
-    // The first write records the day worked; the second, which plans the next, fails.
-    let saves = 0;
-    await context.route('**/api/notes/.mory/plans/2026-10.yaml', async (route) => {
-        if (route.request().method() === 'PUT' && ++saves === 2) {
-            await route.fulfill({ status: 500, json: {} });
-            return;
-        }
-        await route.fallback();
+    const repository = await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
+    await context.route('**/api/v2/plan-changes', async (route) => {
+        await route.fulfill({ status: 409, body: '.mory/plans/2026-10.yaml is invalid; fix it before writing: broken', contentType: 'text/plain' });
     });
     await page.goto('/tasks-next/_/descendants/plan');
     await day(page, '2026-10-05').locator('.plan-entry', { hasText: 'Alpha' }).click();
     await page.getByText('Worked, and continue on 2026-10-06').click();
-    await expect(plan(page).locator('.v-alert')).toContainText('Recorded as worked, but planning it on 2026-10-06 failed');
+    await expect(plan(page).locator('.v-alert')).toContainText('.mory/plans/2026-10.yaml is invalid; fix it before writing: broken');
     await expect(day(page, '2026-10-06').locator('.plan-entry')).toHaveCount(0);
+    expect(repository.writes).toEqual([]);
 });
 
 // A colour may be a palette name, which CSS does not read, and a pale one: each is drawn as the
