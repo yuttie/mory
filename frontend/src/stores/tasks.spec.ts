@@ -706,6 +706,20 @@ describe('setStatus', () => {
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: '`blocked` needs blocked_by: what is blocking it.' } });
         await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: '' }, '"drawn"')).rejects.toThrow('needs blocked_by');
     });
+
+    // The view names the path it drew the task at, which a move, a rename or a deletion elsewhere
+    // empties: moried finds no note there. Said so, rather than as a bare 404, and the listing is
+    // taken again, for the view to draw the task where it is now.
+    it('says the task left the path it was drawn at, and takes the listing again', async () => {
+        const { store } = await storeWith(sample);
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } });
+        const syncs = apiMocks.getEntries.mock.calls.length;
+
+        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'in_progress' }, '"drawn"'))
+            .rejects.toThrow('moved, renamed or deleted elsewhere since this was drawn');
+
+        expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
+    });
 });
 
 describe('setEstimate', () => {

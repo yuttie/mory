@@ -292,18 +292,24 @@ export const useTasksStore = defineStore('tasks', () => {
         }
     }
 
-    // A change of what a view listed, refused as `what` has changed since the view was drawn: the
-    // listing is taken again, so the view shows it as it is, and the reader is told.
+    // A change of what a view listed, refused for what happened since the view was drawn: `what`
+    // changed since (412), or the task left the path the view drew it at (404), moved, renamed or
+    // deleted elsewhere. The listing is taken again, so the view shows it as it is, and the reader
+    // is told; after a move, a change made again names the path the task is at now.
     async function refusedAsListed(error: unknown, what: string): Promise<unknown> {
-        if (axios.isAxiosError(error) && error.response?.status === 412) {
-            await subset.refresh().catch(() => undefined);
-            return new Error(
-                `${what} was changed elsewhere since this was drawn, so it was left as it is, `
-                    + 'and is shown as it is now.',
-                { cause: error },
-            );
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+        if (status !== 412 && status !== 404) {
+            return refused(error);
         }
-        return refused(error);
+        await subset.refresh().catch(() => undefined);
+        return new Error(
+            status === 404
+                ? 'The task was moved, renamed or deleted elsewhere since this was drawn, so nothing '
+                    + 'was changed, and the tasks are shown as they are now.'
+                : `${what} was changed elsewhere since this was drawn, so it was left as it is, `
+                    + 'and is shown as it is now.',
+            { cause: error },
+        );
     }
 
     // Change the status alone, of `version`, the one the view drew the task at (`TaskNode.version`).

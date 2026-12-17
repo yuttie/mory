@@ -184,6 +184,38 @@ test('leaves a task whose status changed elsewhere while its fields were filled 
     expect(repository.writes.at(-1)?.content).toBe(done);
 });
 
+// A board names the path it drew a task at: one moved elsewhere since is not there to change. The
+// board says so, rather than give moried's bare 404, and takes the listing again, so the task is
+// drawn where it is now and a drop moves it.
+test('leaves a task moved elsewhere since the board was drawn, and moves it once drawn again', async ({ context, page }) => {
+    const repository = await openStatusView(context, page, {
+        [ALPHA]: note('Alpha', ['kind: todo']),
+        [BETA]: note('Beta', ['kind: in_progress']),
+    });
+    await page.evaluate(async ([url, path, parent]) => {
+        await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, parent }),
+        });
+    }, [`${API_URL}v2/task-moves`, ALPHA, BETA]);
+    const moved = `.tasks/${uuid(2)}/${uuid(1)}.md`;
+    expect(repository.renames).toEqual([{ from: ALPHA, to: moved }]);
+
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect(page.getByText('Could not move "Alpha" to In progress: The task was moved, renamed or deleted elsewhere since this was drawn')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
+    await expect(column(page, 'To do')).toContainText('Alpha');
+
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect.poll(() => repository.taskChanges).toEqual([
+        { path: moved, change: { status: { kind: 'in_progress' } } },
+    ]);
+    await expect(column(page, 'In progress')).toContainText('Alpha');
+});
+
 test('draws a dropped task in its new status before the write lands', async ({ context, page }) => {
     const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
     // The write held back, as a slow network would hold it.
