@@ -696,8 +696,8 @@ fn has_event(text: &str, name: &str) -> bool {
 
 /// Refuses a call where the note declares events the calendar draws but these tools cannot reach:
 /// items of an `events` written as a list, which it names by their place in it, and an event keyed
-/// by a number or a boolean, which it names by the key's text (`note_events::declared_events`),
-/// as list_events and list_agenda name them too. The tools find an event only by a key that is
+/// by a number or a boolean, which it names by the key's text as the listing spells it
+/// (`listed_key`, `note_events::declared_events`), as list_events and list_agenda name them too. The tools find an event only by a key that is
 /// text, as the in-place editor edits one, so an update or a removal of such an event answered
 /// that the note declares none of that name, against the list it was named from, and an add was
 /// refused for the shape of the note, without saying what in it.
@@ -715,7 +715,8 @@ fn check_reachable(text: &str, name: &str) -> Result<(), String> {
             frontmatter::AS_TEXT,
         )),
         Some(Value::Mapping(events)) if !events.contains_key(name) => {
-            let keyed = events.keys().find(|key| !key.is_string() && note_events::key_name(key).as_deref() == Some(name));
+            // Named as the listing names it, which list_events names the event by.
+            let keyed = events.keys().find(|key| !key.is_string() && crate::listed_key(key).ok().as_deref() == Some(name));
             let Some(key) = keyed else {
                 return Ok(());
             };
@@ -1342,16 +1343,21 @@ mod tests {
     fn an_event_the_tools_cannot_reach_is_refused_saying_why() {
         let keyed = "---\nevents:\n    2024:\n        start: 2026-12-20\n    true:\n        start: 2026-12-21\n    Retro:\n        start: 2026-12-22\n---\n";
         let listed = "---\nevents:\n    - start: 2026-12-23\n    - start: 2026-12-24\n---\n";
+        // As list_events names them: from the listing, which names a key as JSON spells it.
         let names = |text: &str| {
-            let entry = crate::models::ListEntry::note("a.md", &frontmatter::value(text).map(|value| serde_yaml::to_string(&value).unwrap()).unwrap());
+            let metadata = crate::listable(frontmatter::value(text).unwrap(), None, &mut Vec::new());
+            let entry = crate::models::ListEntry { metadata: Some(metadata), ..crate::models::ListEntry::note("a.md", "{}") };
             note_events::declared_events(&entry).into_iter().map(|(name, _)| name).collect::<Vec<_>>()
         };
         assert_eq!(names(keyed), ["2024", "true", "Retro"]);
         assert_eq!(names(listed), ["0", "1"]);
+        // A number YAML and JSON spell otherwise is named as the listing spells it.
+        let floated = "---\nevents:\n    1e16:\n        start: 2026-12-20\n---\n";
+        assert_eq!(names(floated), ["1e+16"]);
 
-        for (name, kind) in [("2024", "the number 2024"), ("true", "the boolean true")] {
-            assert!(!has_event(keyed, name), "the tools take a text key alone");
-            let refused = check_reachable(keyed, name).expect_err("an event the tools cannot reach");
+        for (text, name, kind) in [(keyed, "2024", "the number 2024"), (keyed, "true", "the boolean true"), (floated, "1e+16", "the number 1e+16")] {
+            assert!(!has_event(text, name), "the tools take a text key alone");
+            let refused = check_reachable(text, name).expect_err("an event the tools cannot reach");
             assert!(refused.contains(kind), "{refused}");
             assert!(refused.contains(&format!("Quote its key, as `\"{name}\":`")), "{refused}");
             assert!(refused.contains("with read_note and update_note, or by hand"), "{refused}");
