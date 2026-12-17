@@ -622,6 +622,10 @@ struct EventSummary {
     recurs: bool,
     /// The `events:` entry exactly as the note declares it.
     declaration: serde_json::Value,
+    /// The version of the note the event was listed at, spelt as read_note gives one, for a
+    /// change of the event made of what this listed to name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    version: String,
 }
 
 /// One of a task's dates, which the web app draws on the calendar as an event of its own.
@@ -776,6 +780,7 @@ fn events_in_window(
                 note_title: entry.title.clone(),
                 occurrences_in_window: in_window.into_iter().map(|start| agenda_time(start, view)).collect(),
                 declaration,
+                version: entry.version.trim_matches('"').to_owned(),
             }));
         }
     }
@@ -2012,6 +2017,24 @@ mod tests {
         let summary = serde_json::to_value(&summaries[0].1).unwrap();
         assert_eq!(summary["version"], blob);
         assert_eq!(super::version_tag(summary["version"].as_str()).as_deref(), Some(entries[0].version.as_str()));
+    }
+
+    #[test]
+    fn list_events_names_the_version_each_event_was_listed_at() {
+        let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
+        let entries = [crate::models::ListEntry {
+            version: format!("\"{blob}\""),
+            ..crate::models::ListEntry::note("meetings.md", "events: { Standup: { start: 2026-11-02 } }")
+        }];
+        let reader = crate::note_events::Reader {
+            zone: chrono_tz::Asia::Tokyo,
+            now: "2026-11-11T00:00:00Z".parse().unwrap(),
+        };
+        let view = crate::agenda::View { reader, zone: chrono_tz::Asia::Tokyo };
+        let events = events_in_window(&entries, day("2026-11-01"), day("2026-11-07"), &view);
+        let event = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(event["version"], blob);
+        assert_eq!(super::version_tag(event["version"].as_str()).as_deref(), Some(entries[0].version.as_str()));
     }
 
     const TASK_A: &str = ".tasks/6f1c2c1e-2b1a-4d6e-9f3a-1b2c3d4e5f60.md";

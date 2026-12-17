@@ -207,7 +207,8 @@ impl Mory {
                        `end` has none.\n\n`source` says where each comes from. A `note` item \
                        carries its `path` and `event`, the key update_event edits it by, its \
                        `category` id, and `finished`; update_event also needs the note's \
-                       `version`, which read_note gives with the event as written. An \
+                       `version`, which read_note and list_events give with the event as \
+                       written. An \
                        `imported` one carries the subscribed `calendar` and its \
                        `calendar_name`, and is read-only; the calendar's \
                        `description` in `calendars`, where the user wrote one, says whose events it \
@@ -239,7 +240,11 @@ impl Mory {
                        `categories`, as declared, and the config's `alarms`, saying when events \
                        and task dates ring where a note does not. Events subscribed from an \
                        external calendar are a separate tool, list_imported_events.\n\nThis is the \
-                       declarations, for editing them. To ask what is on, use list_agenda.",
+                       declarations, for editing them. To ask what is on, use list_agenda.\
+                       \n\nEach event also gives the `version` of its note it was listed at, which \
+                       a change of it made of what this list showed passes to update_event or \
+                       remove_event, as one made of read_note passes that version: they then \
+                       refuse a change where the event has changed since.",
         annotations(title = "List events", read_only_hint = true, open_world_hint = false)
     )]
     pub async fn list_events(
@@ -697,8 +702,9 @@ impl Mory {
                        configured is refused rather than invented.\n\n`alarms` says when it \
                        rings, as offsets from the start (`-10m`, `+1h`) or times on its day \
                        (`09:00`, `-1d 18:00`); the sign is required, and `[]` silences it.\
-                       \n\nIt needs the `version` read_note gave for the note: an event of that \
-                       name made or taken away since is left as it is, and the change refused. \
+                       \n\nIt needs the `version` read_note or list_events gave for the note: an \
+                       event of that name made or taken away since is left as it is, and the \
+                       change refused. \
                        The result gives the `version` the note now has.",
         annotations(title = "Add an event", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
@@ -738,8 +744,9 @@ impl Mory {
                        be cleared here but not written. To move or change one occurrence of a \
                        rule, exclude it -- `exclusions` is set whole, so send those it has too \
                        -- and list what replaces it with `add_instances`, or write an override \
-                       with read_note and update_note.\n\nIt needs the `version` read_note gave \
-                       for the note, as the web app's editor names the version it read with \
+                       with read_note and update_note.\n\nIt needs the `version` read_note or \
+                       list_events gave for the note, as the web app's editor names the version \
+                       it read with \
                        every save: an event that changed since in any of its keys is left as it \
                        is, and the change refused, while a change since to the rest of the note \
                        is kept. The result gives the `version` the note now has.",
@@ -763,7 +770,8 @@ impl Mory {
                        Requires the notes:write scope.\n\nThe note itself stays; only that \
                        entry in the map goes. Events from a subscribed external calendar are \
                        not in any note and cannot be removed this way. It needs the `version` \
-                       read_note gave for the note: an event that changed since is left as it \
+                       read_note or list_events gave for the note: an event that changed since \
+                       is left as it \
                        is, and the removal refused. The result gives the `version` the note now \
                        has.",
         annotations(title = "Remove an event", read_only_hint = false, destructive_hint = true,
@@ -1018,11 +1026,11 @@ Write new ones with the offset.
 ordinal: `3wed` is the third Wednesday of the month.
 
 Start with search_notes to find a path, then read_note to read it. read_note gives the note's \
-`version` with it, which update_note, the task tools and the event tools ask for, and list_tasks \
-gives each task's, which the task tools take for a change made of what it listed, as they and the \
-event tools take the one each of them answers with: a note changed since you read it is not \
-replaced, nor a task's field changed since that a task tool sets, nor an event changed since that \
-an event tool changes, so read it again and make your change to what it holds now. To ask what is on, use \
+`version` with it, which update_note, the task tools and the event tools ask for. list_tasks gives \
+each task's and list_events each event's, which the task and the event tools take for a change made \
+of what they listed, as they take the one each of them answers with: a note changed since you read \
+it is not replaced, nor a task's field changed since that a task tool sets, nor an event changed \
+since that an event tool changes, so read it again and make your change to what it holds now. To ask what is on, use \
 list_agenda: it lists the notes' events, the subscribed calendars' and the tasks' dates together, \
 as the calendar shows them.";
 
