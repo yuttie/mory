@@ -472,6 +472,12 @@ mod tests {
         let unnamed = change(serde_json::json!({"path": ".tasks/t.md", "change": {"estimate": "1h"}}));
         assert!(unnamed.unwrap_err().to_string().contains("`version`"));
         assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": null, "change": {"estimate": "1h"}})).is_err());
+        // A blank one names none, and is refused as one left out is, rather than read as a version
+        // the note has left.
+        for blank in ["", "  ", "\"\"", "W/\"\""] {
+            let blank = change(serde_json::json!({"path": ".tasks/t.md", "version": blank, "change": {"estimate": "1h"}}));
+            assert!(blank.unwrap_err().to_string().contains("names no version"));
+        }
         assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": "\"0\"", "change": {"estimate": "1h"}})).is_ok());
     }
 
