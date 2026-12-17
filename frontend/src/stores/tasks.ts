@@ -340,14 +340,14 @@ export const useTasksStore = defineStore('tasks', () => {
 
     // Move a task and everything under it.
     //
-    // The hierarchy is the directory layout, so a move is a rename per file. Between those renames
-    // the listing describes a subtree whose parent has already moved; the forest builder re-roots
-    // the stragglers for that window rather than failing, and the final sync settles it.
+    // The hierarchy is the directory layout, so a move renames the task's file and every file in
+    // its directory. moried lays the move out and makes it in one commit, as it does for the
+    // `move_task` tool, so a move is the same whichever asks, and is made whole or not at all.
     //
-    // Moves run one at a time, each once the renames of the one before are done. A move reads from
-    // the forest which files to rename and where to, and one still renaming leaves it half moved: a
-    // task under it, moved meanwhile, would be renamed by both. Each rename is in the listing this
-    // store reads as soon as it is done, so the next move need not wait for a sync to show it too.
+    // Moves run one at a time, each once the one before is done. A move names the task and its new
+    // parent by their paths, read from the forest, and one still under way may be about to change
+    // either. Each move is in the listing this store reads as soon as it is done, so the next
+    // need not wait for a sync to show it too.
     let renaming: Promise<unknown> = Promise.resolve();
 
     function move(id: UUID, newParent: UUID | null): Promise<void> {
@@ -356,8 +356,9 @@ export const useTasksStore = defineStore('tasks', () => {
         return renamed.then((path) => path === null ? undefined : subset.settle(path, true));
     }
 
-    // Renames the files of a move, and gives the task's new path, or null for a move that changes
-    // nothing.
+    // Asks moried for a move, and gives the task's new path, or null for a move that changes
+    // nothing. What it would refuse anyway is refused here first where the forest shows it, to
+    // say so in the tree's own words.
     async function renameSubtree(id: UUID, newParent: UUID | null): Promise<string | null> {
         const current = forest.value.byId.get(id);
         if (current === undefined) {
@@ -369,33 +370,12 @@ export const useTasksStore = defineStore('tasks', () => {
         if (newParent !== null && descendants(forest.value, id).includes(newParent)) {
             throw new Error('A task cannot be moved under one of its own descendants.');
         }
-
-        // The file keeps its name, and a readable one with it, in the directory it moves to. Its
-        // own tasks are in the directory named by its UUID beside it, whatever its name.
-        const oldPath = current.path;
-        const oldParentDirectory = oldPath.slice(0, oldPath.lastIndexOf('/'));
-        const placed = pathUnder(newParent, id);
-        const newParentDirectory = placed.slice(0, placed.lastIndexOf('/'));
-        const newPath = newParentDirectory + oldPath.slice(oldParentDirectory.length);
-        if (oldPath === newPath) {
-            return null;
+        const parent = newParent === null ? undefined : forest.value.byId.get(newParent);
+        if (newParent !== null && parent === undefined) {
+            throw new Error(`Cannot place a task under an unknown task: ${newParent}`);
         }
-
-        // Deepest last, so a descendant is only moved once its new home exists.
-        const oldDirectory = `${oldParentDirectory}/${id}`;
-        const newDirectory = `${newParentDirectory}/${id}`;
-        const moves: [string, string][] = [[oldPath, newPath]];
-        for (const descendant of nodesOf(forest.value, descendants(forest.value, id))) {
-            moves.push([
-                descendant.path,
-                newDirectory + descendant.path.slice(oldDirectory.length),
-            ]);
-        }
-
-        for (const [from, to] of moves) {
-            await files.rename(from, to);
-        }
-        return newPath;
+        const renames = await files.moveTask(current.path, parent?.path ?? null);
+        return renames[0]?.[1] ?? null;
     }
 
     const allTasks = computed<TaskNode[]>(() => flatten(forest.value));
