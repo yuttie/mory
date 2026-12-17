@@ -61,14 +61,14 @@ function treeNamingFault(rest: string): string | null {
     return stem.length >= 36 && UUID_V4.test(stem.slice(-36)) ? null : `The file name ${quoted(file)} does not end with a UUIDv4. ${TREE_ADVICE}`;
 }
 
-const inTaskTree = (path: string) => path.startsWith(TASKS_DIR) && treeNamingFault(path.slice(TASKS_DIR.length)) === null;
+export const inTaskTree = (path: string) => path.startsWith(TASKS_DIR) && treeNamingFault(path.slice(TASKS_DIR.length)) === null;
 
 function uuidOf(path: string): string | null {
     return inTaskTree(path) ? stemOf(nameOf(path)).slice(-36) : null;
 }
 
 // The directory a task's subtasks are in: beside its file, named by its UUID alone.
-function taskDirectoryOf(path: string): string | null {
+export function taskDirectoryOf(path: string): string | null {
     const uuid = uuidOf(path);
     return uuid === null ? null : `${path.slice(0, path.lastIndexOf('/'))}/${uuid}`;
 }
