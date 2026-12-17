@@ -352,6 +352,17 @@ export function versionOf(etag: string | undefined): string | undefined {
     return etag?.replace(/^W\//, '');
 }
 
+// A save refused before it was sent, of a file read without the version it was at. Sent without
+// one, moried would write it whatever the file holds now, and sent as `absent`, would make it again
+// where it was deleted since; so nothing is sent, and the reader is told why rather than that the
+// file changed elsewhere, which need not be so. A first save of a file there was none of is not
+// one: moried answers a read of no file with 404, which is read as `absent`.
+export class ReadWithoutVersion extends Error {
+    constructor(path: string) {
+        super(`${path} was read without the version it was at, so this save could not be checked against it and was not made.`);
+    }
+}
+
 export async function getFile(path: string, etag?: string): Promise<{ content: string | null; etag: string }> {
     const response = await getAxios().get(`/v2/files/${encodePath(path)}`, {
         headers: etag ? { 'If-None-Match': etag } : {},
