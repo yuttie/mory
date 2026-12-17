@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
 import { API_URL, mockBackend } from './backend';
+import { CREATED_AT } from './creation';
 
 // A note is saved over the version it was read as, and over no other. One changed elsewhere since
 // -- on another device, through MCP -- is not written over until the reader says so, and moried is
@@ -126,10 +127,29 @@ test('asks before saving a new note over one made there meanwhile', async ({ con
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Really overwrite note?');
-    expect(repository.writes.map((write) => write.content)).toEqual(['# Theirs\n']);
+    const theirs = `---\ncreated_at: ${CREATED_AT}\n---\n\n# Theirs\n`;
+    expect(repository.writes.map((write) => write.content)).toEqual([theirs]);
     await dialog.getByRole('button', { name: 'OK' }).click();
     await expect.poll(() => repository.writes).toHaveLength(2);
+    // The text is this reader's, and the note's time the one it was made with.
     expect(repository.writes[1].content).toContain('Mine.');
+    expect(repository.writes[1].content).toContain(`created_at: ${CREATED_AT}\n`);
+});
+
+// A note made anew is a new note, whose time moried gives: the one the deleted note carried is not
+// taken for it, and the reader is told what to do rather than given another time unasked.
+test('says why a note deleted elsewhere is not made anew with the time it had', async ({ context, page }) => {
+    const repository = await mockBackend(context, { [PATH]: '---\ncreated_at: 2026-10-04 14:05:12+09:00\n---\n\n# Note\n' });
+    await open(page);
+    await type(page, 'Mine.');
+    await elsewhere(page, null);
+    await page.getByTitle('Save').click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Really create a new note?');
+    await dialog.getByRole('button', { name: 'OK' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'a new note is given its `created_at` by moried' })).toBeVisible();
+    expect(repository.writes).toEqual([]);
 });
 
 // A save answered once the reader has left for another note is of the note they left: the view

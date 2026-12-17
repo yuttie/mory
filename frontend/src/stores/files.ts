@@ -307,6 +307,14 @@ export const useFilesStore = defineStore('files', () => {
         return written;
     }
 
+    // A note saved over the version named, or made for `absent`: what moried wrote, which holds
+    // the `created_at` it gives a new note, and the version that is.
+    async function writeNote(path: string, content: string, expectedETag: string): Promise<{ version: string | undefined; content: string }> {
+        const written = await api.saveNoteChecked(path, content, expectedETag);
+        invalidate();
+        return written;
+    }
+
     async function read(path: string): Promise<string> {
         const res = await api.getNote(path);
         return res.data;
@@ -464,6 +472,7 @@ export const useFilesStore = defineStore('files', () => {
         read,
         readVersion,
         writeChecked,
+        writeNote,
         write,
         rename,
         moveNote,

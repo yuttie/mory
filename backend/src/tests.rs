@@ -3674,10 +3674,46 @@ fn commit_save_replaces_the_blob_and_leaves_the_rest_alone() {
 fn commit_save_creates_a_path_that_did_not_exist() {
     let fixture = write_fixture();
 
-    let commit = crate::models::commit_save(&fixture.repo, "deep/new.md", b"new\n", "Add")
+    let commit = crate::models::commit_save(&fixture.repo, "deep/new.txt", b"new\n", "Add")
         .expect("the save should succeed");
 
-    assert_eq!(fixture.blob_at(commit, "deep/new.md").as_deref(), Some("new\n"));
+    assert_eq!(fixture.blob_at(commit, "deep/new.txt").as_deref(), Some("new\n"));
+}
+
+/// Every save goes through `creation::held`, so a note is given its time as it is made, keeps it
+/// through a save that leaves it out, and is not saved with another.
+#[test]
+fn commit_save_gives_a_note_its_creation_time_and_keeps_it() {
+    use crate::models::{commit_save, commit_save_checked, written_in};
+    let fixture = write_fixture();
+    let time_of = |text: &str| crate::mcp::frontmatter::value(text).unwrap()["created_at"].clone();
+
+    let made = commit_save_checked(&fixture.repo, "deep/new.md", b"# New\n", "Add", "absent").unwrap().unwrap();
+    let (version, written) = written_in(&fixture.repo, made, "deep/new.md").unwrap();
+    let written = String::from_utf8(written).unwrap();
+    assert!(written.starts_with("---\ncreated_at: ") && written.ends_with("---\n\n# New\n"), "{written:?}");
+    assert_eq!(crate::entry_blob(&fixture.repo, "deep/new.md").unwrap().0, version);
+    let time = time_of(&written);
+    assert!(time.is_string());
+
+    // Replaced whole by text that never had the line, as a model or an editor sends one.
+    let edited = commit_save(&fixture.repo, "deep/new.md", b"---\ntags: [a]\n---\n\n# New, edited\n", "Edit").unwrap();
+    let kept = fixture.blob_at(edited, "deep/new.md").unwrap();
+    assert_eq!(time_of(&kept), time);
+    assert!(kept.ends_with("\ntags: [a]\n---\n\n# New, edited\n"), "{kept:?}");
+
+    let before = head_of(&fixture);
+    for sent in ["---\ncreated_at: 2020-01-01 00:00:00+09:00\n---\n# Backdated\n", "---\ncreated_at:\n---\n# Emptied\n"] {
+        let refused = commit_save(&fixture.repo, "deep/new.md", sent.as_bytes(), "Edit").unwrap_err();
+        assert!(refused.downcast_ref::<crate::creation::Refused>().is_some(), "{refused:#}");
+    }
+    let refused = commit_save_checked(&fixture.repo, "other.md", kept.as_bytes(), "Copy", "absent").unwrap_err();
+    assert!(refused.downcast_ref::<crate::creation::Refused>().is_some(), "{refused:#}");
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // The fixture's own note was committed without one, and is given none by a later save.
+    let old = commit_save(&fixture.repo, "note.md", b"second\n", "Edit").unwrap();
+    assert_eq!(fixture.blob_at(old, "note.md").as_deref(), Some("second\n"));
 }
 
 #[test]
@@ -3821,7 +3857,7 @@ fn commit_save_checked_takes_the_weak_etag_a_compressing_proxy_passes_on() {
     let weak = format!("W/\"{version}\"");
 
     assert!(commit_save_checked(&fixture.repo, path, b"# Task, edited\n", "Edit task", &weak).unwrap().is_some());
-    assert_eq!(crate::entry_blob(&fixture.repo, path).unwrap().1, b"# Task, edited\n");
+    assert!(crate::entry_blob(&fixture.repo, path).unwrap().1.ends_with(b"---\n\n# Task, edited\n"));
 
     // Still a version: the one read before the edit is stale, weak or not, and `absent` is no
     // entity tag a proxy could have weakened.
@@ -3918,6 +3954,38 @@ fn commit_rename_lets_a_file_take_the_place_it_leaves() {
     assert_eq!(fixture.blob_at(commit, "dir").as_deref(), Some("other\n"));
 }
 
+/// A rename writes nothing, so it gives no note its `created_at`, and a file that was no note,
+/// such as a text file or a settings file under `.mory/`, holds whatever time it was saved with.
+/// Moved to a note's path, it would be a note carrying a time moried never gave it.
+#[test]
+fn commit_rename_makes_no_note_of_a_file_carrying_a_time() {
+    use crate::models::{commit_rename, commit_save};
+    let fixture = write_fixture();
+    let carried = "---\ncreated_at: 2001-01-01 00:00:00+09:00\n---\n\n# Backdated\n";
+    commit_save(&fixture.repo, "draft.txt", carried.as_bytes(), "Add").unwrap();
+    commit_save(&fixture.repo, ".mory/draft.md", carried.as_bytes(), "Add").unwrap();
+    let before = head_of(&fixture);
+
+    for (from, to) in [("draft.txt", "draft.md"), (".mory/draft.md", "draft.md"), ("draft.txt", "ideas/draft.markdown")] {
+        let refused = commit_rename(&fixture.repo, from, to, "Rename").expect_err("no note is made with that time");
+        let why = refused.downcast_ref::<crate::creation::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains("2001-01-01 00:00:00+09:00") && why.0.contains("Remove the key"), "{why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // Without the key it becomes a note without a time, as a note moried did not make is.
+    commit_save(&fixture.repo, "plain.txt", b"---\ntags: [a]\n---\n# Plain\n", "Add").unwrap();
+    let moved = commit_rename(&fixture.repo, "plain.txt", "plain.md", "Rename").unwrap().unwrap();
+    assert_eq!(fixture.blob_at(moved, "plain.md").as_deref(), Some("---\ntags: [a]\n---\n# Plain\n"));
+    // A note moves as it is, its time with it, and so does a file that stays no note.
+    let made = commit_save(&fixture.repo, "made.md", b"# Made\n", "Add").unwrap();
+    let text = fixture.blob_at(made, "made.md");
+    let moved = commit_rename(&fixture.repo, "made.md", "ideas/made.md", "Rename").unwrap().unwrap();
+    assert_eq!(fixture.blob_at(moved, "ideas/made.md"), text);
+    let moved = commit_rename(&fixture.repo, "draft.txt", "draft.yaml", "Rename").unwrap().unwrap();
+    assert_eq!(fixture.blob_at(moved, "draft.yaml").as_deref(), Some(carried));
+}
+
 /// A note moved with the notes under it is one commit, on top of the HEAD it started from.
 #[test]
 fn commit_renames_moves_every_file_in_one_commit() {
@@ -4006,6 +4074,7 @@ fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
     crate::models::commit_save(&fixture.repo, "dir.md", b"dir\n", "Add").unwrap();
     crate::models::commit_save(&fixture.repo, "home.md", b"home\n", "Add").unwrap();
     let before = head_of(&fixture);
+    let dir = fixture.blob_at(before, "dir.md");
 
     let moved = crate::models::commit_note_move(&fixture.repo, "dir.md", Some("home.md"), None, false)
         .expect("the move should succeed")
@@ -4016,7 +4085,7 @@ fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
         ("dir.md".to_owned(), "home/dir.md".to_owned()),
         ("dir/other.md".to_owned(), "home/dir/other.md".to_owned()),
     ]);
-    assert_eq!(fixture.blob_at(commit, "home/dir.md").as_deref(), Some("dir\n"));
+    assert_eq!(fixture.blob_at(commit, "home/dir.md"), dir);
     assert_eq!(fixture.blob_at(commit, "home/dir/other.md").as_deref(), Some("other\n"));
     assert_eq!(fixture.blob_at(commit, "dir.md"), None);
     assert_eq!(fixture.blob_at(commit, "dir/other.md"), None);
@@ -4039,6 +4108,8 @@ fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
     crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}.md"), b"b\n", "Add").unwrap();
     crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}/{c}.md"), b"c\n", "Add").unwrap();
     let before = head_of(&fixture);
+    // As they were saved, each with the creation time a save gives a note.
+    let (task, subtask) = (fixture.blob_at(before, &format!(".tasks/{b}.md")), fixture.blob_at(before, &format!(".tasks/{b}/{c}.md")));
 
     let moved = crate::models::commit_move(
         &fixture.repo,
@@ -4052,8 +4123,8 @@ fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
         .expect("the task exists");
 
     let commit = moved.commit.expect("a commit is made");
-    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}.md")).as_deref(), Some("b\n"));
-    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}/{c}.md")).as_deref(), Some("c\n"));
+    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}.md")), task);
+    assert_eq!(fixture.blob_at(commit, &format!("{a}/{b}/{c}.md")), subtask);
     assert_eq!(fixture.blob_at(commit, &format!(".tasks/{b}.md")), None);
     let made = fixture.repo.find_commit(commit).unwrap();
     assert_eq!(made.parent_ids().collect::<Vec<_>>(), [before], "one commit for the whole move");
@@ -4345,6 +4416,37 @@ fn commit_files_accepts_the_same_content_again_without_committing() {
     assert_eq!(outcomes, [crate::models::Uploaded::Unchanged]);
     assert_eq!(commit, None);
     assert_eq!(head_of(&fixture), before, "HEAD must not move");
+}
+
+/// An uploaded note is made as a note is made any other way: given the time it is uploaded, and
+/// refused, that file alone and with why, where it carries a `created_at` of its own. A file that
+/// is no note is committed as it is, whatever it holds.
+#[test]
+fn commit_files_gives_an_uploaded_note_its_creation_time() {
+    use crate::models::Uploaded::{Refused, Written};
+    let fixture = write_fixture();
+    let backdated = "---\ncreated_at: 2001-01-01 00:00:00+09:00\n---\n# Backdated\n";
+    let files = vec![
+        (b"plain.md".to_vec(), b"# Plain\n".to_vec()),
+        (b"backdated.md".to_vec(), backdated.as_bytes().to_vec()),
+        (b"Backdated.markdown".to_vec(), backdated.as_bytes().to_vec()),
+        (b"backdated.txt".to_vec(), backdated.as_bytes().to_vec()),
+    ];
+    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files, None)
+        .expect("the upload should succeed");
+
+    assert!(matches!(&outcomes[..], [Written, Refused(_), Refused(_), Written]), "{outcomes:?}");
+    for outcome in &outcomes[1..3] {
+        let why = outcome.reason().unwrap();
+        assert!(why.contains("given its `created_at` by moried") && why.contains("Remove the key"), "{why}");
+    }
+    let commit = commit.expect("two files were written");
+    let plain = fixture.blob_at(commit, "plain.md").unwrap();
+    assert!(plain.starts_with("---\ncreated_at: ") && plain.ends_with("---\n\n# Plain\n"), "{plain:?}");
+    assert_eq!(fixture.blob_at(commit, "backdated.md"), None);
+    assert_eq!(fixture.blob_at(commit, "Backdated.markdown"), None);
+    assert_eq!(fixture.blob_at(commit, "backdated.txt").as_deref(), Some(backdated));
+    assert_eq!(message_of(&fixture, commit), "Upload 2 files");
 }
 
 fn assert_bad_path(result: anyhow::Result<impl std::fmt::Debug>) {

@@ -69,6 +69,7 @@ use models::*;
 mod agenda;
 mod alarms;
 mod calendar_config;
+mod creation;
 mod ical;
 mod mcp;
 mod note_events;
@@ -1306,6 +1307,12 @@ async fn get_notes_path(
     }
 }
 
+/// What a save answers with: the text moried wrote, where that is not the text it was sent.
+#[derive(Debug, Serialize)]
+struct NoteSaved {
+    content: Option<String>,
+}
+
 async fn put_notes_path(
     extract::Path(path): extract::Path<String>,
     extract::State(state): extract::State<AppState>,
@@ -1314,10 +1321,8 @@ async fn put_notes_path(
     tracing::debug!("put_notes_path");
     tracing::debug!("{:?}", note_save);
 
-    // The version a save leaves, for a client saving again to check against: reading the note
-    // back would find whatever has landed since, and take that for its own.
-    let saved_blob = match &note_save {
-        NoteSave::Save { content, .. } => Oid::hash_object(git2::ObjectType::Blob, content.as_bytes()).ok(),
+    let sent = match &note_save {
+        NoteSave::Save { content, .. } => Some(content.clone()),
         NoteSave::Rename { .. } => None,
     };
     let written = match note_save {
@@ -1340,11 +1345,28 @@ async fn put_notes_path(
     };
 
     match written {
-        Ok(Some(_)) => match saved_blob {
-            Some(blob) => v2::attach_oid(Json(&true).into_response(), blob),
+        // The version a save leaves, for a client saving again to check against, and the text
+        // where moried wrote other than it was sent, as it does a note's `created_at`. Both are
+        // read from the commit the save made: reading the note back would find whatever has
+        // landed since, and take that for its own.
+        Ok(Some(commit)) => match sent {
+            Some(sent) => match state.written(commit, &path) {
+                Ok((blob, content)) => {
+                    let content = String::from_utf8(content).ok().filter(|content| *content != sent);
+                    v2::attach_oid(Json(&NoteSaved { content }).into_response(), blob)
+                },
+                Err(e) => {
+                    tracing::error!("Failed to read back {}: {:?}", path, e);
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                },
+            },
             None => Json(&true).into_response(),
         },
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) if e.downcast_ref::<creation::Refused>().is_some() => {
+            tracing::info!("Refused to write {}: {:#}", path, e);
+            (StatusCode::CONFLICT, e.to_string()).into_response()
+        },
         Err(e) if e.downcast_ref::<models::PathConflict>().is_some() => {
             tracing::info!("Refused to write {}: {:#}", path, e);
             (StatusCode::CONFLICT, e.to_string()).into_response()
@@ -3838,6 +3860,12 @@ mod models {
     /// Commit one blob at `path`, replacing the file HEAD held there. A path that is a directory,
     /// or lies under a file, is refused with a `PathConflict`.
     ///
+    /// What is written is what `creation::held` makes of `content`: a note being made is given
+    /// its `created_at`, and one being replaced keeps the one it has, or the save is refused with
+    /// a `creation::Refused`. It is applied here, under the lock and against the blob being
+    /// replaced, so that no save reaches a note around it; `written_in` gives a caller what the
+    /// commit holds, where it has to say.
+    ///
     /// The four `commit_*` functions take `&Repository` rather than `&AppState` so the git
     /// logic can be exercised against a fixture repository on its own; the `AppState` methods
     /// add only the lock and the cache nudge.
@@ -3849,15 +3877,30 @@ mod models {
     ) -> Result<Oid> {
         check_path(path.as_bytes())?;
         let (mut index, head_commit) = head_index(repo)?;
-        match path_taken(&index, path.as_bytes()) {
-            None | Some(Taken::File(_)) => (),
+        let content = match path_taken(&index, path.as_bytes()) {
+            None => crate::creation::held(path, content, None)?,
+            // Anything at the path that is not a blob, such as a submodule, is no note to keep
+            // the time of.
+            Some(Taken::File(existing)) => match repo.find_blob(existing) {
+                Ok(blob) => crate::creation::held(path, content, Some(blob.content()))?,
+                Err(_) => std::borrow::Cow::Borrowed(content),
+            },
             Some(taken) => return Err(conflict(path.as_bytes(), &taken).into()),
-        }
-        let blob_oid = repo.blob(content).context("failed to write the blob")?;
+        };
+        let blob_oid = repo.blob(&content).context("failed to write the blob")?;
         index
             .add(&blob_index_entry(path.as_bytes(), blob_oid))
             .with_context(|| format!("failed to stage {}", path))?;
         commit_index(repo, &mut index, &head_commit, message)
+    }
+
+    /// The blob `commit` holds at `path`, and its content: what a save wrote, which is not always
+    /// what it was given, read from the commit it made rather than from HEAD, which may have
+    /// moved on.
+    pub(crate) fn written_in(repo: &Repository, commit: Oid, path: &str) -> Result<(Oid, Vec<u8>)> {
+        let entry = repo.find_commit(commit)?.tree()?.get_path(std::path::Path::new(path))?;
+        let blob = repo.find_blob(entry.id())?;
+        Ok((blob.id(), blob.content().to_vec()))
     }
 
     /// Whether two entity tags name the same version, either or both marked weak: RFC 9110's weak
@@ -3903,14 +3946,26 @@ mod models {
         commit_save(repo, path, content, message).map(Some)
     }
 
-    /// Move the blob at `from` to `to`, keeping its mode. `None` when `from` is not in HEAD, and a
+    /// Move the blob at `from` to `to`, keeping its mode: the one rename the web app's note view
+    /// and the `rename_note` tool both make. `None` when `from` is not in HEAD, and a
     /// `PathConflict` when anything but `from` itself is at `to` or above it.
+    ///
+    /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
+    /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
+    /// (`creation::moved`). Checked against HEAD under the lock the caller holds, as the commit is.
     pub(crate) fn commit_rename(
         repo: &Repository,
         from: &str,
         to: &str,
         message: &str,
     ) -> Result<Option<Oid>> {
+        check_path(to.as_bytes())?;
+        let (index, _) = head_index(repo)?;
+        if let Some(entry) = find_index_entry(&index, from) {
+            if let Ok(blob) = repo.find_blob(entry.id) {
+                crate::creation::moved(from, to, blob.content())?;
+            }
+        }
         commit_renames(repo, &[(from.to_owned(), to.to_owned())], message)
     }
 
@@ -4252,6 +4307,10 @@ mod models {
     /// same upload, holds different content, and where `path_taken` finds anything else. `None`
     /// when nothing was written.
     ///
+    /// A note is held to `creation::held` as a save of a new one is: written with the time it is
+    /// uploaded as its `created_at`, and refused where it carries one of its own, or frontmatter
+    /// that does not read. The rule is the note's, whatever door it came in by.
+    ///
     /// Paths are bytes because they come from a multipart filename, which git stores verbatim
     /// and which need not be UTF-8.
     pub(crate) fn commit_files(
@@ -4270,12 +4329,17 @@ mod models {
                 continue;
             }
             let outcome = match path_taken(&index, path) {
-                None => {
-                    repo.blob(content).context("failed to write the blob")?;
-                    index
-                        .add(&blob_index_entry(path, blob_oid))
-                        .with_context(|| format!("failed to stage {}", String::from_utf8_lossy(path)))?;
-                    Uploaded::Written
+                // A note is made as one is made any other way: given its `created_at`, or refused,
+                // that file alone, where it carries one of its own.
+                None => match crate::creation::held(&String::from_utf8_lossy(path), content, None) {
+                    Ok(written) => {
+                        let blob = repo.blob(&written).context("failed to write the blob")?;
+                        index
+                            .add(&blob_index_entry(path, blob))
+                            .with_context(|| format!("failed to stage {}", String::from_utf8_lossy(path)))?;
+                        Uploaded::Written
+                    },
+                    Err(refused) => Uploaded::Refused(refused.to_string()),
                 },
                 Some(Taken::File(existing)) if existing == blob_oid => Uploaded::Unchanged,
                 Some(taken) => {
@@ -4565,6 +4629,11 @@ mod models {
                 self.nudge_cache().await;
             }
             Ok(commit_id)
+        }
+
+        /// What the save that made `commit` wrote at `path`, as `written_in` reads it.
+        pub fn written(&self, commit: Oid, path: &str) -> Result<(Oid, Vec<u8>)> {
+            written_in(&self.repo.lock().unwrap(), commit, path)
         }
 
         /// Remove the blob at `path`. `None` when it is not in HEAD.

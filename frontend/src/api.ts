@@ -362,7 +362,17 @@ export async function saveFileChecked(path: string, content: string, expectedETa
     return versionOf(response.headers?.etag);
 }
 
-// Why moried refused a write, as it says it: a path already taken, or one that names no file.
+// Saves a note over the version named, and resolves to what moried wrote and its version. The
+// text is not always the text sent: moried gives a new note its `created_at` and puts back the
+// one a note had, and says so by answering with the text it wrote instead.
+export async function saveNoteChecked(path: string, content: string, expectedETag: string): Promise<{ version: string | undefined; content: string }> {
+    const response = await getAxios().put(`/notes/${encodePath(path)}`, { Save: { content, message: `Update ${path}`, expected_etag: expectedETag } });
+    const written: unknown = response.data?.content;
+    return { version: versionOf(response.headers?.etag), content: typeof written === 'string' ? written : content };
+}
+
+// Why moried refused a write, as it says it: a path already taken, one that names no file, or a
+// note's `created_at` given by hand.
 // Its 409 and 400 carry the reason as text, where the error's own message gives only the status,
 // and so does the 422 axum answers a body with that does not read as what the route takes: a field
 // it does not know, or a value of the wrong type.

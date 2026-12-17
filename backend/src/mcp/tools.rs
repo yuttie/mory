@@ -1164,14 +1164,25 @@ struct NoteWritten {
     commit: String,
     message: String,
     version: String,
+    /// The note as written, where moried wrote other than it was sent: with the `created_at` it
+    /// gives a new note, or the one the note had put back. What the next update_note replaces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
 }
 
 impl NoteWritten {
-    fn new(path: String, commit: git2::Oid, message: String, content: &[u8]) -> Result<Self, ErrorData> {
-        // The blob's ID, which is what `read_note` gives as a note's version.
-        let version = git2::Oid::hash_object(git2::ObjectType::Blob, content)
+    /// From what the commit holds, as `AppState::written` reads it: the blob's ID is what
+    /// `read_note` gives as a note's version, and the content is not always what was `sent`.
+    fn new(path: String, commit: git2::Oid, message: String, sent: &str, (version, written): (git2::Oid, Vec<u8>)) -> Self {
+        let content = String::from_utf8(written).ok().filter(|written| written != sent);
+        Self { path, commit: commit.to_string(), message, version: version.to_string(), content }
+    }
+
+    /// The answer for the save that made `commit`.
+    fn of(state: &AppState, path: String, commit: git2::Oid, message: String, sent: &str) -> Result<CallToolResult, ErrorData> {
+        let written = state.written(commit, &path)
             .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-        Ok(Self { path, commit: commit.to_string(), message, version: version.to_string() })
+        json_result(&Self::new(path, commit, message, sent, written))
     }
 }
 
@@ -1352,7 +1363,7 @@ pub struct CreateNoteArgs {
 
 pub async fn create_note(
     state: &AppState,
-    mut args: CreateNoteArgs,
+    args: CreateNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
     let path = match new_note_path(args.path.as_deref()) {
         Ok(path) => path,
@@ -1370,19 +1381,15 @@ pub async fn create_note(
     if let Err(message) = check_settings(&path, &args.content) {
         return Ok(tool_error(message));
     }
-    if path.ends_with(".md") {
-        args.content = match frontmatter::with_created_at(&args.content, None) {
-            Ok(content) => content,
-            Err(error) => return Ok(tool_error(error.to_string())),
-        };
-    }
-
+    // moried gives a note its `created_at` as it commits one, and refuses a note that brings its
+    // own: `creation::held`, which every save goes through.
     match state.save_note_checked(&path, args.content.as_bytes(), &args.message, "absent").await {
-        Ok(Some(commit)) => json_result(&NoteWritten::new(path, commit, args.message, args.content.as_bytes())?),
+        Ok(Some(commit)) => NoteWritten::of(state, path, commit, args.message, &args.content),
         Ok(None) => Ok(tool_error(format!(
             "{path:?} was created while this call was being made. Use update_note to replace its \
              content.",
         ))),
+        Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some() => Ok(tool_error(e.to_string())),
         Err(e) => {
             tracing::error!("MCP create_note failed for {}: {:?}", path, e);
             Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
@@ -1407,7 +1414,7 @@ pub struct UpdateNoteArgs {
 
 pub async fn update_note(
     state: &AppState,
-    mut args: UpdateNoteArgs,
+    args: UpdateNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
     // `safe_path`, not `writable_path`: the name is already whatever it is, and refusing to edit
     // the content of a badly-named note would help nobody.
@@ -1427,12 +1434,12 @@ pub async fn update_note(
         return Ok(tool_error(message));
     }
 
-    if path.ends_with(".md") {
-        let existing = note_text(state, &path).await?;
-        args.content = match frontmatter::with_created_at(&args.content, existing.as_deref()) {
-            Ok(content) => content,
-            Err(error) => return Ok(tool_error(error.to_string())),
-        };
+    // A note whose frontmatter does not read would be written as it is, as the web app's editor
+    // may leave one: sent by a model, it is a mistake to say rather than a draft to keep.
+    if crate::creation::applies(&path) {
+        if let Some(why) = crate::creation::fault(&args.content) {
+            return Ok(tool_error(format!("{path:?} was not written: {why}.")));
+        }
     }
 
     // Only over the version the caller read. This replaces the whole file, so over any other it
@@ -1440,13 +1447,14 @@ pub async fn update_note(
     // either side being told. The version is the blob's ID, as an ETag spells one.
     let expected = format!("\"{}\"", args.version.trim().trim_matches('"'));
     match state.save_note_checked(&path, args.content.as_bytes(), &args.message, &expected).await {
-        Ok(Some(commit)) => json_result(&NoteWritten::new(path, commit, args.message, args.content.as_bytes())?),
+        Ok(Some(commit)) => NoteWritten::of(state, path, commit, args.message, &args.content),
         Ok(None) => Ok(tool_error(format!(
             "{path:?} is not at that version: it has changed since it was read, or the version \
              is not one read_note gave for it. Nothing was written. Read it again with read_note, \
              make the change to what it holds now, and send that with the version read_note \
              gives.",
         ))),
+        Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some() => Ok(tool_error(e.to_string())),
         Err(e) => {
             tracing::error!("MCP update_note failed for {}: {:?}", path, e);
             Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
@@ -1557,6 +1565,10 @@ pub async fn rename_note(
             message,
         }),
         Ok(None) => Ok(tool_error(format!("No file at {from:?}, so nothing was renamed."))),
+        Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some() => {
+            tracing::info!("MCP rename_note refused {} -> {}: {:#}", from, to, e);
+            Ok(tool_error(e.to_string()))
+        },
         Err(e) => {
             tracing::error!("MCP rename_note failed for {} -> {}: {:?}", from, to, e);
             Ok(tool_error(format!("{from:?} could not be renamed: {e:#}")))
@@ -1681,13 +1693,24 @@ mod tests {
         }
     }
 
-    /// The version a write answers with is the one `read_note` would give for what it wrote: the
-    /// blob's ID, which `git hash-object` gives for the same bytes.
+    /// A write answers with the version of what it wrote, and with the text only where that is
+    /// not the text it was sent.
     #[test]
     fn a_written_note_names_the_version_it_left() {
         let commit = git2::Oid::ZERO_SHA1;
-        let written = NoteWritten::new("note.md".to_owned(), commit, "Add".to_owned(), b"hello\n").unwrap();
-        assert_eq!(written.version, "ce013625030ba8dba906f756967f9e9ca394464a");
+        let blob = |text: &str| git2::Oid::hash_object(git2::ObjectType::Blob, text.as_bytes()).unwrap();
+        let answer = |sent: &str, written: &str| serde_json::to_value(
+            NoteWritten::new("note.md".to_owned(), commit, "Add".to_owned(), sent, (blob(written), written.as_bytes().to_vec())),
+        ).unwrap();
+
+        let same = answer("hello\n", "hello\n");
+        assert_eq!(same["version"], "ce013625030ba8dba906f756967f9e9ca394464a");
+        assert_eq!(same.get("content"), None);
+
+        let stamped = "---\ncreated_at: 2026-10-04 14:05:12+09:00\n---\n\nhello\n";
+        let other = answer("hello\n", stamped);
+        assert_eq!(other["version"], blob(stamped).to_string());
+        assert_eq!(other["content"], stamped);
     }
 
     fn yaml(text: &str) -> serde_yaml::Value {
