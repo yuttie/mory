@@ -270,6 +270,17 @@ export function renameNote(oldPath: string, newPath: string) {
   });
 }
 
+// Moves a note under the note at `parent`, or to the top level for `null`, with the files under
+// it, in one commit, and gives what it renamed, the note first: nothing for a note already there.
+// moried lays the move out, as it does for the `move_note` tool, so a move is the same whichever
+// asks. With `dryRun` nothing is moved: the answer is what would be, and a move that would be
+// refused is refused, for the reason to be said before it is asked for.
+export async function moveNote(path: string, parent: string | null, dryRun = false): Promise<[string, string][]> {
+    const response = await getAxios().post('/v2/note-moves', { path, parent, dry_run: dryRun });
+    const renames = response.data.renames as { from: string; to: string }[];
+    return renames.map(({ from, to }) => [from, to]);
+}
+
 // A file's version as moried names it: its ETag, without the weak mark a proxy compressing the file
 // on its way puts on it, as nginx does whenever it gzips one. The browser's cache, revalidating a
 // file, can pass on moried's own tag instead, and one version must not read as two.

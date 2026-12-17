@@ -325,6 +325,18 @@ export const useFilesStore = defineStore('files', () => {
         ));
     }
 
+    // Moves a note in the note tree, with the files under it, and gives what moried renamed for
+    // it, the note first. They are in the listing at once, as one rename is.
+    async function moveNote(path: string, parent: string | null): Promise<[string, string][]> {
+        const renames = await api.moveNote(path, parent);
+        const renamed = new Map(renames);
+        await patchEntries((entries) => entries.map((entry) => {
+            const to = renamed.get(entry.path);
+            return to === undefined ? entry : { ...entry, path: to };
+        }));
+        return renames;
+    }
+
     async function remove(path: string): Promise<boolean> {
         const res = await api.deleteNote(path);
         const deleted = res.data === true;
@@ -409,6 +421,7 @@ export const useFilesStore = defineStore('files', () => {
         writeChecked,
         write,
         rename,
+        moveNote,
         remove,
         upload,
         search,

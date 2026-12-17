@@ -3918,6 +3918,159 @@ fn commit_rename_lets_a_file_take_the_place_it_leaves() {
     assert_eq!(fixture.blob_at(commit, "dir").as_deref(), Some("other\n"));
 }
 
+/// A note moved with the notes under it is one commit, on top of the HEAD it started from.
+#[test]
+fn commit_renames_moves_every_file_in_one_commit() {
+    let fixture = write_fixture();
+    let before = head_of(&fixture);
+
+    let renames = [
+        ("note.md".to_owned(), "dir/note.md".to_owned()),
+        ("dir/other.md".to_owned(), "dir/note/other.md".to_owned()),
+    ];
+    let commit = crate::models::commit_renames(&fixture.repo, &renames, "Rename")
+        .expect("the renames should succeed")
+        .expect("the sources exist");
+
+    assert_eq!(fixture.blob_at(commit, "dir/note.md").as_deref(), Some("first\n"));
+    assert_eq!(fixture.blob_at(commit, "dir/note/other.md").as_deref(), Some("other\n"));
+    assert_eq!(fixture.blob_at(commit, "note.md"), None);
+    assert_eq!(fixture.blob_at(commit, "dir/other.md"), None);
+    let parents: Vec<_> = fixture.repo.find_commit(commit).unwrap().parent_ids().collect();
+    assert_eq!(parents, [before], "one commit for the whole move");
+}
+
+/// Each rename is checked against what the ones before it leave: a file may go where an earlier
+/// one was, and may not go where an earlier one went.
+#[test]
+fn commit_renames_makes_each_rename_after_the_ones_before_it() {
+    let fixture = write_fixture();
+
+    let swap = [
+        ("note.md".to_owned(), "spare.md".to_owned()),
+        ("dir/other.md".to_owned(), "note.md".to_owned()),
+    ];
+    let commit = crate::models::commit_renames(&fixture.repo, &swap, "Rename")
+        .expect("the renames should succeed")
+        .expect("the sources exist");
+    assert_eq!(fixture.blob_at(commit, "note.md").as_deref(), Some("other\n"));
+    assert_eq!(fixture.blob_at(commit, "spare.md").as_deref(), Some("first\n"));
+
+    let before = head_of(&fixture);
+    let onto_each_other = [
+        ("note.md".to_owned(), "one.md".to_owned()),
+        ("spare.md".to_owned(), "one.md".to_owned()),
+    ];
+    assert_conflict(crate::models::commit_renames(&fixture.repo, &onto_each_other, "Rename"));
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+}
+
+/// A rename that cannot be made leaves the ones before it unmade too.
+#[test]
+fn commit_renames_makes_all_of_them_or_none() {
+    let fixture = write_fixture();
+    let before = head_of(&fixture);
+
+    let refused = [
+        ("note.md".to_owned(), "moved.md".to_owned()),
+        ("dir/other.md".to_owned(), "moved.md/other.md".to_owned()),
+    ];
+    assert_conflict(crate::models::commit_renames(&fixture.repo, &refused, "Rename"));
+
+    let missing = [
+        ("note.md".to_owned(), "moved.md".to_owned()),
+        ("absent.md".to_owned(), "elsewhere.md".to_owned()),
+    ];
+    let renamed = crate::models::commit_renames(&fixture.repo, &missing, "Rename")
+        .expect("a missing source is not an error");
+    assert!(renamed.is_none());
+
+    let bad = [
+        ("note.md".to_owned(), "moved.md".to_owned()),
+        ("dir/other.md".to_owned(), "/moved/other.md".to_owned()),
+    ];
+    assert_bad_path(crate::models::commit_renames(&fixture.repo, &bad, "Rename"));
+
+    let none = crate::models::commit_renames(&fixture.repo, &[], "Rename")
+        .expect("no renames is not an error");
+    assert!(none.is_none());
+
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+    assert_eq!(fixture.blob_at(before, "note.md").as_deref(), Some("first\n"));
+}
+
+/// One commit for the note and what is under it, on top of the HEAD it started from.
+#[test]
+fn commit_note_move_moves_a_note_and_its_directory_in_one_commit() {
+    let fixture = write_fixture();
+    crate::models::commit_save(&fixture.repo, "dir.md", b"dir\n", "Add").unwrap();
+    crate::models::commit_save(&fixture.repo, "home.md", b"home\n", "Add").unwrap();
+    let before = head_of(&fixture);
+
+    let moved = crate::models::commit_note_move(&fixture.repo, "dir.md", Some("home.md"), None, false)
+        .expect("the move should succeed")
+        .expect("the note exists");
+
+    let commit = moved.commit.expect("a commit is made");
+    assert_eq!(moved.renames, [
+        ("dir.md".to_owned(), "home/dir.md".to_owned()),
+        ("dir/other.md".to_owned(), "home/dir/other.md".to_owned()),
+    ]);
+    assert_eq!(fixture.blob_at(commit, "home/dir.md").as_deref(), Some("dir\n"));
+    assert_eq!(fixture.blob_at(commit, "home/dir/other.md").as_deref(), Some("other\n"));
+    assert_eq!(fixture.blob_at(commit, "dir.md"), None);
+    assert_eq!(fixture.blob_at(commit, "dir/other.md"), None);
+    let made = fixture.repo.find_commit(commit).unwrap();
+    assert_eq!(made.parent_ids().collect::<Vec<_>>(), [before], "one commit for the whole move");
+    assert_eq!(
+        made.message().ok(),
+        Some("Move dir.md to home/dir.md\n\nWith it:\n\n- dir/other.md to home/dir/other.md\n"),
+    );
+}
+
+#[test]
+fn commit_note_move_only_tries_a_dry_run() {
+    let fixture = write_fixture();
+    crate::models::commit_save(&fixture.repo, "dir.md", b"dir\n", "Add").unwrap();
+    let before = head_of(&fixture);
+
+    let tried = crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, true)
+        .expect("the move could be made")
+        .expect("the note exists");
+    assert_eq!(tried.renames, [("note.md".to_owned(), "dir/note.md".to_owned())]);
+    assert_eq!(tried.commit, None);
+
+    // A file already at the path the note would take, which only making the renames finds.
+    crate::models::commit_save(&fixture.repo, "dir/note.md", b"taken\n", "Add").unwrap();
+    let before_refusal = head_of(&fixture);
+    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, true));
+    assert_conflict(crate::models::commit_note_move(&fixture.repo, "note.md", Some("dir.md"), None, false));
+    assert_eq!(head_of(&fixture), before_refusal, "HEAD must not move");
+    assert_ne!(before, before_refusal);
+}
+
+#[test]
+fn commit_note_move_makes_no_commit_where_there_is_nothing_to_move() {
+    let fixture = write_fixture();
+    let before = head_of(&fixture);
+
+    let there = crate::models::commit_note_move(&fixture.repo, "note.md", None, None, false)
+        .expect("a note already there is not an error")
+        .expect("the note exists");
+    assert!(there.renames.is_empty());
+    assert_eq!(there.commit, None);
+
+    let absent = crate::models::commit_note_move(&fixture.repo, "absent.md", None, None, false)
+        .expect("a missing note is not an error");
+    assert_eq!(absent, None);
+
+    let refused = crate::models::commit_note_move(&fixture.repo, "note.md", Some("note.md"), None, false)
+        .expect_err("a note does not go under itself");
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some());
+
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+}
+
 /// A browser names an upload, so `image.png` is as likely a second picture as a new version of
 /// the first, and replacing it would change every note that shows it.
 #[test]

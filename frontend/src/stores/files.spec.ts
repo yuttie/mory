@@ -128,6 +128,22 @@ vi.mock('@/api', () => ({
         commit((files) => files.delete(path));
         return { data: true };
     },
+    moveNote: async (path: string, parent: string | null) => {
+        const directory = parent === null ? '' : `${parent.replace(/\.md$/, '')}/`;
+        const old = path.replace(/\.md$/, '');
+        const renames: [string, string][] = [];
+        commit((files) => {
+            for (const from of Array.from(files.keys())) {
+                if (from === path || from.startsWith(`${old}/`)) {
+                    const to = directory + from.slice(path.lastIndexOf('/') + 1);
+                    files.delete(from);
+                    files.set(to, entry(to));
+                    renames.push([from, to]);
+                }
+            }
+        });
+        return renames;
+    },
 }));
 
 import { useFilesStore } from '@/stores/files';
@@ -322,6 +338,19 @@ describe('the files store', () => {
         idb.hold = null;
         expect(paths(await tab.list())).toEqual(['a.md', 'c.md']);
         expect(tab.commitId).toBe(head);
+    });
+
+    // In the listing at once, without waiting for a sync to show them, as one rename is.
+    it('lists the files of a move where they went as soon as it is made', async () => {
+        const tab = newTab();
+        await tab.write('a/x.md', '# X');
+        await tab.write('b.md', '# B');
+        expect(paths(await tab.list())).toEqual(['a.md', 'a/x.md', 'b.md']);
+
+        expect(await tab.moveNote('a.md', 'b.md')).toEqual([['a.md', 'b/a.md'], ['a/x.md', 'b/a/x.md']]);
+
+        expect(paths(tab.entries)).toEqual(['b.md', 'b/a.md', 'b/a/x.md']);
+        expect(paths(await tab.refresh())).toEqual(['b.md', 'b/a.md', 'b/a/x.md']);
     });
 
     // A write patches nothing, only marks the listing stale, so it is the sync after that one

@@ -11,6 +11,7 @@ import {
     isHiddenPath,
     noteBreadcrumbs,
     noteRouteFor,
+    parentNoteOf,
 } from '@/note-forest';
 import type { NoteNode, NoteTreeItem } from '@/note-forest';
 
@@ -324,5 +325,25 @@ describe('canHaveChildNote', () => {
         const child = childNotePath(parent, 'x');
         const forest = buildNoteForest([entry(parent, { mime_type: 'text/plain' }), entry(child)]);
         expect(forest.byId.get(child)?.parent).not.toBe(parent);
+    });
+});
+
+describe('the note above a note', () => {
+    const entries = [
+        entry('projects.md'),
+        entry('projects/plan.md'),
+        entry('loose/draft.md'),
+        entry('photo.jpg', { mime_type: 'image/jpeg' }),
+        entry('photo/caption.md'),
+    ];
+
+    it('is the note covering its directory', () => {
+        expect(parentNoteOf(entries, 'projects/plan.md')).toBe('projects.md');
+    });
+
+    it('is none at the top level, or in a directory no note covers', () => {
+        expect(parentNoteOf(entries, 'projects.md')).toBeNull();
+        expect(parentNoteOf(entries, 'loose/draft.md')).toBeNull();
+        expect(parentNoteOf(entries, 'photo/caption.md')).toBeNull();
     });
 });
