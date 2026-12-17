@@ -258,6 +258,16 @@ export const useTasksStore = defineStore('tasks', () => {
                     { cause: error },
                 );
             }
+            // moried finds no note where the task was read: it was moved, renamed or deleted
+            // elsewhere since. The editor is left open on what was typed rather than following the
+            // task, which a deletion would close it on.
+            if (axios.isAxiosError(error) && error.response?.status === 404 && task.source !== undefined) {
+                throw new Error(
+                    'The task was moved, renamed or deleted elsewhere since it was opened, so it was '
+                        + 'not saved. Copy anything you want to keep, then close it and open it again.',
+                    { cause: error },
+                );
+            }
             throw refused(error);
         }
         try {

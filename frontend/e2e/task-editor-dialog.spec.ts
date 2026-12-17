@@ -480,6 +480,31 @@ test('refuses to save over a change made since the task was opened to what it ch
     await expect(title(page)).toHaveValue('First step');
 });
 
+// The editor saves to the path it read the task from, which a move, a rename or a deletion
+// elsewhere empties: moried finds no note there. Said so, rather than as moried's bare 404, and the
+// editor stays open on what was typed.
+test('says a task moved elsewhere since it was opened was not saved', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    await page.evaluate(async ([url, path]) => {
+        await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, parent: null }),
+        });
+    }, [`${API_URL}v2/task-moves`, `.tasks/${PROJECT}/${STEP}.md`]);
+    expect(repository.renames).toEqual([{ from: `.tasks/${PROJECT}/${STEP}.md`, to: `.tasks/${STEP}.md` }]);
+
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('The task was moved, renamed or deleted elsewhere since it was opened, so it was not saved.')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
+    await expect(title(page)).toHaveValue('First step');
+});
+
 // Many older notes write a status's time without its offset, which every reader takes and no tool
 // writes. moried keeps one the editor sends back unchanged, so the editor must not refuse it either:
 // the task would be unsavable over a time nobody touched.
