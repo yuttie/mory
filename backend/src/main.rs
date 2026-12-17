@@ -1842,6 +1842,27 @@ fn extract_listing(blob: &[u8], mime_type: &str) -> (Option<serde_yaml::Value>, 
     }
 }
 
+/// The name the listing gives a frontmatter key (`listable`), which the web app and list_events
+/// name an event by, or what the key is where it can give none, for the warning about it.
+pub(crate) fn listed_key(key: &serde_yaml::Value) -> Result<String, String> {
+    use serde_yaml::Value;
+
+    match key {
+        Value::String(name) => Ok(name.clone()),
+        Value::Bool(flag) => Ok(flag.to_string()),
+        // Not as `Number` displays itself, which is not always serde_json's spelling: `1e16` is
+        // `1e+16` to serde_json.
+        Value::Number(number) if number.is_finite() => {
+            serde_json::to_string(number).map_err(|_| format!("`{number}`"))
+        },
+        Value::Number(number) => Err(format!("`{number}`")),
+        Value::Null => Err("a null key".to_owned()),
+        Value::Sequence(_) => Err("a list key".to_owned()),
+        Value::Mapping(_) => Err("a mapping key".to_owned()),
+        Value::Tagged(tagged) => Err(format!("a key tagged `{}`", tagged.tag)),
+    }
+}
+
 /// `value` as the listing can hold it: the cache stores metadata as JSON, whose keys are strings.
 ///
 /// A key is named as serde_json writes it, so frontmatter the cache could already hold is listed
@@ -1866,21 +1887,7 @@ fn listable(value: serde_yaml::Value, at: Option<&str>, left_out: &mut Vec<Strin
         Value::Mapping(mapping) => {
             let mut listed = serde_yaml::Mapping::with_capacity(mapping.len());
             for (key, value) in mapping {
-                let name = match &key {
-                    Value::String(name) => Ok(name.clone()),
-                    Value::Bool(flag) => Ok(flag.to_string()),
-                    // Not as `Number` displays itself, which is not always serde_json's spelling:
-                    // `1e16` is `1e+16` to serde_json.
-                    Value::Number(number) if number.is_finite() => {
-                        serde_json::to_string(number).map_err(|_| format!("`{number}`"))
-                    },
-                    Value::Number(number) => Err(format!("`{number}`")),
-                    Value::Null => Err("a null key".to_owned()),
-                    Value::Sequence(_) => Err("a list key".to_owned()),
-                    Value::Mapping(_) => Err("a mapping key".to_owned()),
-                    Value::Tagged(tagged) => Err(format!("a key tagged `{}`", tagged.tag)),
-                };
-                match name {
+                match listed_key(&key) {
                     Ok(name) => {
                         let value = listable(value, Some(&within(&name)), left_out);
                         if listed.insert(Value::String(name.clone()), value).is_some() {

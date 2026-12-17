@@ -166,7 +166,7 @@ pub struct EditError(pub String);
 
 /// What to do with a note this module will not edit: change it as text, as whoever is told can,
 /// in the web app or through the tools, or with any editor.
-const AS_TEXT: &str = "Change it as text instead: in the note's own view in the web app, with read_note \
+pub(super) const AS_TEXT: &str = "Change it as text instead: in the note's own view in the web app, with read_note \
                        and update_note, or by hand.";
 
 impl std::fmt::Display for EditError {

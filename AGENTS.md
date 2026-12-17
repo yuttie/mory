@@ -306,7 +306,14 @@ that a rewrite would silently expand into independent copies.
 that start in the window, which `note_events` expands as the calendar does. It did not expand
 rules while a Rust expander for notes would have had nothing comparing it to the frontend; once
 `fixtures/calendar/notes/` held `note_events` to `eventsFromEntries` for the alarms, it was made to
-expand them on purpose.
+expand them on purpose. It names each event as the calendar does (`note_events::declared_events`):
+by its key, a key that is a number or a boolean by its text, and an item of an `events` written as
+a list by its place in it. The event tools find an event only by a key that is text, as the
+in-place editor edits one, so they refuse a call where the event is one of those, saying to quote
+its key or write `events` as a mapping (`event_tools::check_reachable`), rather than answer that
+the note declares no event of the name `list_events` gave. They refuse one keyed by text beside a
+key named alike too, as the listing keeps only the later of the two. The editor is not taught such
+keys: one quoted, or a list made a mapping, is drawn as before and edited by the tools.
 
 The event categories are returned the same way: as `.mory/calendars.yaml` declares them, never
 applied to the events. Resolving them in Rust would be a second copy of `resolveCategory`.
