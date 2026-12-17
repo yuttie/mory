@@ -714,13 +714,23 @@ fn check_reachable(text: &str, name: &str) -> Result<(), String> {
              `events` as a mapping, each event under its name. {}",
             frontmatter::AS_TEXT,
         )),
-        Some(Value::Mapping(events)) if !events.contains_key(name) => {
+        Some(Value::Mapping(events)) => {
             // Named as the listing names it, which list_events names the event by.
             let keyed = events.keys().find(|key| !key.is_string() && crate::listed_key(key).ok().as_deref() == Some(name));
             let Some(key) = keyed else {
                 return Ok(());
             };
             let kind = if key.is_bool() { "boolean" } else { "number" };
+            // The listing keeps only the later of the two, as JavaScript does, so the tools would
+            // edit an event under its text key that nothing draws where that key comes first.
+            if events.contains_key(name) {
+                return Err(format!(
+                    "this note's `events` keys two events {name:?}, one by text and one by the \
+                     {kind} {name}, and the listing keeps only the later, as JSON holds one, so \
+                     nothing was written. Rename one to keep both. {}",
+                    frontmatter::AS_TEXT,
+                ));
+            }
             Err(format!(
                 "{name:?} is keyed by the {kind} {name} in this note's `events`, not by text: the \
                  calendar draws it under that name, but the event tools find an event only by a \
@@ -1376,6 +1386,23 @@ mod tests {
         assert_eq!(check_reachable(&quoted, "2024"), Ok(()));
         assert!(has_event(&quoted, "2024"));
         assert_eq!(check_reachable("# No frontmatter\n", "Standup"), Ok(()));
+    }
+
+    /// The listing keeps only the later of two keys it names alike, as JSON holds one, and the
+    /// calendar and list_events read it, so an event keyed both by text and by a number or a
+    /// boolean is refused, rather than edited where its text key stands, which nothing draws when
+    /// that key comes first.
+    #[test]
+    fn an_event_keyed_twice_is_refused() {
+        let twice = "---\nevents:\n    \"2024\":\n        start: 2026-12-20\n    2024:\n        start: 2026-12-21\n---\n";
+        let mut left_out = Vec::new();
+        let listed = crate::listable(frontmatter::value(twice).unwrap(), None, &mut left_out);
+        assert_eq!(listed["events"]["2024"]["start"], "2026-12-21", "the later is listed");
+        assert_eq!(left_out.len(), 1, "{left_out:?}");
+        assert!(has_event(twice, "2024"), "the text key is the one the tools would edit");
+        let refused = check_reachable(twice, "2024").expect_err("a name keyed twice");
+        assert!(refused.contains("keys two events \"2024\", one by text and one by the number 2024"), "{refused}");
+        assert!(refused.contains("Rename one to keep both"), "{refused}");
     }
 
     /// A removal made again finds the event gone, and is told it was removed since the version it
