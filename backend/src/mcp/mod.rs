@@ -414,6 +414,36 @@ impl Mory {
     }
 
     #[tool(
+        name = "upload_file",
+        description = "Put a file that is not a note in the repository -- an image, a PDF, a \
+                       data file -- and commit it. Requires the notes:write scope.\n\nThe \
+                       content is the file's bytes in base64, so this is for a file you hold \
+                       the exact bytes of and that is small: at most 1024 KiB, and in practice \
+                       whatever you can write out without error, a few tens of KiB. Never \
+                       reconstruct or guess at bytes: a PNG, JPEG, GIF, WebP or PDF that is not \
+                       whole is refused, and any other kind is stored as sent. For anything \
+                       larger, ask the user to upload it in the web app.\n\nThe file is \
+                       written only where there is none: a path already taken is refused, \
+                       rather than replaced, and sending the same bytes again changes nothing. \
+                       Notes are written with create_note, and nothing is uploaded under \
+                       `.tasks/`, `.events/` or `.mory/`. The answer gives the `link` a note \
+                       names the file by: `![Plot](/figures/plot.png)` shows an image, \
+                       `[Paper](/papers/x.pdf)` links a file.",
+        annotations(title = "Upload a file", read_only_hint = false, destructive_hint = false,
+                    idempotent_hint = true, open_world_hint = false)
+    )]
+    pub async fn upload_file(
+        &self,
+        Parameters(args): Parameters<tools::UploadFileArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        tools::upload_file(&self.state, args).await
+    }
+
+    #[tool(
         name = "delete_note",
         description = "Delete a note and commit the deletion. Requires the notes:write \
                        scope.\n\nThe content stays in the Git history, so this is recoverable, \

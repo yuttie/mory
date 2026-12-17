@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { API_URL, mockBackend } from './backend';
 
-const REASON = 'image.png already exists. Rename the file and upload it again.';
+// As moried says why it refused a file, and what to do instead, which the menu shows as it is.
+const REASON = 'image.png already exists. A file is uploaded only where there is none: upload it '
+    + 'under another name, or delete the one there first if it is meant to be replaced.';
 
 // moried answers each file by the form field it came in, so the answer is read off the request.
 function fieldsOf(body: string): string[] {
@@ -14,7 +16,7 @@ async function uploadTakenAndFree(page: Page) {
     await page.route(`${API_URL}files`, (route) => {
         const [taken, free] = fieldsOf(route.request().postData() ?? '');
         return route.fulfill({
-            json: [[taken, 'error', 'image.png already exists'], [free, 'success', null]],
+            json: [[taken, 'error', REASON], [free, 'success', null]],
         });
     });
     await page.locator('input[type="file"]').setInputFiles([
@@ -34,9 +36,10 @@ test('says why an upload was refused', async ({ context, page }) => {
 
     await page.getByRole('listitem').filter({ hasText: /^Upload file$/ }).click();
 
-    await expect(uploaded(page, 'image.png')).toContainText(REASON);
+    // With nothing after it: advice of the menu's own would not fit every refusal.
+    await expect(uploaded(page, 'image.png').locator('.v-list-item-subtitle')).toHaveText(REASON);
     await expect(uploaded(page, 'new.png')).toBeVisible();
-    await expect(uploaded(page, 'new.png')).not.toContainText('Rename');
+    await expect(uploaded(page, 'new.png')).not.toContainText('already exists');
 });
 
 test('keeps the reason for a refused upload on a phone screen', async ({ context, page }) => {
