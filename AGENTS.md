@@ -384,8 +384,9 @@ replaces a note, so `update_task` refuses one where the text under the title cha
 version it names, which for a body is the one `read_note` gave with the text; a change since to
 the title, or to anything else, is kept. It also refuses a body for a note longer than
 `read_note` returns, as `update_note` refuses to replace one (`check_body_read_whole`): `read_note`
-gives no version for such a note, but `list_tasks` does, so a version named is no sign the note was
-read whole.
+gives the version of such a note with what it returns of it, as the task and event tools need one
+for every note the web app can change, and `list_tasks` gives every task's, so a version named is
+no sign the note was read whole.
 
 A task changed in part, rather than replaced, names the version it was made of and is checked for
 what it sets rather than for the whole note: where the note has moved on, the change is made of the
@@ -408,6 +409,20 @@ it names, so a call or a save made again after its answer was lost is not told t
 since. Each answers with the version it left, the web app's (`task_changes::Written`) and the task
 tools' alike, for the next change of the task to name. A deletion still names the whole file, as
 does `update_note`.
+
+An event changed through the event tools names the version it was made of too, as the web app's
+editor names the version it read with every save, and is checked for the event rather than for the
+whole note: `add_event`, `update_event` and `remove_event` make the change of the note as it stands
+where the event reads the same in the version named as now, and refuse it otherwise, one made or
+taken away since included (`event_tools::check_version`). The event is weighed whole rather than key
+by key, since what one of its keys means hangs on the rest: an exclusion on the rule's occurrences,
+an occurrence added on the order of the list. A model names the version `read_note` gave, or the one
+`list_events` gives each event for a change made of what it listed. As with a task, a change the
+note already says all of writes nothing whatever version it names, and each answers with the
+version it left. A change made again with the version it was made of finds the event as it left it
+(`event_tools::says_already`), an occurrence it added or took away included, which adding or taking
+away again would be refused for. An add says all of its event, as it makes one, so an event of its
+name made since with more to it is not taken for the add made again, but refused as a change since.
 
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask

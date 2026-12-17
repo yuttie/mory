@@ -4,7 +4,6 @@ use rmcp::{model::CallToolResult, ErrorData};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::frontmatter::{self, Change};
 use super::{json_result, tool_error};
 use crate::models::AppState;
 use crate::search::{run_search, validate_search_request, SearchRequest};
@@ -134,9 +133,11 @@ struct ReadOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     truncated_at_bytes: Option<usize>,
     /// Which version of the note `content` is, for `update_note` to replace that one and no
-    /// other. Left out of a note cut short, which `update_note` does not replace.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
+    /// other, and for the task and event tools to change what it holds of a task or an event.
+    /// Given for a note cut short too: those tools change only what they are given, which is no
+    /// sign the note was read whole, and need a version for every note the web app can change,
+    /// while `update_note` does not replace one cut short whatever version it names.
+    version: String,
 }
 
 pub async fn read_note(state: &AppState, args: ReadArgs) -> Result<CallToolResult, ErrorData> {
@@ -152,21 +153,30 @@ pub async fn read_note(state: &AppState, args: ReadArgs) -> Result<CallToolResul
         )));
     };
 
-    if let Some(what) = not_text(path, &bytes) {
-        return Ok(tool_error(format!("{what} This tool reads notes.")));
+    match read_of(path, blob, &bytes) {
+        Ok(read) => json_result(&read),
+        Err(what) => Ok(tool_error(format!("{what} This tool reads notes."))),
+    }
+}
+
+/// What read_note gives of the file `bytes` at `path`, the blob `blob`, or what it is where it is
+/// not text.
+fn read_of(path: &str, blob: git2::Oid, bytes: &[u8]) -> Result<ReadOutput, String> {
+    if let Some(what) = not_text(path, bytes) {
+        return Err(what);
     }
 
     let truncated = is_cut_short(bytes.len());
     // `not_text` has checked it is UTF-8.
-    let text = std::str::from_utf8(&bytes).unwrap_or_default();
+    let text = std::str::from_utf8(bytes).unwrap_or_default();
     let content = if truncated { within_limit(text) } else { text }.to_owned();
 
     let truncated_at_bytes = truncated.then_some(content.len());
-    json_result(&ReadOutput {
+    Ok(ReadOutput {
         path: path.to_owned(),
         content,
         truncated_at_bytes,
-        version: (!truncated).then(|| blob.to_string()),
+        version: blob.to_string(),
     })
 }
 
@@ -623,6 +633,10 @@ struct EventSummary {
     recurs: bool,
     /// The `events:` entry exactly as the note declares it.
     declaration: serde_json::Value,
+    /// The version of the note the event was listed at, spelt as read_note gives one, for a
+    /// change of the event made of what this listed to name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    version: String,
 }
 
 /// One of a task's dates, which the web app draws on the calendar as an event of its own.
@@ -777,6 +791,7 @@ fn events_in_window(
                 note_title: entry.title.clone(),
                 occurrences_in_window: in_window.into_iter().map(|start| agenda_time(start, view)).collect(),
                 declaration,
+                version: entry.version.trim_matches('"').to_owned(),
             }));
         }
     }
@@ -1219,22 +1234,22 @@ pub async fn note_to_edit(state: &AppState, path: &str) -> Result<Option<(String
         .map_err(|_| ErrorData::invalid_params(format!("{path} is not UTF-8 text"), None))
 }
 
-/// The note `text` becomes under `changes`, or why it cannot, in words a model can act on.
-///
-/// It is refused when the in-place editor cannot make the edit, which it says why, and when the
-/// note already says everything the edit would: that would be an empty commit, and the caller
-/// should hear that nothing was needed rather than that something was done.
-pub fn edited_note(text: &str, changes: &[Change], path: &str) -> Result<String, String> {
-    let edited = frontmatter::apply(text, changes).map_err(|e| e.to_string())?;
-    if edited == text {
-        return Err(format!("{path:?} already says all of that, so nothing was committed."));
-    }
-    Ok(edited)
+/// What an edit made in place answers with: a `WriteOutput`, and the version of the note it left,
+/// for the next change to name, as the web app's saves and task changes answer with theirs
+/// (`task_changes::Written`). The text is left out: a task or event tool changes only what it
+/// names, and `read_note` gives the rest, with the version `update_note` takes.
+#[derive(Debug, Serialize)]
+pub struct EditWritten {
+    #[serde(flatten)]
+    pub written: WriteOutput,
+    /// The note's version after the change, spelt as `read_note` gives one.
+    pub version: String,
 }
 
-/// Commit an edited note and report where it landed: only if the note is still the blob
-/// `expected` names (or still `absent`), so that a save the web app made after the tool read the
-/// note is not overwritten by an edit of the version before it.
+/// Commit an edited note and report where it landed, with the version it left (`EditWritten`):
+/// only if the note is still the blob `expected` names (or still `absent`), so that a save the
+/// web app made after the tool read the note is not overwritten by an edit of the version before
+/// it.
 pub async fn write_note(
     state: &AppState,
     path: &str,
@@ -1242,67 +1257,22 @@ pub async fn write_note(
     message: &str,
     expected: &str,
 ) -> Result<CallToolResult, ErrorData> {
-    match save_checked(state, path, content, message, expected).await {
-        Ok(commit) => json_result(&WriteOutput {
-            path: path.to_owned(),
-            commit: commit.to_string(),
-            message: message.to_owned(),
-        }),
-        Err(refused) => Ok(refused),
-    }
-}
-
-/// What a task tool's change answers with: a `WriteOutput`, and the version of the note it left,
-/// for the next change of the task to name, as the web app's task changes answer with theirs
-/// (`task_changes::Written`). The text is left out: a task tool changes only what it names, and
-/// `read_note` gives the rest, with the version `update_note` takes.
-#[derive(Debug, Serialize)]
-pub struct TaskWritten {
-    #[serde(flatten)]
-    pub written: WriteOutput,
-    /// The note's version after the change, spelt as `read_note` gives one.
-    pub version: String,
-}
-
-/// `write_note` for a task tool's change, answering with the version it left (`TaskWritten`).
-pub async fn write_task(
-    state: &AppState,
-    path: &str,
-    content: &str,
-    message: &str,
-    expected: &str,
-) -> Result<CallToolResult, ErrorData> {
-    match save_checked(state, path, content, message, expected).await {
-        Ok(commit) => {
+    match state.save_note_checked(path, content.as_bytes(), message, expected).await {
+        Ok(Some(commit)) => {
             let (version, _) = state.written(commit, path)
                 .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-            json_result(&TaskWritten {
+            json_result(&EditWritten {
                 written: WriteOutput { path: path.to_owned(), commit: commit.to_string(), message: message.to_owned() },
                 version: version.to_string(),
             })
         },
-        Err(refused) => Ok(refused),
-    }
-}
-
-/// Commits `content` at `path` only while it is still the blob `expected` names, or the answer
-/// saying why nothing was committed.
-async fn save_checked(
-    state: &AppState,
-    path: &str,
-    content: &str,
-    message: &str,
-    expected: &str,
-) -> Result<git2::Oid, CallToolResult> {
-    match state.save_note_checked(path, content.as_bytes(), message, expected).await {
-        Ok(Some(commit)) => Ok(commit),
-        Ok(None) => Err(tool_error(format!(
+        Ok(None) => Ok(tool_error(format!(
             "{path:?} changed while this edit was being made, so nothing was committed. Make the \
              call again to apply it to the note as it is now.",
         ))),
         Err(e) => {
             tracing::error!("MCP could not write {}: {:?}", path, e);
-            Err(tool_error(format!("{path:?} could not be written: {e:#}")))
+            Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
         },
     }
 }
@@ -1842,11 +1812,11 @@ mod tests {
         assert_eq!(other["content"], stamped);
     }
 
-    /// A task tool's change answers with the version it left beside what any write answers with,
-    /// spelt as read_note spells one, for the next change of the task to name.
+    /// A task or event tool's change answers with the version it left beside what any write
+    /// answers with, spelt as read_note spells one, for the next change to name.
     #[test]
-    fn a_task_change_names_the_version_it_left() {
-        let answer = serde_json::to_value(TaskWritten {
+    fn an_edit_names_the_version_it_left() {
+        let answer = serde_json::to_value(EditWritten {
             written: WriteOutput { path: "t.md".to_owned(), commit: "c0".to_owned(), message: "Done".to_owned() },
             version: "ce013625030ba8dba906f756967f9e9ca394464a".to_owned(),
         }).unwrap();
@@ -1963,23 +1933,6 @@ mod tests {
         assert_eq!(not_asked, without_series);
     }
 
-    #[test]
-    fn an_edit_is_refused_when_the_editor_cannot_make_it_or_the_note_already_says_it() {
-        let note = "---\ntask:\n    progress: 50\n---\n# Title\n";
-
-        let edited = edited_note(note, &[Change::set(&["task", "progress"], 75)], "t.md").expect("an edit");
-        assert_eq!(edited, "---\ntask:\n    progress: 75\n---\n# Title\n");
-
-        // Says what the note says already: nothing to commit, and the path says which note.
-        let same = edited_note(note, &[Change::set(&["task", "progress"], 50)], "t.md").expect_err("a no-op");
-        assert_eq!(same, r#""t.md" already says all of that, so nothing was committed."#);
-
-        // Frontmatter that is not YAML is not edited in place, and the editor says so.
-        let broken = "---\ntags: [unclosed\n---\n";
-        let refused = edited_note(broken, &[Change::set(&["task", "progress"], 75)], "t.md").expect_err("invalid");
-        assert!(refused.contains("not valid YAML"), "{refused}");
-    }
-
     /// Frontmatter is whatever the file said, so every one of these has to be a shrug rather than
     /// an error that would lose the rest of the listing.
     #[test]
@@ -2075,6 +2028,24 @@ mod tests {
         let summary = serde_json::to_value(&summaries[0].1).unwrap();
         assert_eq!(summary["version"], blob);
         assert_eq!(super::version_tag(summary["version"].as_str()).as_deref(), Some(entries[0].version.as_str()));
+    }
+
+    #[test]
+    fn list_events_names_the_version_each_event_was_listed_at() {
+        let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
+        let entries = [crate::models::ListEntry {
+            version: format!("\"{blob}\""),
+            ..crate::models::ListEntry::note("meetings.md", "events: { Standup: { start: 2026-11-02 } }")
+        }];
+        let reader = crate::note_events::Reader {
+            zone: chrono_tz::Asia::Tokyo,
+            now: "2026-11-11T00:00:00Z".parse().unwrap(),
+        };
+        let view = crate::agenda::View { reader, zone: chrono_tz::Asia::Tokyo };
+        let events = events_in_window(&entries, day("2026-11-01"), day("2026-11-07"), &view);
+        let event = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(event["version"], blob);
+        assert_eq!(super::version_tag(event["version"].as_str()).as_deref(), Some(entries[0].version.as_str()));
     }
 
     const TASK_A: &str = ".tasks/6f1c2c1e-2b1a-4d6e-9f3a-1b2c3d4e5f60.md";
@@ -2322,6 +2293,23 @@ mod tests {
         assert!(check_read_whole("long.md", &[b'a'; MAX_NOTE_BYTES]).is_ok());
         let refused = check_read_whole("long.md", &[b'a'; MAX_NOTE_BYTES + 1]).unwrap_err();
         assert!(refused.contains("cannot have been read whole"), "{refused}");
+    }
+
+    /// The task and event tools need a version for every note the web app can change, a note
+    /// longer than read_note returns too, where they change what it says of a task or an event:
+    /// no other tool gives one for a note with no task and no event listed. That it is given is
+    /// no sign the note was read whole, which update_note and a task's `body` are refused for.
+    #[test]
+    fn a_note_cut_short_gives_its_version_with_what_was_read() {
+        let blob = git2::Oid::from_str("ce013625030ba8dba906f756967f9e9ca394464a").unwrap();
+        let long = "a".repeat(MAX_NOTE_BYTES + 10);
+        let read = serde_json::to_value(read_of("long.md", blob, long.as_bytes()).unwrap()).unwrap();
+        assert_eq!(read["truncated_at_bytes"], MAX_NOTE_BYTES);
+        assert_eq!(read["version"], blob.to_string());
+        assert_eq!(version_tag(read["version"].as_str()).as_deref(), Some("\"ce013625030ba8dba906f756967f9e9ca394464a\""));
+        let whole = serde_json::to_value(read_of("short.md", blob, b"# Short\n").unwrap()).unwrap();
+        assert_eq!(whole, serde_json::json!({ "path": "short.md", "content": "# Short\n", "version": blob.to_string() }));
+        assert!(read_of("photo.png", blob, b"short enough").unwrap_err().contains("image/png"));
     }
 
     /// read_note returns nothing of these, so text sent back for one replaces a file unseen.

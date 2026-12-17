@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_task, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_note, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -375,14 +375,14 @@ pub async fn update_task(
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
-    write_task(state, &path, &edited, &args.message, &note.1).await
+    write_note(state, &path, &edited, &args.message, &note.1).await
 }
 
 /// Refuses a `body` for the note `text` at `path` where read_note hands over less than all of it,
 /// as update_note refuses to replace such a note (`check_read_whole`): a body replaces everything
 /// under the title with what was sent back of what was read, so the rest, which no model can have
 /// read, would go unseen. Naming a version does not show a note was read whole: read_note gives
-/// none for such a note, but list_tasks gives every task's, from the listing.
+/// one for a note it cuts short too, and list_tasks gives every task's, from the listing.
 fn check_body_read_whole(path: &str, text: &str, args: &UpdateTaskArgs) -> Result<(), String> {
     let len = text.len();
     if args.body.is_none() || !super::tools::is_cut_short(len) {
@@ -993,7 +993,7 @@ pub async fn set_task_dates(
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
-    write_task(state, &path, &edited, &args.message, &note.1).await
+    write_note(state, &path, &edited, &args.message, &note.1).await
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1448,9 +1448,9 @@ mod tests {
         assert!(check(&moved, &empty_update(), Some(&other)).unwrap_err().contains("changed since"));
     }
 
-    /// read_note hands over no more than `MAX_NOTE_BYTES` of a note and no version with it, but
-    /// list_tasks gives the version of every task: a body made of what was read of a longer one
-    /// would delete the rest, unseen, whichever version it named.
+    /// read_note hands over no more than `MAX_NOTE_BYTES` of a note, with its version all the
+    /// same, and list_tasks gives the version of every task: a body made of what was read of a
+    /// longer one would delete the rest, unseen, whichever version it named.
     #[test]
     fn a_body_is_refused_for_a_note_read_note_does_not_return_whole() {
         use super::super::tools::MAX_NOTE_BYTES;
