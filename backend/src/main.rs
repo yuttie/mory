@@ -78,6 +78,7 @@ mod oauth;
 mod push;
 mod schedule;
 mod search;
+mod task_changes;
 mod task_moves;
 mod tasks;
 mod uploads;
@@ -198,6 +199,8 @@ async fn main() -> Result<()> {
         .route("/task-moves", post(v2::post_task_moves))
         .route("/plan-changes", post(v2::post_plan_changes))
         .route("/task-deletions", post(v2::post_task_deletions))
+        .route("/task-changes", post(v2::post_task_changes))
+        .route("/tasks", post(v2::post_tasks))
         .route("/tasks", get(v2::get_tasks))
         .route("/events", get(v2::get_events))
         .route("/imported-events", get(v2::get_imported_events))
@@ -2977,6 +2980,88 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     }
 
     #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct TaskChange {
+        /// The task to change.
+        pub path: String,
+        /// The version of the note the change was made of, as the files API's ETag gave it. Left
+        /// out for a change of whatever the note now holds, as a status set from a board is.
+        #[serde(default)]
+        pub version: Option<String>,
+        pub change: crate::task_changes::TaskBody,
+    }
+
+    /// How a refusal of a task's change or creation is answered: 404 for no such note, 412 for
+    /// one changed since it was read, as the files API answers a stale write, and 409 with why
+    /// for what cannot be.
+    fn task_refused(what: &str, refusal: crate::task_changes::Refusal) -> Response {
+        use crate::task_changes::Refusal;
+        match refusal {
+            Refusal::Missing => StatusCode::NOT_FOUND.into_response(),
+            Refusal::Stale => StatusCode::PRECONDITION_FAILED.into_response(),
+            Refusal::Refused(why) => {
+                tracing::info!("Refused to {}: {}", what, why);
+                (StatusCode::CONFLICT, why).into_response()
+            },
+            Refusal::Failed(e) => {
+                tracing::error!("Failed to {}: {:?}", what, e);
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            },
+        }
+    }
+
+    /// Change a task: what the task editor and the boards ask for, and the change `update_task`
+    /// and `set_task_dates` make (`task_changes::change`). Answers with the note as it was left
+    /// and its version, and a `commit` of `null` for a task that already said all of it.
+    pub async fn post_task_changes(
+        extract::State(state): extract::State<AppState>,
+        Json(body): Json<TaskChange>,
+    ) -> Response {
+        tracing::debug!("v2::post_task_changes");
+        match crate::task_changes::change(&state, &body.path, body.version.as_deref(), &body.change).await {
+            Ok((commit, written)) => Json(serde_json::json!({
+                "commit": commit.map(|commit| commit.to_string()),
+                "task": written,
+            })).into_response(),
+            Err(refusal) => task_refused(&format!("change {}", body.path), refusal),
+        }
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct NewTask {
+        /// Where it goes, in the task tree. Left out for a task at the top, under a name made
+        /// for it.
+        #[serde(default)]
+        pub path: Option<String>,
+        pub task: crate::task_changes::TaskBody,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct NewTasks {
+        pub tasks: Vec<NewTask>,
+    }
+
+    /// Make tasks, all of them in one commit or none: what the task editor asks for with one and
+    /// the quick add with a task and what is under it, and what `create_task` makes
+    /// (`task_changes::create`). Answers with each note as written, in the order asked.
+    pub async fn post_tasks(
+        extract::State(state): extract::State<AppState>,
+        Json(body): Json<NewTasks>,
+    ) -> Response {
+        tracing::debug!("v2::post_tasks");
+        let tasks: Vec<_> = body.tasks.into_iter().map(|task| (task.path, task.task)).collect();
+        match crate::task_changes::create(&state, &tasks).await {
+            Ok((commit, written)) => Json(serde_json::json!({
+                "commit": commit.to_string(),
+                "tasks": written,
+            })).into_response(),
+            Err(refusal) => task_refused("create tasks", refusal),
+        }
+    }
+
+    #[derive(Debug, Deserialize)]
     pub struct TaskDeletion {
         /// The task to delete.
         pub path: String,
@@ -4066,6 +4151,28 @@ mod models {
         Ok(PlansChanged { commit, months: written, left_out, days })
     }
 
+    /// Write every one of `files` where nothing is, in one commit, or none of them: what several
+    /// new notes made together, as a task and its subtasks are, come to. A `PathConflict` names
+    /// the first whose path is taken, by a file of HEAD or by one before it in `files`.
+    pub(crate) fn commit_new_files(
+        repo: &Repository,
+        files: &[(String, Vec<u8>)],
+        message: &str,
+    ) -> Result<Oid> {
+        let (mut index, head_commit) = head_index(repo)?;
+        for (path, content) in files {
+            check_path(path.as_bytes())?;
+            if let Some(taken) = path_taken(&index, path.as_bytes()) {
+                return Err(conflict(path.as_bytes(), &taken).into());
+            }
+            let blob_oid = repo.blob(content).context("failed to write the blob")?;
+            index
+                .add(&blob_index_entry(path.as_bytes(), blob_oid))
+                .with_context(|| format!("failed to stage {path}"))?;
+        }
+        commit_index(repo, &mut index, &head_commit, message)
+    }
+
     /// Delete the task at `path`, unless `task_moves::removal` refuses: the one deletion the web
     /// app's task views and the `delete_task` tool both make. `None` when it is not in HEAD.
     ///
@@ -4442,6 +4549,13 @@ mod models {
                 self.nudge_cache().await;
             }
             Ok(changed)
+        }
+
+        /// Write new files together as `commit_new_files` does: all of them, or none.
+        pub async fn save_new_files(&self, files: &[(String, Vec<u8>)], message: &str) -> Result<Oid> {
+            let commit_id = commit_new_files(&self.repo.lock().unwrap(), files, message)?;
+            self.nudge_cache().await;
+            Ok(commit_id)
         }
 
         /// Delete a task as `commit_task_delete` does: only one with nothing under it.

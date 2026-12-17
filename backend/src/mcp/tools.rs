@@ -1215,21 +1215,6 @@ pub fn edited_note(text: &str, changes: &[Change], path: &str) -> Result<String,
     Ok(edited)
 }
 
-/// Apply `changes` to the note at `path`, whose text is `text` as read from the blob `expected`
-/// names, and commit what comes of it.
-pub async fn commit_edit(
-    state: &AppState,
-    path: &str,
-    (text, expected): &(String, String),
-    changes: &[Change],
-    message: &str,
-) -> Result<CallToolResult, ErrorData> {
-    match edited_note(text, changes, path) {
-        Ok(edited) => write_note(state, path, &edited, message, expected).await,
-        Err(reason) => Ok(tool_error(reason)),
-    }
-}
-
 /// Commit an edited note and report where it landed: only if the note is still the blob
 /// `expected` names (or still `absent`), so that a save the web app made after the tool read the
 /// note is not overwritten by an edit of the version before it.
@@ -1255,6 +1240,19 @@ pub async fn write_note(
             Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
         },
     }
+}
+
+/// Why `create_note` does not make the file at `path`, if another tool is the one to: a note
+/// under `.tasks/` is a task, which has a shape a note written free-hand is not held to, so only
+/// `create_task`, which checks every value of one, makes it. `update_note` still replaces a task
+/// whole: it is the way to mend one the task tools refuse to edit.
+pub fn made_by_another_tool(path: &str) -> Option<String> {
+    path.starts_with(TASKS_DIR).then(|| format!(
+        "{path:?} is in the task tree, so a note there is a task. Make one with create_task, \
+         which takes its title, body, tags, status, dates and the rest as arguments and checks \
+         each. It names the file itself, at the top of the tree; to put the task under another, \
+         pass it a `path` as it describes one.",
+    ))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1325,6 +1323,21 @@ pub async fn upload_file(
     }
 }
 
+/// Where `create_note` writes a new note: the path asked for, held to the rules for a destination,
+/// else `<uuid>.md` at the root.
+fn new_note_path(path: Option<&str>) -> Result<String, String> {
+    // UUIDv4, as the web app's `crypto.randomUUID()` names a new note.
+    let Some(path) = path else {
+        return Ok(format!("{}.md", uuid::Uuid::new_v4()));
+    };
+    // Before the naming rules of the task tree, which a note there would only be told to follow
+    // to be refused on its next call.
+    if let Some(why) = made_by_another_tool(&safe_path(path)?) {
+        return Err(why);
+    }
+    writable_path(path)
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateNoteArgs {
     /// The full Markdown source, YAML frontmatter included.
@@ -1332,7 +1345,7 @@ pub struct CreateNoteArgs {
     /// The commit message. Say what changed and why.
     pub message: String,
     /// Where to put it. Omit for `<uuid>.md` at the repository root, which is what the web app
-    /// does. A path under `.tasks/` must follow the UUID naming the task tree is built from.
+    /// does. A path under `.tasks/` is refused: a note there is a task, which create_task makes.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -1341,14 +1354,9 @@ pub async fn create_note(
     state: &AppState,
     mut args: CreateNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
-    // UUIDv4, as the web app's `crypto.randomUUID()` names a new note, and as the task tree
-    // requires of a task.
-    let path = match args.path {
-        Some(path) => match writable_path(&path) {
-            Ok(path) => path,
-            Err(message) => return Ok(tool_error(message)),
-        },
-        None => format!("{}.md", uuid::Uuid::new_v4()),
+    let path = match new_note_path(args.path.as_deref()) {
+        Ok(path) => path,
+        Err(message) => return Ok(tool_error(message)),
     };
 
     // Creating over an existing note would be a silent overwrite; update_note is the tool that
@@ -1649,6 +1657,29 @@ async fn move_in_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A note under `.tasks/` is made with create_task, whatever it is named: told first how to
+    /// name it, a model renames it, calls again and only then hears to use another tool.
+    #[test]
+    fn a_note_under_tasks_is_sent_to_create_task_whatever_its_name() {
+        for path in [".tasks/report.md", ".tasks/notes/a.md", ".tasks/00000001-0000-4000-8000-000000000000.md"] {
+            let refused = new_note_path(Some(path)).unwrap_err();
+            assert!(refused.contains("create_task"), "{path}: {refused}");
+        }
+        assert_eq!(new_note_path(Some(" ideas/draft.md ")), Ok("ideas/draft.md".to_owned()));
+        assert!(new_note_path(Some("../a.md")).is_err());
+        assert!(new_note_path(None).unwrap().ends_with(".md"));
+    }
+
+    #[test]
+    fn a_task_is_not_made_as_a_note() {
+        assert_eq!(made_by_another_tool("ideas/draft.md"), None);
+        assert_eq!(made_by_another_tool(".events/x.md"), None);
+        assert_eq!(made_by_another_tool(".tasksx.md"), None);
+        for task in [".tasks/00000001-0000-4000-8000-000000000000.md", ".tasks/00000001-0000-4000-8000-000000000000/report-00000002-0000-4000-8000-000000000000.md"] {
+            assert!(made_by_another_tool(task).is_some_and(|why| why.contains("create_task")), "{task}");
+        }
+    }
 
     /// The version a write answers with is the one `read_note` would give for what it wrote: the
     /// blob's ID, which `git hash-object` gives for the same bytes.

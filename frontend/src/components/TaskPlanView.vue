@@ -1057,7 +1057,7 @@ async function add(): Promise<void> {
     adding.value = true;
     try {
         const writes = writesOf(outline.tasks, (uuid) => tasks.pathUnder(props.listRoot ?? null, uuid));
-        await tasks.saveAll(writes);
+        await tasks.createAll(writes);
         added.value = '';
     }
     catch (failure) {

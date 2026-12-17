@@ -4,7 +4,7 @@ import { mockBackend } from './backend';
 
 test.use({ timezoneId: 'Asia/Tokyo' });
 
-test('stamps new notes and tasks with the local creation time', async ({ context, page }) => {
+test('stamps a new note with the local creation time, and leaves a new task\'s to moried', async ({ context, page }) => {
     await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
     const repository = await mockBackend(context, { 'meeting.template': '# Meeting\n' });
     await page.goto('/create?from=meeting.template');
@@ -16,9 +16,10 @@ test('stamps new notes and tasks with the local creation time', async ({ context
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByRole('textbox', { name: 'Title', exact: true }).fill('New task');
     await page.getByRole('button', { name: 'Create', exact: true }).click();
-    await expect.poll(() => repository.writes.filter((write) => write.path.startsWith('.tasks/')).length).toBe(1);
-    const created = repository.writes.find((write) => write.path.startsWith('.tasks/'))!;
-    expect(YAML.parse(created.content.split('---')[1]).created_at).toBe('2026-10-04 14:05:12+09:00');
+    // A task is moried's to make, its creation time included: the web app sends what the task
+    // holds and no time of its own.
+    await expect.poll(() => repository.taskCreations.length).toBe(1);
+    expect(repository.taskCreations[0].map(({ task }) => task)).toEqual([{ title: 'New task', status: { kind: 'backlog' } }]);
 });
 
 test('reports malformed new-note frontmatter and allows a corrected save', async ({ context, page }) => {

@@ -100,8 +100,8 @@ test('opens above the app bar and the drawer while the task view loads', async (
 test('leaves a draft opened during an earlier save open when that save ends', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     // Holds each write back, as a slow connection would, before the mock backend takes it.
-    await page.route(`${API_URL}notes/**`, async (route) => {
-        if (route.request().method() === 'PUT') {
+    await page.route(`${API_URL}v2/tasks`, async (route) => {
+        if (route.request().method() === 'POST') {
             await new Promise((resolve) => setTimeout(resolve, 1500));
         }
         await route.fallback();

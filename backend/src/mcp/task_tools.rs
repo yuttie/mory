@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, commit_edit, note_to_edit, safe_path, write_note, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, write_note, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -29,7 +29,7 @@ pub struct UpdateTaskArgs {
     /// Changing it replaces the whole status, so the fields the new one needs must come with it.
     /// Setting the status the task already has changes only the fields given. A field that
     /// belongs to a status, such as waiting_for or completed_at, is written only with `status`,
-    /// and only for the status it names; any other is not written.
+    /// and only for the status it names; one given otherwise is refused.
     #[serde(default)]
     pub status: Option<String>,
     /// Required by `waiting`, and not blank: what is being waited for.
@@ -103,6 +103,53 @@ pub struct UpdateTaskArgs {
     pub clear_estimate: Option<bool>,
 }
 
+/// The fields each status carries besides its kind, as `frontend/src/metadata-schema.json` has
+/// them. `backlog`, `todo` and `in_progress` carry none.
+const STATUS_FIELDS: [(&str, &[&str]); 5] = [
+    ("waiting", &["waiting_for", "expected_by", "contact", "follow_up_at"]),
+    ("blocked", &["blocked_by"]),
+    ("on_hold", &["hold_reason", "review_at"]),
+    ("done", &["completed_at", "completion_note"]),
+    ("canceled", &["canceled_at", "cancel_reason"]),
+];
+
+/// Refuses a field of a status that `kind`, the status a call names, does not carry, or any for a
+/// call that names none: it would not be written, though the call would say it was made. A blank
+/// one asks nothing, so it passes.
+fn check_status_fields(args: &UpdateTaskArgs, kind: Option<&str>) -> Result<(), String> {
+    for (key, value) in [
+        ("waiting_for", &args.waiting_for),
+        ("expected_by", &args.expected_by),
+        ("contact", &args.contact),
+        ("follow_up_at", &args.follow_up_at),
+        ("blocked_by", &args.blocked_by),
+        ("hold_reason", &args.hold_reason),
+        ("review_at", &args.review_at),
+        ("completed_at", &args.completed_at),
+        ("completion_note", &args.completion_note),
+        ("canceled_at", &args.canceled_at),
+        ("cancel_reason", &args.cancel_reason),
+    ] {
+        if value.as_deref().is_none_or(|value| value.trim().is_empty()) {
+            continue;
+        }
+        let owner = STATUS_FIELDS.iter().find(|(_, keys)| keys.contains(&key)).map_or("", |(owner, _)| owner);
+        match kind {
+            Some(kind) if kind == owner => {},
+            Some(kind) => return Err(format!(
+                "{key} belongs to a `{owner}` status, not `{kind}`, so it would not be written. \
+                 Leave it out, or pass status `{owner}` with it. Nothing was written.",
+            )),
+            None => return Err(format!(
+                "{key} belongs to a `{owner}` status, and is written only with `status`: pass \
+                 status `{owner}` with it, even if the task has that status already. Nothing was \
+                 written.",
+            )),
+        }
+    }
+    Ok(())
+}
+
 /// The `status:` mapping a kind and its companions make, or why they do not make one.
 ///
 /// One change setting the whole mapping, rather than a removal followed by several sets. Every
@@ -111,16 +158,34 @@ pub struct UpdateTaskArgs {
 /// and replacing the mapping wholesale does that while leaving `status:` where the author put it
 /// among its siblings.
 ///
-/// Setting the kind the task already has changes only what `args` gives, and keeps the rest of
-/// `current`: completing a done task again must not move its `completed_at` to now and drop its
-/// `completion_note`, which is the record of when and how it was done.
-fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml::Mapping>) -> Result<Vec<Change>, String> {
+/// Given `Merged`, setting the kind the task already has changes only what `args` gives, and
+/// keeps the rest of `current`, the note's status: completing a done task again must not move its
+/// `completed_at` to now and drop its `completion_note`, which is the record of when and how it
+/// was done.
+///
+/// Given `Whole`, a date the note's status of the same kind already holds, spelt as it holds it,
+/// is kept as written rather than checked: the web app's editor sends every field of a status
+/// when one of them changes, and many older notes write a time without an offset, which every
+/// reader takes and no tool writes, so a change to a `completion_note` would otherwise be refused
+/// for a `completed_at` the reader did not touch. A date that differs, or any under another kind,
+/// is new, and checked as a tool's is.
+fn status_changes(
+    args: &UpdateTaskArgs,
+    kind: &str,
+    current: Option<&serde_yaml::Mapping>,
+    given: StatusGiven,
+) -> Result<Vec<Change>, String> {
     if !STATUS_KINDS.contains(&kind) {
         return Err(format!(
             "{kind:?} is not a task status. Use one of: {}.",
             STATUS_KINDS.join(", "),
         ));
     }
+    let same_kind = current.filter(|current| current.get("kind").and_then(Value::as_str) == Some(kind));
+    let held = |key: &str, value: &str| {
+        given == StatusGiven::Whole
+            && same_kind.and_then(|current| current.get(key)).and_then(Value::as_str) == Some(value)
+    };
     for (key, value) in [
         ("completed_at", &args.completed_at),
         ("canceled_at", &args.canceled_at),
@@ -128,15 +193,18 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
         ("follow_up_at", &args.follow_up_at),
         ("review_at", &args.review_at),
     ] {
-        if let Some(value) = value {
-            validate_task_date(key, value)?;
+        // Blank removes an optional one, below, and is refused for the two a status requires.
+        if let Some(value) = value.as_deref().filter(|value| !value.trim().is_empty()) {
+            if !held(key, value) {
+                validate_task_date(key, value)?;
+            }
         }
     }
 
     // Insertion order is the order these appear in the file, so `kind` leads.
     let mut status = serde_yaml::Mapping::new();
     status.insert("kind".into(), kind.into());
-    if let Some(current) = current.filter(|current| current.get("kind").and_then(Value::as_str) == Some(kind)) {
+    if let Some(current) = same_kind.filter(|_| given == StatusGiven::Merged) {
         status.extend(current.iter().map(|(key, value)| (key.clone(), value.clone())));
     }
     // The web app's task editor refuses to save a status whose required field is blank
@@ -155,10 +223,14 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
             return Err(format!("{key} cannot be blank: the web app's task editor will not save a task without it."));
         }
     }
+    // Given blank, an optional field is removed: written, it would be an empty value the schema
+    // refuses, and there would be no other way to take one off a status that keeps its kind.
     let optional = |status: &mut serde_yaml::Mapping, pairs: &[(&str, &Option<String>)]| {
         for (key, value) in pairs {
-            if let Some(value) = value {
-                status.insert((*key).into(), value.as_str().into());
+            match value.as_deref() {
+                Some(value) if value.trim().is_empty() => { status.remove(*key); },
+                Some(value) => { status.insert((*key).into(), value.into()); },
+                None => {},
             }
         }
     };
@@ -196,6 +268,9 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
         },
         "done" => {
             match args.completed_at.clone() {
+                Some(completed_at) if completed_at.trim().is_empty() => {
+                    return Err("completed_at cannot be blank: leave it out for now.".to_owned());
+                },
                 Some(completed_at) => { status.insert("completed_at".into(), completed_at.into()); },
                 None if has(&status, "completed_at") => {},
                 None => { status.insert("completed_at".into(), now_local().into()); },
@@ -207,6 +282,9 @@ fn status_changes(args: &UpdateTaskArgs, kind: &str, current: Option<&serde_yaml
                 return Err("`canceled` needs cancel_reason: why it was cancelled.".to_owned());
             }
             match args.canceled_at.clone() {
+                Some(canceled_at) if canceled_at.trim().is_empty() => {
+                    return Err("canceled_at cannot be blank: leave it out for now.".to_owned());
+                },
                 Some(canceled_at) => { status.insert("canceled_at".into(), canceled_at.into()); },
                 None if has(&status, "canceled_at") => {},
                 None => { status.insert("canceled_at".into(), now_local().into()); },
@@ -271,47 +349,79 @@ pub async fn update_task(
             "No note at {path:?}. Use list_tasks or search_notes to find one.",
         )));
     };
-    // Before reading the status, which a block these tools do not read would hide.
-    if let Err(error) = frontmatter::check_fences(&note.0) {
-        return Ok(tool_error(error.to_string()));
-    }
-
-    let mut changes = match measure_changes(&args) {
-        Ok(changes) => changes,
+    let edited = match changed(&note.0, &args, None, StatusGiven::Merged) {
+        Ok(edited) => edited,
         Err(message) => return Ok(tool_error(message)),
     };
-    if let Some(kind) = args.status.as_deref() {
-        let current = frontmatter::value(&note.0);
-        let current = current.as_ref().and_then(|root| root.get("task")?.get("status")?.as_mapping());
-        match status_changes(&args, kind, current) {
-            Ok(status) => changes.extend(status),
-            Err(message) => return Ok(tool_error(message)),
-        }
-    }
-    if let Some(tags) = &args.tags {
-        match tag_list(tags) {
-            Ok(tags) => changes.push(Change::set(&["tags"], tags)),
-            Err(message) => return Ok(tool_error(message)),
-        }
-    }
-    if changes.is_empty() && args.title.is_none() && args.body.is_none() {
+    if !asks_something(&args) {
         return Ok(tool_error(
             "Nothing to change. Pass title, body, tags, status, importance, lead_time or estimate, or clear_importance/clear_lead_time/clear_estimate. Urgency and progress are derived; use plan_task for planning.",
         ));
     }
-
-    // The text first, each part where it stands, and then the frontmatter's keys in what that
-    // left: neither edit reads what the other wrote.
-    let edited = match retitled(&note.0, args.title.as_deref(), args.body.as_deref())
-        .and_then(|text| frontmatter::apply(&text, &changes).map_err(|error| error.to_string()))
-    {
-        Ok(edited) => edited,
-        Err(message) => return Ok(tool_error(message)),
-    };
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
     write_note(state, &path, &edited, &args.message, &note.1).await
+}
+
+/// Whether `args` names anything to change.
+fn asks_something(args: &UpdateTaskArgs) -> bool {
+    args.title.is_some()
+        || args.body.is_some()
+        || args.tags.is_some()
+        || args.status.is_some()
+        || args.importance.is_some()
+        || args.lead_time.is_some()
+        || args.estimate.is_some()
+        || [args.clear_importance, args.clear_lead_time, args.clear_estimate].contains(&Some(true))
+}
+
+/// How a change reads the status it gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusGiven {
+    /// With the fields the note's status has, where the kind stays: a tool names only what it
+    /// changes.
+    Merged,
+    /// Whole, as the web app's task editor sends the status it is to be.
+    Whole,
+}
+
+/// The note `text` as `update` and `dates` leave it, or why they cannot be made of it: what
+/// changing a task comes to, whichever tool or view asks. The tools and the web app each put
+/// what they were asked into these two, so that what a change checks and writes is decided here
+/// once. `text` itself, for a note that already says all of it.
+///
+/// The frontmatter's keys are edited in place (`frontmatter::apply`) and the title and the body
+/// where they stand (`note_text`), so nothing but what was asked for changes.
+pub fn changed(
+    text: &str,
+    update: &UpdateTaskArgs,
+    dates: Option<&SetTaskDatesArgs>,
+    given: StatusGiven,
+) -> Result<String, String> {
+    // Before reading the status or the alarms, which a block these do not read would hide.
+    frontmatter::check_fences(text).map_err(|error| error.to_string())?;
+    // A tool is given a status's fields beside it, where one can be misplaced; the web app sends
+    // the status it holds, whole, and what that holds of another kind it has not been shown.
+    if given == StatusGiven::Merged {
+        check_status_fields(update, update.status.as_deref())?;
+    }
+    let mut changes = measure_changes(update)?;
+    if let Some(kind) = update.status.as_deref() {
+        let current = frontmatter::value(text);
+        let current = current.as_ref().and_then(|root| root.get("task")?.get("status")?.as_mapping());
+        changes.extend(status_changes(update, kind, current, given)?);
+    }
+    if let Some(tags) = &update.tags {
+        changes.push(Change::set(&["tags"], tag_list(tags)?));
+    }
+    if let Some(dates) = dates {
+        changes.extend(date_changes(dates, text)?);
+    }
+    // The text first, each part where it stands, and then the frontmatter's keys in what that
+    // left: neither edit reads what the other wrote.
+    let text = retitled(text, update.title.as_deref(), update.body.as_deref())?;
+    frontmatter::apply(&text, &changes).map_err(|error| error.to_string())
 }
 
 /// `text` with the title and the body a call gives in place of its own, each where it stands.
@@ -446,7 +556,7 @@ pub async fn cancel_task(
 
 /// Refuses a path outside the task tree, where a `task:` block makes no task: neither the web app
 /// nor `list_tasks` would show it.
-fn task_path(path: String) -> Result<String, String> {
+pub(crate) fn task_path(path: String) -> Result<String, String> {
     if crate::tasks::in_task_tree(&path) {
         // The tree takes any file named for it, but a task is edited as a note: frontmatter put
         // above an SVG, which is UTF-8 too, would break the image. As the task editor reads one,
@@ -705,22 +815,25 @@ pub async fn set_task_dates(
     let Some(note) = note_to_edit(state, &path).await? else {
         return Ok(tool_error(format!("No note at {path:?}.")));
     };
-    // Before reading the alarms to clear, which a block these tools do not read would hide.
-    if let Err(error) = frontmatter::check_fences(&note.0) {
-        return Ok(tool_error(error.to_string()));
-    }
-
-    let changes = match date_changes(&args, &note.0) {
-        Ok(changes) => changes,
+    let edited = match changed(&note.0, &empty_update(), Some(&args), StatusGiven::Merged) {
+        Ok(edited) => edited,
         Err(message) => return Ok(tool_error(message)),
     };
-    if changes.is_empty() {
+    let asked = args.available_from.is_some()
+        || args.due_by.is_some()
+        || args.deadline.is_some()
+        || args.due_by_alarms.is_some()
+        || args.deadline_alarms.is_some()
+        || args.clear.as_ref().is_some_and(|clear| !clear.is_empty());
+    if !asked {
         return Ok(tool_error(
             "Nothing to change. Pass a date or its alarms to set, or name one in `clear`.",
         ));
     }
-
-    commit_edit(state, &path, &note, &changes, &args.message).await
+    if edited == note.0 {
+        return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
+    }
+    write_note(state, &path, &edited, &args.message, &note.1).await
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -817,15 +930,12 @@ struct CreatedTask {
     content: String,
 }
 
-pub async fn create_task(
-    state: &AppState,
-    args: CreateTaskArgs,
-) -> Result<CallToolResult, ErrorData> {
-    // Nothing is being preserved here, so this one note is written outright rather than edited.
+/// The note a new task is written as, or why what `args` gives makes none: its title, then its
+/// body, under the frontmatter the changes to a task would have written, each held to the checks
+/// a change is. Whatever creates a task writes this.
+pub fn composed(args: &CreateTaskArgs) -> Result<String, String> {
     // A new task carries a status; unrated importance and inherited lead time stay absent.
     let update = UpdateTaskArgs {
-        path: String::new(),
-        message: String::new(),
         status: Some(args.status.clone().unwrap_or_else(|| NEW_TASK_STATUS.to_owned())),
         waiting_for: args.waiting_for.clone(),
         expected_by: args.expected_by.clone(),
@@ -843,26 +953,17 @@ pub async fn create_task(
         estimate: args.estimate.clone(),
         ..empty_update()
     };
-    // The title and the body laid out as `update_task` would leave them, and held to the same
-    // checks: a title Markdown reads as something else is refused here too.
-    let body = match retitled("", Some(&args.title), args.body.as_deref()) {
-        Ok(body) => body,
-        Err(message) => return Ok(tool_error(message)),
-    };
-    let mut changes = match measure_changes(&update) {
-        Ok(changes) => changes,
-        Err(message) => return Ok(tool_error(message)),
-    };
+    // The title and the body laid out as a change would leave them, and held to the same checks:
+    // a title Markdown reads as something else is refused here too.
+    let body = retitled("", Some(&args.title), args.body.as_deref())?;
+    check_status_fields(&update, update.status.as_deref())?;
+    let mut changes = measure_changes(&update)?;
     changes.push(Change::set(&["created_at"], now_local()));
-    match status_changes(&update, update.status.as_deref().unwrap_or(NEW_TASK_STATUS), None) {
-        Ok(status) => changes.extend(status),
-        Err(message) => return Ok(tool_error(message)),
-    }
+    let kind = update.status.as_deref().unwrap_or(NEW_TASK_STATUS);
+    // A new task has no status of its own to keep.
+    changes.extend(status_changes(&update, kind, None, StatusGiven::Merged)?);
     if let Some(tags) = &args.tags {
-        match tag_list(tags) {
-            Ok(tags) => changes.push(Change::set(&["tags"], tags)),
-            Err(message) => return Ok(tool_error(message)),
-        }
+        changes.push(Change::set(&["tags"], tag_list(tags)?));
     }
     // The dates and their alarms as `set_task_dates` checks and writes them.
     let dates = SetTaskDatesArgs {
@@ -875,53 +976,91 @@ pub async fn create_task(
         deadline_alarms: args.deadline_alarms.clone(),
         clear: None,
     };
-    match date_changes(&dates, "") {
-        Ok(dated) => changes.extend(dated),
-        Err(message) => return Ok(tool_error(message)),
-    }
-    let path = match new_task_path(args.path.as_deref()) {
-        Ok(path) => path,
-        Err(message) => return Ok(tool_error(message)),
-    };
-    if crate::find_entry_blob(state, &path).await.is_some() {
-        return Ok(tool_error(format!("{path:?} already exists.")));
-    }
+    changes.extend(date_changes(&dates, "")?);
+    // Nothing is being preserved here, so the note is written outright rather than edited.
+    frontmatter::apply(&body, &changes).map_err(|error| error.to_string())
+}
+
+/// Why new tasks were not made.
+#[derive(Debug)]
+pub enum NotCreated {
+    /// What was asked for cannot be: why, in words for whoever asked.
+    Refused(String),
+    Failed(anyhow::Error),
+}
+
+/// Makes every task of `tasks` in one commit, or none of them, and gives the commit with each
+/// task's path and the note written there, in the order asked: what `create_task` does with one,
+/// and the web app's quick add with a task and all that is under it.
+///
+/// A task after another in `tasks` may be under it: nothing here asks that a subtask's parent
+/// exist, as nothing does of a task moved or written by hand.
+pub async fn create_tasks(
+    state: &AppState,
+    tasks: &[CreateTaskArgs],
+    message: &str,
+) -> Result<(git2::Oid, Vec<(String, String)>), NotCreated> {
     let entries = match state.get_entries(Some(".tasks/*")).await {
         Ok((_, entries)) => entries,
-        Err(e) => {
-            tracing::error!("MCP create_task could not read the listing: {:?}", e);
-            return Err(ErrorData::internal_error(
-                "the task listing could not be read".to_owned(),
-                None,
-            ));
-        },
+        Err(error) => return Err(NotCreated::Failed(error.context("the task listing could not be read"))),
     };
-    if let Some(other) = sharing_uuid(&path, &entries) {
-        return Ok(tool_error(format!(
-            "{:?} already ends with the UUID {path:?} does, and the task tree shows only one of \
-             the files sharing a UUID. Name the new task by another UUIDv4, or leave `path` out.",
-            other.path,
-        )));
+    let mut written: Vec<(String, String)> = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        let content = composed(task).map_err(NotCreated::Refused)?;
+        let path = new_task_path(task.path.as_deref()).map_err(NotCreated::Refused)?;
+        if entries.iter().any(|entry| entry.path.to_string_lossy() == path.as_str()) {
+            return Err(NotCreated::Refused(format!("{path:?} already exists.")));
+        }
+        let sharing = sharing_uuid(&path, &entries)
+            .map(|other| other.path.to_string_lossy().into_owned())
+            .or_else(|| {
+                let uuid = crate::tasks::uuid_of(&path)?;
+                let same = |other: &str| crate::tasks::uuid_of(other).is_some_and(|other| other.eq_ignore_ascii_case(uuid));
+                written.iter().map(|(other, _)| other).find(|other| same(other)).cloned()
+            });
+        if let Some(other) = sharing {
+            return Err(NotCreated::Refused(format!(
+                "{other:?} already ends with the UUID {path:?} does, and the task tree shows only one of \
+                 the files sharing a UUID. Name the new task by another UUIDv4, or leave `path` out.",
+            )));
+        }
+        written.push((path, content));
     }
-
-    let content = match frontmatter::apply(&body, &changes) {
-        Ok(content) => content,
-        Err(e) => return Ok(tool_error(e.to_string())),
-    };
-
-    match state.save_note_checked(&path, content.as_bytes(), &args.message, "absent").await {
-        Ok(Some(commit)) => json_result(&CreatedTask {
-            written: WriteOutput {
-                path,
-                commit: commit.to_string(),
-                message: args.message,
+    if written.is_empty() {
+        return Err(NotCreated::Refused("No task was given to create.".to_owned()));
+    }
+    let files: Vec<(String, Vec<u8>)> =
+        written.iter().map(|(path, content)| (path.clone(), content.clone().into_bytes())).collect();
+    match state.save_new_files(&files, message).await {
+        Ok(commit) => Ok((commit, written)),
+        Err(error) => Err(match error.downcast_ref::<crate::models::PathConflict>() {
+            // Made since the listing was read.
+            Some(taken) => NotCreated::Refused(format!("{taken}, so nothing was written.")),
+            None => match error.downcast_ref::<crate::models::BadPath>() {
+                Some(bad) => NotCreated::Refused(bad.to_string()),
+                None => NotCreated::Failed(error),
             },
-            content,
         }),
-        Ok(None) => Ok(tool_error(format!("{path:?} was created while this call was being made."))),
-        Err(e) => {
-            tracing::error!("MCP create_task failed for {}: {:?}", path, e);
-            Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
+    }
+}
+
+pub async fn create_task(
+    state: &AppState,
+    args: CreateTaskArgs,
+) -> Result<CallToolResult, ErrorData> {
+    let message = args.message.clone();
+    match create_tasks(state, std::slice::from_ref(&args), &message).await {
+        Ok((commit, mut written)) => {
+            let (path, content) = written.remove(0);
+            json_result(&CreatedTask {
+                written: WriteOutput { path, commit: commit.to_string(), message },
+                content,
+            })
+        },
+        Err(NotCreated::Refused(why)) => Ok(tool_error(why)),
+        Err(NotCreated::Failed(e)) => {
+            tracing::error!("MCP create_task failed: {:?}", e);
+            Ok(tool_error(format!("The task could not be written: {e:#}")))
         },
     }
 }
@@ -940,6 +1079,72 @@ mod tests {
         let after = frontmatter::apply(before, &date_changes(&args, before).unwrap()).unwrap();
         assert!(!after.contains("start_at"));
         assert!(after.contains("available_from: 2026-10-16"));
+    }
+
+    #[test]
+    fn a_blank_optional_field_of_a_status_is_removed() {
+        let before = "---\ntask:\n    status:\n        kind: waiting\n        waiting_for: a reply\n        contact: the vendor\n        expected_by: 2031-03-01\n---\n\n# T\n";
+        let update = UpdateTaskArgs {
+            status: Some("waiting".to_owned()),
+            contact: Some(" ".to_owned()),
+            expected_by: Some(String::new()),
+            ..empty_update()
+        };
+        let after = changed(before, &update, None, StatusGiven::Merged).unwrap();
+        assert_eq!(frontmatter::value(&after).unwrap()["task"]["status"], yaml("{kind: waiting, waiting_for: a reply}"));
+        // What a status requires is not removed that way.
+        let blank = |update: UpdateTaskArgs| changed(before, &update, None, StatusGiven::Merged).unwrap_err();
+        assert!(blank(UpdateTaskArgs { status: Some("waiting".to_owned()), waiting_for: Some(" ".to_owned()), ..empty_update() }).starts_with("waiting_for cannot be blank"));
+        assert!(blank(UpdateTaskArgs { status: Some("done".to_owned()), completed_at: Some(String::new()), ..empty_update() }).starts_with("completed_at cannot be blank"));
+    }
+
+    #[test]
+    fn a_status_given_whole_keeps_nothing_of_the_one_it_replaces() {
+        let before = "---\ntask:\n    status:\n        kind: waiting\n        waiting_for: a reply\n        contact: the vendor\n---\n\n# T\n";
+        let update = UpdateTaskArgs {
+            status: Some("waiting".to_owned()),
+            waiting_for: Some("the parts".to_owned()),
+            ..empty_update()
+        };
+        let merged = changed(before, &update, None, StatusGiven::Merged).unwrap();
+        assert_eq!(frontmatter::value(&merged).unwrap()["task"]["status"], yaml("{kind: waiting, waiting_for: the parts, contact: the vendor}"));
+        let whole = changed(before, &update, None, StatusGiven::Whole).unwrap();
+        assert_eq!(frontmatter::value(&whole).unwrap()["task"]["status"], yaml("{kind: waiting, waiting_for: the parts}"));
+        // And what its kind requires has to come with it.
+        let bare = UpdateTaskArgs { status: Some("waiting".to_owned()), ..empty_update() };
+        assert!(changed(before, &bare, None, StatusGiven::Merged).is_ok());
+        assert!(changed(before, &bare, None, StatusGiven::Whole).unwrap_err().contains("needs waiting_for"));
+    }
+
+    /// A field of one status given with another, or with none, would not be written, though the
+    /// call reported it made: `completed_at` alone, for work done yesterday, made a task in the
+    /// backlog.
+    #[test]
+    fn a_field_of_another_status_is_refused_not_left_out() {
+        let create = |json: serde_json::Value| {
+            let mut args = json;
+            args["title"] = "T".into();
+            args["message"] = "m".into();
+            composed(&serde_json::from_value(args).unwrap())
+        };
+        let refused = create(serde_json::json!({"completed_at": "2026-12-14"})).unwrap_err();
+        assert!(refused.contains("completed_at") && refused.contains("`done`"), "{refused}");
+        assert!(create(serde_json::json!({"status": "todo", "waiting_for": "a reply"})).unwrap_err().contains("waiting_for"));
+        assert!(create(serde_json::json!({"status": "done", "completed_at": "2026-12-14"})).is_ok());
+
+        let before = "---\ntask:\n    status: {kind: waiting, waiting_for: a reply}\n---\n\n# T\n";
+        let change = |update: UpdateTaskArgs| changed(before, &update, None, StatusGiven::Merged);
+        for update in [
+            UpdateTaskArgs { contact: Some("the vendor".into()), importance: Some(Importance::High), ..empty_update() },
+            UpdateTaskArgs { status: Some("blocked".into()), blocked_by: Some("x".into()), contact: Some("the vendor".into()), ..empty_update() },
+            UpdateTaskArgs { status: Some("waiting".into()), review_at: Some("2026-12-20".into()), ..empty_update() },
+        ] {
+            let refused = change(update).unwrap_err();
+            assert!(refused.contains("belongs to"), "{refused}");
+        }
+        // Blank, one asks nothing of a status it does not belong to.
+        assert!(change(UpdateTaskArgs { status: Some("done".into()), contact: Some(String::new()), ..empty_update() }).is_ok());
+        assert!(change(UpdateTaskArgs { status: Some("waiting".into()), contact: Some("the vendor".into()), ..empty_update() }).is_ok());
     }
 
     #[test]
@@ -1075,7 +1280,7 @@ mod tests {
     /// `waiting` to `todo` carrying its old `waiting_for` is not a valid task.
     #[test]
     fn changing_status_takes_the_old_status_keys_with_it() {
-        let changes = status_changes(&args("t.md"), "todo", None).expect("todo needs nothing");
+        let changes = status_changes(&args("t.md"), "todo", None, StatusGiven::Merged).expect("todo needs nothing");
         let edited = apply(TASK, &changes);
         assert!(edited.contains("        kind: todo\n"), "{edited}");
         assert!(!edited.contains("waiting_for"), "{edited}");
@@ -1094,15 +1299,15 @@ mod tests {
             ("on_hold", "hold_reason"),
             ("canceled", "cancel_reason"),
         ] {
-            let error = status_changes(&args("t.md"), kind, None)
+            let error = status_changes(&args("t.md"), kind, None, StatusGiven::Merged)
                 .expect_err("{kind} should require its companion");
             assert!(error.contains(wanted), "{kind}: {error}");
         }
         // And the three that need nothing.
-        assert!(status_changes(&args("t.md"), "backlog", None).is_ok());
-        assert!(status_changes(&args("t.md"), "todo", None).is_ok());
-        assert!(status_changes(&args("t.md"), "in_progress", None).is_ok());
-        assert!(status_changes(&args("t.md"), "procrastinating", None).is_err());
+        assert!(status_changes(&args("t.md"), "backlog", None, StatusGiven::Merged).is_ok());
+        assert!(status_changes(&args("t.md"), "todo", None, StatusGiven::Merged).is_ok());
+        assert!(status_changes(&args("t.md"), "in_progress", None, StatusGiven::Merged).is_ok());
+        assert!(status_changes(&args("t.md"), "procrastinating", None, StatusGiven::Merged).is_err());
     }
 
     /// The task editor will not save a status whose required field is blank, so neither given
@@ -1115,15 +1320,15 @@ mod tests {
             ("on_hold", UpdateTaskArgs { hold_reason: Some("\t".into()), ..args("t.md") }),
             ("canceled", UpdateTaskArgs { cancel_reason: Some(String::new()), ..args("t.md") }),
         ] {
-            let error = status_changes(&blank, kind, None).expect_err(kind);
+            let error = status_changes(&blank, kind, None, StatusGiven::Merged).expect_err(kind);
             assert!(error.contains("blank"), "{kind}: {error}");
         }
         let waiting = "---\ntask:\n    status:\n        kind: waiting\n        waiting_for: ''\n---\n";
         let current = frontmatter::value(waiting).unwrap()["task"]["status"].as_mapping().cloned();
-        let error = status_changes(&args("t.md"), "waiting", current.as_ref()).expect_err("kept blank");
+        let error = status_changes(&args("t.md"), "waiting", current.as_ref(), StatusGiven::Merged).expect_err("kept blank");
         assert!(error.contains("waiting_for"), "{error}");
         let given = UpdateTaskArgs { waiting_for: Some("the parts".into()), ..args("t.md") };
-        assert!(status_changes(&given, "waiting", current.as_ref()).is_ok());
+        assert!(status_changes(&given, "waiting", current.as_ref(), StatusGiven::Merged).is_ok());
     }
 
     /// Completing a done task again, or cancelling a canceled one, keeps the record of when and
@@ -1132,18 +1337,18 @@ mod tests {
     fn setting_the_status_a_task_has_keeps_its_record() {
         let done = "---\ntask:\n    status:\n        kind: done\n        completed_at: 2020-01-01 10:00:00+09:00\n        completion_note: shipped\n---\n";
         let current = |text: &str| frontmatter::value(text).unwrap()["task"]["status"].as_mapping().cloned();
-        let again = status_changes(&args("t.md"), "done", current(done).as_ref()).expect("done again");
+        let again = status_changes(&args("t.md"), "done", current(done).as_ref(), StatusGiven::Merged).expect("done again");
         assert_eq!(apply(done, &again), done, "nothing to change");
         let noted = UpdateTaskArgs { completion_note: Some("shipped twice".into()), ..args("t.md") };
-        let edited = apply(done, &status_changes(&noted, "done", current(done).as_ref()).unwrap());
+        let edited = apply(done, &status_changes(&noted, "done", current(done).as_ref(), StatusGiven::Merged).unwrap());
         assert_eq!(edited, done.replace("note: shipped", "note: shipped twice"));
 
         let canceled = "---\ntask:\n    status:\n        kind: canceled\n        canceled_at: 2020-01-01\n        cancel_reason: moot\n---\n";
-        assert!(status_changes(&args("t.md"), "canceled", current(canceled).as_ref()).is_ok(), "the reason is kept");
+        assert!(status_changes(&args("t.md"), "canceled", current(canceled).as_ref(), StatusGiven::Merged).is_ok(), "the reason is kept");
         let at = UpdateTaskArgs { canceled_at: Some("2020-01-02".into()), ..args("t.md") };
-        assert_eq!(apply(canceled, &status_changes(&at, "canceled", current(canceled).as_ref()).unwrap()), canceled.replace("2020-01-01", "2020-01-02"));
+        assert_eq!(apply(canceled, &status_changes(&at, "canceled", current(canceled).as_ref(), StatusGiven::Merged).unwrap()), canceled.replace("2020-01-01", "2020-01-02"));
         // Another kind still starts afresh.
-        let reopened = apply(done, &status_changes(&args("t.md"), "todo", current(done).as_ref()).unwrap());
+        let reopened = apply(done, &status_changes(&args("t.md"), "todo", current(done).as_ref(), StatusGiven::Merged).unwrap());
         assert!(!reopened.contains("completed_at"), "{reopened}");
     }
 
@@ -1167,15 +1372,15 @@ mod tests {
             ("waiting", UpdateTaskArgs { waiting_for: Some("a reply".into()), follow_up_at: Some("next week".into()), ..args("t.md") }),
             ("on_hold", UpdateTaskArgs { hold_reason: Some("later".into()), review_at: Some("soon".into()), ..args("t.md") }),
         ] {
-            assert!(status_changes(&bad, kind, None).is_err(), "{kind}");
+            assert!(status_changes(&bad, kind, None, StatusGiven::Merged).is_err(), "{kind}");
         }
         let good = UpdateTaskArgs { waiting_for: Some("a reply".into()), expected_by: Some("2026-03-15".into()), follow_up_at: Some("2026-03-16 09:00:00+09:00".into()), ..args("t.md") };
-        assert!(status_changes(&good, "waiting", None).is_ok());
+        assert!(status_changes(&good, "waiting", None, StatusGiven::Merged).is_ok());
     }
 
     #[test]
     fn done_and_canceled_stamp_themselves_when_no_time_is_given() {
-        let changes = status_changes(&args("t.md"), "done", None).expect("done defaults its time");
+        let changes = status_changes(&args("t.md"), "done", None, StatusGiven::Merged).expect("done defaults its time");
         let edited = apply(TASK, &changes);
         let stamped = edited
             .lines()

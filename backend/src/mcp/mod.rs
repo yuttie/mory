@@ -28,7 +28,7 @@ use crate::oauth::{AccessClaims, SCOPE_WRITE};
 
 pub(crate) mod frontmatter;
 mod event_tools;
-mod task_tools;
+pub(crate) mod task_tools;
 mod plan_tools;
 pub(crate) mod tools;
 
@@ -278,9 +278,9 @@ impl Mory {
         name = "create_note",
         description = "Create a new note and commit it. Requires the notes:write scope.\n\nOmit \
                        `path` and it becomes `<uuid>.md` at the repository root, which is what \
-                       the web app does. A path under `.tasks/` must end with a UUIDv4 -- \
-                       `<uuid>.md` or `readable-name-<uuid>.md` -- because the task tree is \
-                       derived from the paths. Fails rather than overwriting an existing file. \
+                       the web app does. A path under `.tasks/` is refused: a note there is a \
+                       task, which create_task makes, checking what it holds. Fails rather than \
+                       overwriting an existing file. \
                        The result gives the note's `version`, for update_note to name.\
                        \n\nA Markdown note without `created_at` in its frontmatter is given one \
                        of now, as the web app gives a new note, and one whose frontmatter does \
@@ -546,7 +546,9 @@ impl Mory {
                        and none of them may be blank, as the web app's task editor will not \
                        save one. \
                        `done` and `canceled` default their timestamp to now. Setting the status \
-                       a task already has changes only the keys given and keeps the rest.",
+                       a task already has changes only the keys given and keeps the rest; to \
+                       take an optional one off -- contact, expected_by, follow_up_at, \
+                       review_at, completion_note -- give it empty.",
         annotations(title = "Update a task", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -946,8 +948,11 @@ Tasks and calendar entries are YAML frontmatter on an ordinary note -- a `task:`
 `events:` map -- never separate records. Change them with the task tools (create_task, \
 update_task, complete_task, cancel_task, set_task_dates, move_task, delete_task) and the event tools (add_event, \
 update_event, remove_event): they check what they write and change only the keys they are \
-given, leaving the rest of the note as it was. update_note rewrites the whole file without \
-those checks, so keep it for what those tools cannot do. Day plans are the one exception: \
+given, leaving the rest of the note as it was. Between them the task tools change everything \
+about a task -- its title, body and tags too -- so a task is made, changed and deleted with them \
+alone: create_note refuses a path under `.tasks/`, and delete_note would leave a task's subtasks \
+behind. update_note rewrites the whole file without those checks, so keep it for what those \
+tools cannot do, such as mending a note one of them refuses to edit. Day plans are the one exception: \
 which tasks are worked on which day is kept apart from the tasks, in one file a month, and \
 changed with the plan tools rather than update_note.
 

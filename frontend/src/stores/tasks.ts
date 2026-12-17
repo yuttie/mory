@@ -5,7 +5,7 @@ import { onScopeDispose, ref, computed } from 'vue';
 import { defineStore } from 'pinia';
 import axios from 'axios';
 
-import { refusalOf, type UUID } from '@/api';
+import { type TaskWritten, refusalOf, type UUID } from '@/api';
 import {
     ancestors,
     childNodes,
@@ -15,7 +15,8 @@ import {
     toNestedForest,
 } from '@/forest';
 import { buildPathForest } from '@/path-forest';
-import { render, replaceEstimate, replaceStatus } from '@/task';
+import { type TaskChange, changeOf, withoutBlanks } from '@/task';
+import { taskOfNote } from '@/api/task';
 import type { Status, Task } from '@/task';
 import {
     TASKS_DIR,
@@ -41,9 +42,9 @@ import { tagsOf } from '@/tags';
 
 // A save that landed, though the listing could not be brought to show it. No failed save: one tried
 // again would be checked against the version read before it, find this one there, and be refused
-// as a change made elsewhere. `written` is the ETag the save left, as `save` resolves to.
+// as a change made elsewhere. `written` is the note the save left, as `save` resolves to.
 export class SavedUnlisted extends Error {
-    constructor(readonly written: string | undefined, cause: unknown) {
+    constructor(readonly written: TaskWritten | undefined, cause: unknown) {
         super(
             `the task list could not be refreshed: ${cause instanceof Error ? cause.message : String(cause)}`,
             { cause },
@@ -215,37 +216,47 @@ export const useTasksStore = defineStore('tasks', () => {
 
     // --- Mutations. Server first, then wait for the listing to show the result. ---
 
-    // Resolves to the ETag of the note it wrote over, for the editor's next save to check against.
-    // Rejects with `SavedUnlisted` when it wrote, but the listing could not be refreshed.
-    async function save(task: Task, path: string): Promise<string | undefined> {
-        const content = render(task);
-        let written: string | undefined;
+    // What moried said of a change or a creation it refused, as an error to show; anything else
+    // as it came.
+    function refused(error: unknown): unknown {
+        const why = refusalOf(error);
+        return why === undefined ? error : new Error(why, { cause: error });
+    }
+
+    // Resolves to the note it left, as moried wrote it, and its version: the editor's next save is
+    // made of that, and names what differs from it. Rejects with `SavedUnlisted` when it wrote, but
+    // the listing could not be refreshed.
+    //
+    // moried writes the note: a new task whole, and of one read from a note only what the editor
+    // changed (`changeOf`), in place, so a save cannot rewrite what the reader did not touch.
+    async function save(task: Task, path: string): Promise<TaskWritten | undefined> {
+        let written: TaskWritten | undefined;
         // Only over the note it was read from. The editor stays open after a save, so the note can
         // move on while it is -- completed through MCP, its dates set on another device -- and
-        // writing the form over that would undo it unannounced. A note read without an ETag is
-        // refused as one that changed, rather than written over unchecked. A task not read from a
-        // note is a new one, written only where there is none: a read that failed leaves the
+        // changing that note as the form reads would undo it unannounced. A note read without a
+        // version is refused as one that changed, rather than changed unchecked. A task not read
+        // from a note is a new one, made only where there is none: a read that failed leaves the
         // editor holding no task, and offering to create one over the note it could not read.
         try {
-            written = await files.writeChecked(
-                path,
-                content,
-                task.source === undefined ? 'absent' : task.etag ?? 'absent',
-            );
+            if (task.source === undefined) {
+                const created = await files.createTasks([{ path, task: changeOf(undefined, task) }]);
+                written = created.tasks[0];
+            }
+            else {
+                const before = await taskOfNote(path, task.source, task.etag);
+                const changed = await files.changeTask(path, task.etag ?? 'absent', changeOf(before, task));
+                written = changed.task;
+            }
         }
         catch (error) {
             if (axios.isAxiosError(error) && error.response?.status === 412) {
                 throw new Error(
-                    task.source === undefined
-                        ? 'A note is already there, which could not be read, so creating this task '
-                            + 'would replace it. Copy anything you want to keep, then close it and '
-                            + 'open it again.'
-                        : 'The task changed elsewhere since it was opened. Copy anything you want to '
-                            + 'keep, then close it and open it again.',
+                    'The task changed elsewhere since it was opened. Copy anything you want to '
+                        + 'keep, then close it and open it again.',
                     { cause: error },
                 );
             }
-            throw error;
+            throw refused(error);
         }
         try {
             await subset.settle(path, true);
@@ -256,31 +267,38 @@ export const useTasksStore = defineStore('tasks', () => {
         return written;
     }
 
-    // Write new tasks in the order given, which must put each after the one it sits under, and
-    // wait for the listing to hold them all. Each write is a commit of its own, so a failure part
-    // way leaves the ones before it written: `written` hears of each as it lands, for a caller to
-    // carry on from the next one rather than write any twice.
-    async function saveAll(writes: readonly { path: string; markdown: string }[], written?: () => void): Promise<void> {
-        for (const { path, markdown } of writes) {
-            await files.write(path, markdown);
-            written?.();
+    // Make new tasks, each after the one it sits under, and wait for the listing to hold them
+    // all. moried makes them in one commit or makes none, so a failure leaves nothing half made.
+    // Rejects with `SavedUnlisted` when they were made, but the listing could not be refreshed: a
+    // caller offering them to be made again would make every one of them twice.
+    async function createAll(tasks: readonly { path: string; task: TaskChange }[]): Promise<void> {
+        if (tasks.length === 0) {
+            return;
         }
-        // The listing is of a commit, so the one holding the last write holds the rest.
-        const last = writes.at(-1);
-        if (last !== undefined) {
-            await subset.settle(last.path, true);
+        try {
+            await files.createTasks(tasks);
+        }
+        catch (error) {
+            throw refused(error);
+        }
+        // The listing is of a commit, so the one holding the last task holds the rest.
+        try {
+            await subset.settle(tasks[tasks.length - 1].path, true);
+        }
+        catch (error) {
+            throw new SavedUnlisted(undefined, error);
         }
     }
 
-    // Change the status alone. `save` regenerates the whole note from a `Task`, which only the
-    // editor holds; this reads the note as it stands and rewrites nothing but the status.
+    // Change the status alone, of the note as it stands: a board holds no note to have changed.
+    // moried replaces the status and nothing else, and commits nothing for a note that already
+    // says so, changed by something the listing had not caught up with.
     async function setStatus(path: string, status: Status): Promise<void> {
-        const content = await files.read(path);
-        const edited = replaceStatus(content, status);
-        // A note that already says so was changed by something the listing had not caught up
-        // with. Nothing to write, but the listing still wants the sync.
-        if (edited !== content) {
-            await files.write(path, edited);
+        try {
+            await files.changeTask(path, undefined, { status: withoutBlanks(status) });
+        }
+        catch (error) {
+            throw refused(error);
         }
         // The note is listed before the write as after it, so its path shows nothing: the status
         // the listing gives it does. Returning before that would let a caller drawing the task in
@@ -293,24 +311,12 @@ export const useTasksStore = defineStore('tasks', () => {
 
     // Change the estimate alone, as `setStatus` changes the status: the Plan view corrects one
     // where the task is planned, as the work left turns out longer or shorter than it was thought.
-    // Written only over the note as it was read, as `save` writes: the edit is of that text, so a
-    // change landing in between -- the task completed through MCP, say -- would be undone by it.
     async function setEstimate(path: string, estimate: string): Promise<void> {
-        const { content, etag } = await files.readVersion(path);
-        if (typeof content !== 'string') {
-            throw new Error(`${path} could not be read as text.`);
+        try {
+            await files.changeTask(path, undefined, { estimate });
         }
-        const edited = replaceEstimate(content, estimate);
-        if (edited !== content) {
-            try {
-                await files.writeChecked(path, edited, etag);
-            }
-            catch (error) {
-                if (axios.isAxiosError(error) && error.response?.status === 412) {
-                    throw new Error('The task changed while its estimate was being set. Set it again.', { cause: error });
-                }
-                throw error;
-            }
+        catch (error) {
+            throw refused(error);
         }
         await subset.settle(
             path,
@@ -444,7 +450,7 @@ export const useTasksStore = defineStore('tasks', () => {
         init: subset.init,
         refresh: subset.refresh,
         save,
-        saveAll,
+        createAll,
         setStatus,
         setEstimate,
         remove,
