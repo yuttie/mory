@@ -206,8 +206,10 @@ impl Mory {
                        bare date: an `end` that is one is the last day included. An item without \
                        `end` has none.\n\n`source` says where each comes from. A `note` item \
                        carries its `path` and `event`, the key update_event edits it by, its \
-                       `category` id, and `finished`. An `imported` one carries the subscribed \
-                       `calendar` and its `calendar_name`, and is read-only; the calendar's \
+                       `category` id, and `finished`; update_event also needs the note's \
+                       `version`, which read_note gives with the event as written. An \
+                       `imported` one carries the subscribed `calendar` and its \
+                       `calendar_name`, and is read-only; the calendar's \
                        `description` in `calendars`, where the user wrote one, says whose events it \
                        holds. With `details`, it also carries its description as `note`, its link \
                        as `url`, and its `uid` and `recurrence_id`. A `task` one carries its \
@@ -695,7 +697,9 @@ impl Mory {
                        configured is refused rather than invented.\n\n`alarms` says when it \
                        rings, as offsets from the start (`-10m`, `+1h`) or times on its day \
                        (`09:00`, `-1d 18:00`); the sign is required, and `[]` silences it.\
-                       \n\nThe result gives the `version` the note now has.",
+                       \n\nIt needs the `version` read_note gave for the note: an event of that \
+                       name made or taken away since is left as it is, and the change refused. \
+                       The result gives the `version` the note now has.",
         annotations(title = "Add an event", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]
@@ -734,8 +738,11 @@ impl Mory {
                        be cleared here but not written. To move or change one occurrence of a \
                        rule, exclude it -- `exclusions` is set whole, so send those it has too \
                        -- and list what replaces it with `add_instances`, or write an override \
-                       with read_note and update_note. The result gives the `version` the note \
-                       now has.",
+                       with read_note and update_note.\n\nIt needs the `version` read_note gave \
+                       for the note, as the web app's editor names the version it read with \
+                       every save: an event that changed since in any of its keys is left as it \
+                       is, and the change refused, while a change since to the rest of the note \
+                       is kept. The result gives the `version` the note now has.",
         annotations(title = "Update an event", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -755,8 +762,10 @@ impl Mory {
         description = "Remove one event from a note's `events:` frontmatter and commit it. \
                        Requires the notes:write scope.\n\nThe note itself stays; only that \
                        entry in the map goes. Events from a subscribed external calendar are \
-                       not in any note and cannot be removed this way. The result gives the \
-                       `version` the note now has.",
+                       not in any note and cannot be removed this way. It needs the `version` \
+                       read_note gave for the note: an event that changed since is left as it \
+                       is, and the removal refused. The result gives the `version` the note now \
+                       has.",
         annotations(title = "Remove an event", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -1009,10 +1018,11 @@ Write new ones with the offset.
 ordinal: `3wed` is the third Wednesday of the month.
 
 Start with search_notes to find a path, then read_note to read it. read_note gives the note's \
-`version` with it, which update_note and the task tools ask for, and list_tasks gives each task's, \
-which the task tools take for a change made of what it listed, as they take the one each of them \
-answers with: a note changed since you read it is not replaced, nor a task's field changed since \
-that a task tool sets, so read it again and make your change to what it holds now. To ask what is on, use \
+`version` with it, which update_note, the task tools and the event tools ask for, and list_tasks \
+gives each task's, which the task tools take for a change made of what it listed, as they and the \
+event tools take the one each of them answers with: a note changed since you read it is not \
+replaced, nor a task's field changed since that a task tool sets, nor an event changed since that \
+an event tool changes, so read it again and make your change to what it holds now. To ask what is on, use \
 list_agenda: it lists the notes' events, the subscribed calendars' and the tasks' dates together, \
 as the calendar shows them.";
 
@@ -1110,7 +1120,10 @@ mod argument_tests {
             }
         }
         requiring.sort();
-        assert_eq!(requiring, ["cancel_task", "complete_task", "set_task_dates", "update_note", "update_task"]);
+        assert_eq!(requiring, [
+            "add_event", "cancel_task", "complete_task", "remove_event", "set_task_dates",
+            "update_event", "update_note", "update_task",
+        ]);
 
         for version in [serde_json::json!({}), serde_json::json!({"version": null})] {
             let mut args = serde_json::json!({"path": "a.md", "message": "m", "cancel_reason": "r"});
@@ -1122,6 +1135,12 @@ mod argument_tests {
             let update: crate::mcp::task_tools::UpdateTaskArgs = serde_json::from_value(args.clone()).unwrap();
             let dates: crate::mcp::task_tools::SetTaskDatesArgs = serde_json::from_value(args).unwrap();
             assert_eq!((complete.version, update.version, dates.version), (None, None, None));
+
+            let mut args = serde_json::json!({"path": "a.md", "name": "Standup", "message": "m"});
+            args.as_object_mut().unwrap().extend(version.as_object().unwrap().clone());
+            let event: crate::mcp::event_tools::EventArgs = serde_json::from_value(args.clone()).unwrap();
+            let removal: crate::mcp::event_tools::RemoveEventArgs = serde_json::from_value(args).unwrap();
+            assert_eq!((event.version, removal.version), (None, None));
         }
     }
 
