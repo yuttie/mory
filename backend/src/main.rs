@@ -195,6 +195,7 @@ async fn main() -> Result<()> {
         .route("/note-moves", post(v2::post_note_moves))
         .route("/task-moves", post(v2::post_task_moves))
         .route("/plan-changes", post(v2::post_plan_changes))
+        .route("/task-deletions", post(v2::post_task_deletions))
         .route("/tasks", get(v2::get_tasks))
         .route("/events", get(v2::get_events))
         .route("/imported-events", get(v2::get_imported_events))
@@ -2974,6 +2975,34 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     }
 
     #[derive(Debug, Deserialize)]
+    pub struct TaskDeletion {
+        /// The task to delete.
+        pub path: String,
+    }
+
+    /// Delete a task: what the task views ask for, and the same deletion the `delete_task` tool
+    /// makes. 409 says why one was refused, as while it has subtasks, and 404 that there is no
+    /// such file.
+    pub async fn post_task_deletions(
+        extract::State(state): extract::State<AppState>,
+        Json(body): Json<TaskDeletion>,
+    ) -> Response {
+        tracing::debug!("v2::post_task_deletions");
+        match state.delete_task(&body.path, &format!("Delete {}", body.path)).await {
+            Ok(Some(commit)) => Json(serde_json::json!({ "commit": commit.to_string() })).into_response(),
+            Ok(None) => StatusCode::NOT_FOUND.into_response(),
+            Err(e) if e.downcast_ref::<note_moves::Refused>().is_some() => {
+                tracing::info!("Refused to delete {}: {:#}", body.path, e);
+                (StatusCode::CONFLICT, e.to_string()).into_response()
+            },
+            Err(e) => {
+                tracing::error!("Failed to delete {}: {:?}", body.path, e);
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            },
+        }
+    }
+
+    #[derive(Debug, Deserialize)]
     pub struct PlanChanges {
         /// The changes, each made to what the one before left, and all in one commit.
         pub changes: Vec<plans::Change>,
@@ -4035,6 +4064,30 @@ mod models {
         Ok(PlansChanged { commit, months: written, left_out, days })
     }
 
+    /// Delete the task at `path`, unless `task_moves::removal` refuses: the one deletion the web
+    /// app's task views and the `delete_task` tool both make. `None` when it is not in HEAD.
+    ///
+    /// The check and the commit are of one index, under the lock the caller holds, so no subtask
+    /// can be put under the task in between.
+    pub(crate) fn commit_task_delete(
+        repo: &Repository,
+        path: &str,
+        message: &str,
+    ) -> Result<Option<Oid>> {
+        let (mut index, head_commit) = head_index(repo)?;
+        let files: std::collections::BTreeSet<String> = index
+            .iter()
+            .filter_map(|entry| String::from_utf8(entry.path).ok())
+            .collect();
+        if !crate::task_moves::removal(&files, path)? {
+            return Ok(None);
+        }
+        index
+            .remove(Path::new(path), 0)
+            .with_context(|| format!("failed to unstage {}", path))?;
+        Ok(Some(commit_index(repo, &mut index, &head_commit, message)?))
+    }
+
     /// Remove the blob at `path`. `None` when it is not in HEAD.
     pub(crate) fn commit_delete(
         repo: &Repository,
@@ -4372,6 +4425,15 @@ mod models {
                 self.nudge_cache().await;
             }
             Ok(changed)
+        }
+
+        /// Delete a task as `commit_task_delete` does: only one with nothing under it.
+        pub async fn delete_task(&self, path: &str, message: &str) -> Result<Option<Oid>> {
+            let commit_id = commit_task_delete(&self.repo.lock().unwrap(), path, message)?;
+            if commit_id.is_some() {
+                self.nudge_cache().await;
+            }
+            Ok(commit_id)
         }
 
         /// Remove the blob at `path`. `None` when it is not in HEAD.

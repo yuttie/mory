@@ -4214,6 +4214,38 @@ fn commit_plan_changes_says_what_a_day_holds_in_a_month_it_did_not_write() {
     assert_eq!(changed.days.get("2026-11-01"), Some(&vec![Entry { task: task.into(), origin: Origin::Planned, result: None }]));
 }
 
+/// A task is deleted in one commit, and not while a subtask is under it.
+#[test]
+fn commit_task_delete_refuses_a_task_with_subtasks() {
+    let fixture = write_fixture();
+    let a = ".tasks/00000001-0000-4000-8000-000000000000";
+    let b = "00000002-0000-4000-8000-000000000000";
+    crate::models::commit_save(&fixture.repo, &format!("{a}.md"), b"a\n", "Add").unwrap();
+    crate::models::commit_save(&fixture.repo, &format!("{a}/{b}.md"), b"b\n", "Add").unwrap();
+    let before = head_of(&fixture);
+
+    let refused = crate::models::commit_task_delete(&fixture.repo, &format!("{a}.md"), "Delete")
+        .expect_err("a task with a subtask is not deleted");
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some_and(|why| why.0.starts_with("It has subtasks.")));
+    let not_a_task = crate::models::commit_task_delete(&fixture.repo, "note.md", "Delete")
+        .expect_err("a note is not a task");
+    assert!(not_a_task.downcast_ref::<crate::note_moves::Refused>().is_some());
+    let absent = crate::models::commit_task_delete(&fixture.repo, ".tasks/00000009-0000-4000-8000-000000000000.md", "Delete");
+    assert_eq!(absent.unwrap(), None);
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // The subtask first, and then the task has nothing under it.
+    let child = crate::models::commit_task_delete(&fixture.repo, &format!("{a}/{b}.md"), "Delete the subtask")
+        .unwrap()
+        .expect("the subtask is deleted");
+    assert_eq!(fixture.blob_at(child, &format!("{a}/{b}.md")), None);
+    let parent = crate::models::commit_task_delete(&fixture.repo, &format!("{a}.md"), "Delete the task")
+        .unwrap()
+        .expect("the task is deleted");
+    assert_eq!(fixture.blob_at(parent, &format!("{a}.md")), None);
+    assert_eq!(fixture.repo.find_commit(parent).unwrap().parent_ids().collect::<Vec<_>>(), [child]);
+}
+
 #[test]
 fn commit_note_move_makes_no_commit_where_there_is_nothing_to_move() {
     let fixture = write_fixture();

@@ -292,6 +292,12 @@ async function moveInTree(url: string, path: string, parent: string | null, dryR
     return renames.map(({ from, to }) => [from, to]);
 }
 
+// Deletes a task, as moried deletes one for `delete_task`: it answers 409, with why, for one that
+// still has anything under it, and 404 where there is no such file.
+export async function deleteTask(path: string): Promise<void> {
+    await getAxios().post('/v2/task-deletions', { path });
+}
+
 // Changes the day plans, each change made to what the one before left, in one commit or not at
 // all. moried answers 409 with why for a change it refuses, as it tells the plan tools.
 export async function changePlans(changes: readonly PlanChange[]): Promise<PlansChanged> {
