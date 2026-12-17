@@ -58,9 +58,13 @@ export interface Repository {
 //
 // `zone` is the one moried reads a time without an offset in. Without it, moried answers as one
 // too old to say, and the app keeps to the browser's.
+//
+// `unversioned` lists the files as a moried too old to give each one's version does. It is read
+// at each listing, so a test can set it as the moried answering changes.
 export interface MockOptions {
     times?: Record<string, string>;
     zone?: string;
+    unversioned?: boolean;
 }
 
 // A repository of notes, listed with the metadata their frontmatter holds, so a write shows up in
@@ -105,7 +109,7 @@ export async function mockBackend(
                     metadata: document && document.errors.length === 0 ? document.toJSON() : null,
                     title: /^# (.*)$/m.exec(body)?.[1] ?? null,
                     time: options.times?.[notePath] ?? '2026-09-01T12:00:00+00:00',
-                    version: etagOf(content),
+                    ...(options.unversioned ? {} : { version: etagOf(content) }),
                 };
             });
             await route.fulfill({ json: { kind: 'full', commit: commitId(), head: commitId(), entries } });
