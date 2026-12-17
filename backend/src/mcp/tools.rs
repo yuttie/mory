@@ -393,6 +393,11 @@ struct TaskSummary {
     progress: Option<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
+    /// The version of the note the task was listed at, spelt as read_note gives one, for a change
+    /// made of what this listed to name, as a board in the web app names the version it drew a
+    /// task at (`TaskNode.version`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    version: String,
 }
 
 pub async fn task_settings(state: &AppState) -> Result<(crate::urgency::Settings, Vec<String>), ErrorData> {
@@ -499,6 +504,7 @@ fn task_summaries(
                 urgency,
                 progress,
                 tags,
+                version: entry.version.trim_matches('"').to_owned(),
             },
         ));
     }
@@ -1921,6 +1927,23 @@ mod tests {
         ]);
         assert_eq!(listed(Some("backlog")), vec![]);
         assert_eq!(listed(Some("todo")).len(), 1);
+    }
+
+    /// A task is listed with the version the listing gave it, spelt as read_note spells one, so a
+    /// change made of what list_tasks showed can name it.
+    #[test]
+    fn list_tasks_names_the_version_each_task_was_listed_at() {
+        let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
+        let entries = vec![crate::models::ListEntry {
+            version: format!("\"{blob}\""),
+            ..listed(TASK_A, "task: {status: {kind: todo}}")
+        }];
+        let args = ListTasksArgs { status: None, tag: None, limit: None, offset: None };
+        let now = chrono::DateTime::parse_from_rfc3339("2026-10-04T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        let summaries = task_summaries(&entries, &args, &crate::urgency::Settings::default(), now, chrono_tz::Asia::Tokyo);
+        let summary = serde_json::to_value(&summaries[0].1).unwrap();
+        assert_eq!(summary["version"], blob);
+        assert_eq!(super::version_tag(summary["version"].as_str()).as_deref(), Some(entries[0].version.as_str()));
     }
 
     const TASK_A: &str = ".tasks/6f1c2c1e-2b1a-4d6e-9f3a-1b2c3d4e5f60.md";

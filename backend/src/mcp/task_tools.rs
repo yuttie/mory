@@ -24,10 +24,10 @@ pub struct UpdateTaskArgs {
     pub path: String,
     /// The commit message. Say what changed and why.
     pub message: String,
-    /// The `version` read_note gave for the task. Only what this call sets is checked: a task
-    /// where that changed since, in the web app or by another tool, is left as it is rather than
-    /// losing the change, and a change since to anything else is kept -- the title included,
-    /// where only `body` is given.
+    /// The `version` read_note gave for the task, or list_tasks for a change made of what it
+    /// listed. Only what this call sets is checked: a task where that changed since, in the web
+    /// app or by another tool, is left as it is rather than losing the change, and a change since
+    /// to anything else is kept -- the title included, where only `body` is given.
     #[schemars(required)]
     pub version: Option<String>,
 
@@ -393,9 +393,9 @@ fn check_version(
 ) -> Result<(), String> {
     let Some(version) = version_tag(version) else {
         return Err(format!(
-            "{path:?} was not changed: name the `version` read_note gave for it, so that a change \
-             made there since, in the web app or by another tool, is not undone unseen. Read it \
-             with read_note and pass that version. Nothing was written.",
+            "{path:?} was not changed: name the `version` read_note or list_tasks gave for it, so \
+             that a change made there since, in the web app or by another tool, is not undone \
+             unseen. Read it with read_note and pass that version. Nothing was written.",
         ));
     };
     if crate::models::same_version(&version, read) {
@@ -409,8 +409,8 @@ fn check_version(
     }
     Err(format!(
         "{path:?} has changed since that version in what this call sets, or the version is not \
-         one read_note gave for it. Nothing was written. Read it again with read_note, and make \
-         the change of what it holds now with the version that gives.",
+         one read_note or list_tasks gave for it. Nothing was written. Read it again with \
+         read_note, and make the change of what it holds now with the version that gives.",
     ))
 }
 
@@ -562,9 +562,9 @@ pub struct CompleteTaskArgs {
     pub path: String,
     /// The commit message.
     pub message: String,
-    /// The `version` read_note gave for the task: a task whose status changed since, in the web
-    /// app or by another tool, is left as it is rather than marked done over that change. A
-    /// change since to anything else is kept.
+    /// The `version` read_note or list_tasks gave for the task: a task whose status changed
+    /// since, in the web app or by another tool, is left as it is rather than marked done over
+    /// that change. A change since to anything else is kept.
     #[schemars(required)]
     pub version: Option<String>,
     /// When it was finished. A date, or a datetime carrying its offset. Defaults to now.
@@ -645,9 +645,9 @@ pub struct CancelTaskArgs {
     pub path: String,
     /// The commit message.
     pub message: String,
-    /// The `version` read_note gave for the task: a task whose status changed since, in the web
-    /// app or by another tool, is left as it is rather than cancelled over that change. A
-    /// change since to anything else is kept.
+    /// The `version` read_note or list_tasks gave for the task: a task whose status changed
+    /// since, in the web app or by another tool, is left as it is rather than cancelled over
+    /// that change. A change since to anything else is kept.
     #[schemars(required)]
     pub version: Option<String>,
     /// Why it was cancelled. The schema requires this, and it may not be blank.
@@ -780,9 +780,9 @@ pub struct SetTaskDatesArgs {
     pub path: String,
     /// The commit message.
     pub message: String,
-    /// The `version` read_note gave for the task: a task where a date or the alarms this call
-    /// sets or clears changed since, in the web app or by another tool, is left as it is rather
-    /// than losing that change. A change since to anything else is kept.
+    /// The `version` read_note or list_tasks gave for the task: a task where a date or the alarms
+    /// this call sets or clears changed since, in the web app or by another tool, is left as it
+    /// is rather than losing that change. A change since to anything else is kept.
     #[schemars(required)]
     pub version: Option<String>,
     /// When work on it starts.
