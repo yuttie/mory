@@ -74,14 +74,17 @@ export async function mockBackend(
     const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], taskChanges: [], taskCreations: [], deletes: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
-    // Every version handed out, with what it named, as moried reads a version named from the
-    // blobs the repository keeps.
+    // Every version handed out, by the ID it names, with what it named, as moried reads a version
+    // named from the blobs the repository keeps.
     const versions = new Map<string, string>();
     const etagOf = (content: string) => {
-        const version = `"${createHash('sha1').update(content).digest('hex')}"`;
-        versions.set(version, content);
-        return version;
+        const id = createHash('sha1').update(content).digest('hex');
+        versions.set(id, content);
+        return `"${id}"`;
     };
+    // What a change's version names, read as moried reads one (`content_at_version`): the ID, weak
+    // or strong, quoted or not, in either case.
+    const contentAt = (version: string) => versions.get(version.replace(/^W\//, '').replace(/^"+|"+$/g, '').toLowerCase());
 
     await signIn(context);
     await context.route(`${API_URL}**`, async (route) => {
@@ -230,7 +233,9 @@ export async function mockBackend(
                 await route.fulfill({ status: 404, json: {} });
                 return;
             }
-            const madeOf = version === etagOf(current) ? current : versions.get(version);
+            // The note as it stands is one of the versions a change can name.
+            etagOf(current);
+            const madeOf = contentAt(version);
             if (madeOf === undefined || !readsAlike(madeOf, current, change)) {
                 await route.fulfill({ status: 412, json: {} });
                 return;
