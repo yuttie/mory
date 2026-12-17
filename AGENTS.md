@@ -405,7 +405,9 @@ gives each task from the same listing for a change made of what it listed; a vie
 listing too old to carry one names one no note has, and its change is refused as made of a note
 that changed. A change the note already says all of writes nothing and says so, whatever version
 it names, so a call or a save made again after its answer was lost is not told the task changed
-since. A deletion still names the whole file, as does `update_note`.
+since. Each answers with the version it left, the web app's (`task_changes::Written`) and the task
+tools' alike, for the next change of the task to name. A deletion still names the whole file, as
+does `update_note`.
 
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask

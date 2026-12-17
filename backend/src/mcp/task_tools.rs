@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_note, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_task, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -375,7 +375,7 @@ pub async fn update_task(
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
-    write_note(state, &path, &edited, &args.message, &note.1).await
+    write_task(state, &path, &edited, &args.message, &note.1).await
 }
 
 /// Refuses a `body` for the note `text` at `path` where read_note hands over less than all of it,
@@ -993,7 +993,7 @@ pub async fn set_task_dates(
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
-    write_note(state, &path, &edited, &args.message, &note.1).await
+    write_task(state, &path, &edited, &args.message, &note.1).await
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1089,6 +1089,9 @@ struct CreatedTask {
     written: WriteOutput,
     /// The whole file as it was written, so the caller can see what the defaults filled in.
     content: String,
+    /// Its version, spelt as `read_note` gives one, for the first change of it to name, as the
+    /// web app's quick add is answered with the version of each task it made.
+    version: String,
 }
 
 /// The note a new task is written as, or why what `args` gives makes none: its title, then its
@@ -1218,9 +1221,12 @@ pub async fn create_task(
     match create_tasks(state, std::slice::from_ref(&args), &message).await {
         Ok((commit, mut written)) => {
             let (path, content) = written.remove(0);
+            let version = git2::Oid::hash_object(git2::ObjectType::Blob, content.as_bytes())
+                .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
             json_result(&CreatedTask {
                 written: WriteOutput { path, commit: commit.to_string(), message },
                 content,
+                version: version.to_string(),
             })
         },
         Err(NotCreated::Refused(why)) => Ok(tool_error(why)),
