@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, commit_edit, note_to_edit, safe_path, WriteOutput};
+use super::tools::{alarm_list, commit_edit, note_to_edit, safe_path, write_note, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -67,6 +67,19 @@ pub struct UpdateTaskArgs {
     /// Required by `canceled`, and not blank: why.
     #[serde(default)]
     pub cancel_reason: Option<String>,
+
+    /// A new title, one line and not blank: it replaces the note's first `#` heading, and
+    /// nothing else of the note.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// New Markdown for everything under the title, replacing all of it: read the note first and
+    /// send back what should stay. Empty to leave the title alone. The frontmatter, the title
+    /// and anything above the title are kept.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// The task's tags, all of them: the list replaces the one it has. Empty to remove them all.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 
     /// low, medium or high; use clear_importance to return to unrated.
     #[serde(default)]
@@ -275,13 +288,59 @@ pub async fn update_task(
             Err(message) => return Ok(tool_error(message)),
         }
     }
-    if changes.is_empty() {
+    if let Some(tags) = &args.tags {
+        match tag_list(tags) {
+            Ok(tags) => changes.push(Change::set(&["tags"], tags)),
+            Err(message) => return Ok(tool_error(message)),
+        }
+    }
+    if changes.is_empty() && args.title.is_none() && args.body.is_none() {
         return Ok(tool_error(
-            "Nothing to change. Pass status, importance, lead_time or estimate, or clear_importance/clear_lead_time/clear_estimate. Urgency and progress are derived; use plan_task for planning.",
+            "Nothing to change. Pass title, body, tags, status, importance, lead_time or estimate, or clear_importance/clear_lead_time/clear_estimate. Urgency and progress are derived; use plan_task for planning.",
         ));
     }
 
-    commit_edit(state, &path, &note, &changes, &args.message).await
+    // The text first, each part where it stands, and then the frontmatter's keys in what that
+    // left: neither edit reads what the other wrote.
+    let edited = match retitled(&note.0, args.title.as_deref(), args.body.as_deref())
+        .and_then(|text| frontmatter::apply(&text, &changes).map_err(|error| error.to_string()))
+    {
+        Ok(edited) => edited,
+        Err(message) => return Ok(tool_error(message)),
+    };
+    if edited == note.0 {
+        return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
+    }
+    write_note(state, &path, &edited, &args.message, &note.1).await
+}
+
+/// `text` with the title and the body a call gives in place of its own, each where it stands.
+fn retitled(text: &str, title: Option<&str>, body: Option<&str>) -> Result<String, String> {
+    let mut text = std::borrow::Cow::Borrowed(text);
+    if let Some(title) = title {
+        text = crate::note_text::with_title(&text, title)?.into();
+    }
+    if let Some(body) = body {
+        text = crate::note_text::with_body(&text, body)?.into();
+    }
+    Ok(text.into_owned())
+}
+
+/// The `tags:` list a call gives, as it is written: each tag as given, less the white space
+/// around it. A blank one is refused rather than left out, since it is more likely a mistake in
+/// the call than a tag nobody meant.
+fn tag_list(tags: &[String]) -> Result<Value, String> {
+    let mut list = Vec::with_capacity(tags.len());
+    for tag in tags {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err("A tag is blank. Leave it out of `tags`.".to_owned());
+        }
+        if !list.iter().any(|listed| listed == &Value::String(tag.to_owned())) {
+            list.push(Value::String(tag.to_owned()));
+        }
+    }
+    Ok(Value::Sequence(list))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -469,6 +528,9 @@ fn empty_update() -> UpdateTaskArgs {
         completion_note: None,
         canceled_at: None,
         cancel_reason: None,
+        title: None,
+        body: None,
+        tags: None,
         importance: None,
         clear_importance: None,
         lead_time: None,
@@ -702,15 +764,46 @@ pub struct CreateTaskArgs {
     /// The hard cutoff, written as `available_from` is.
     #[serde(default)]
     pub deadline: Option<String>,
+    /// When `due_by` rings, as a list: offsets from it (`-1h` before, `+1h` after, in w, d, h, m
+    /// or s) or times on its day (`09:00`, `-1d 18:00`). Omit for what the config says, which is
+    /// nothing unless it sets some; an empty list silences it.
+    #[serde(default)]
+    pub due_by_alarms: Option<Vec<String>>,
+    /// When `deadline` rings, written as `due_by_alarms` is.
+    #[serde(default)]
+    pub deadline_alarms: Option<Vec<String>>,
     /// Required when `status` is `waiting`, and not blank.
     #[serde(default)]
     pub waiting_for: Option<String>,
+    /// With `waiting`: when what is waited for should arrive. A date, or a datetime carrying its
+    /// offset.
+    #[serde(default)]
+    pub expected_by: Option<String>,
+    /// With `waiting`: who to ask about it.
+    #[serde(default)]
+    pub contact: Option<String>,
+    /// With `waiting`: when to chase it, written as `expected_by` is.
+    #[serde(default)]
+    pub follow_up_at: Option<String>,
     /// Required when `status` is `blocked`, and not blank.
     #[serde(default)]
     pub blocked_by: Option<String>,
     /// Required when `status` is `on_hold`, and not blank.
     #[serde(default)]
     pub hold_reason: Option<String>,
+    /// With `on_hold`: when to look at it again, written as `expected_by` is.
+    #[serde(default)]
+    pub review_at: Option<String>,
+    /// With `done`, for work recorded after the fact: when it was finished, written as
+    /// `expected_by` is. Defaults to now.
+    #[serde(default)]
+    pub completed_at: Option<String>,
+    /// With `done`: how it went.
+    #[serde(default)]
+    pub completion_note: Option<String>,
+    /// With `canceled`: when, written as `expected_by` is. Defaults to now.
+    #[serde(default)]
+    pub canceled_at: Option<String>,
     /// Required when `status` is `canceled`, and not blank.
     #[serde(default)]
     pub cancel_reason: Option<String>,
@@ -735,17 +828,27 @@ pub async fn create_task(
         message: String::new(),
         status: Some(args.status.clone().unwrap_or_else(|| NEW_TASK_STATUS.to_owned())),
         waiting_for: args.waiting_for.clone(),
+        expected_by: args.expected_by.clone(),
+        contact: args.contact.clone(),
+        follow_up_at: args.follow_up_at.clone(),
         blocked_by: args.blocked_by.clone(),
         hold_reason: args.hold_reason.clone(),
+        review_at: args.review_at.clone(),
+        completed_at: args.completed_at.clone(),
+        completion_note: args.completion_note.clone(),
+        canceled_at: args.canceled_at.clone(),
         cancel_reason: args.cancel_reason.clone(),
         importance: args.importance.clone(),
         lead_time: args.lead_time.clone(),
         estimate: args.estimate.clone(),
         ..empty_update()
     };
-    if args.title.trim().is_empty() {
-        return Ok(tool_error("A task needs a title; the web app's task editor will not save one without it."));
-    }
+    // The title and the body laid out as `update_task` would leave them, and held to the same
+    // checks: a title Markdown reads as something else is refused here too.
+    let body = match retitled("", Some(&args.title), args.body.as_deref()) {
+        Ok(body) => body,
+        Err(message) => return Ok(tool_error(message)),
+    };
     let mut changes = match measure_changes(&update) {
         Ok(changes) => changes,
         Err(message) => return Ok(tool_error(message)),
@@ -756,22 +859,25 @@ pub async fn create_task(
         Err(message) => return Ok(tool_error(message)),
     }
     if let Some(tags) = &args.tags {
-        changes.push(Change::set(
-            &["tags"],
-            Value::Sequence(tags.iter().map(|tag| Value::String(tag.clone())).collect()),
-        ));
-    }
-    for (key, value) in [
-        ("available_from", &args.available_from),
-        ("due_by", &args.due_by),
-        ("deadline", &args.deadline),
-    ] {
-        if let Some(value) = value {
-            if let Err(error) = validate_task_date(key, value) {
-                return Ok(tool_error(error));
-            }
-            changes.push(Change::set(&["task", key], value.as_str()));
+        match tag_list(tags) {
+            Ok(tags) => changes.push(Change::set(&["tags"], tags)),
+            Err(message) => return Ok(tool_error(message)),
         }
+    }
+    // The dates and their alarms as `set_task_dates` checks and writes them.
+    let dates = SetTaskDatesArgs {
+        path: String::new(),
+        message: String::new(),
+        available_from: args.available_from.clone(),
+        due_by: args.due_by.clone(),
+        deadline: args.deadline.clone(),
+        due_by_alarms: args.due_by_alarms.clone(),
+        deadline_alarms: args.deadline_alarms.clone(),
+        clear: None,
+    };
+    match date_changes(&dates, "") {
+        Ok(dated) => changes.extend(dated),
+        Err(message) => return Ok(tool_error(message)),
     }
     let path = match new_task_path(args.path.as_deref()) {
         Ok(path) => path,
@@ -798,10 +904,6 @@ pub async fn create_task(
         )));
     }
 
-    let body = match args.body.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        Some(body) => format!("# {}\n\n{}\n", args.title.trim(), body),
-        None => format!("# {}\n", args.title.trim()),
-    };
     let content = match frontmatter::apply(&body, &changes) {
         Ok(content) => content,
         Err(e) => return Ok(tool_error(e.to_string())),
@@ -838,6 +940,35 @@ mod tests {
         let after = frontmatter::apply(before, &date_changes(&args, before).unwrap()).unwrap();
         assert!(!after.contains("start_at"));
         assert!(after.contains("available_from: 2026-10-16"));
+    }
+
+    #[test]
+    fn a_title_and_a_body_are_changed_where_they_stand() {
+        let before = "---\n# why\ntask:\n    status: {kind: todo}\n---\n\n# Old\n\nFirst.\n";
+        assert_eq!(retitled(before, None, None).unwrap(), before);
+        assert_eq!(retitled(before, Some("New"), None).unwrap(), before.replace("# Old", "# New"));
+        assert_eq!(
+            retitled(before, Some("New"), Some("Second.\n")).unwrap(),
+            "---\n# why\ntask:\n    status: {kind: todo}\n---\n\n# New\n\nSecond.\n",
+        );
+        // A new task is laid out the same way, from nothing.
+        assert_eq!(retitled("", Some(" Title "), Some("Body.")).unwrap(), "# Title\n\nBody.\n");
+        assert_eq!(retitled("", Some("Title"), Some(" \n")).unwrap(), "# Title\n");
+        assert_eq!(retitled("", Some("Title"), None).unwrap(), "# Title\n");
+        assert!(retitled("", Some(" "), None).unwrap_err().starts_with("A task needs a title"));
+        assert!(retitled(before, Some("a\nb"), None).unwrap_err().starts_with("A title is one line"));
+    }
+
+    #[test]
+    fn tags_are_written_trimmed_and_once_each() {
+        let tags = |list: &[&str]| tag_list(&list.iter().map(|tag| (*tag).to_owned()).collect::<Vec<_>>());
+        assert_eq!(tags(&[" work ", "home", "work"]).unwrap(), yaml("[work, home]"));
+        assert_eq!(tags(&[]).unwrap(), yaml("[]"));
+        assert_eq!(tags(&["work", " "]), Err("A tag is blank. Leave it out of `tags`.".to_owned()));
+        let before = "---\ntags: [old] # kept\ntask:\n    status: {kind: todo}\n---\n\n# T\n";
+        let after = frontmatter::apply(before, &[Change::set(&["tags"], tags(&["a", "b"]).unwrap())]).unwrap();
+        assert_eq!(frontmatter::value(&after).unwrap()["tags"], yaml("[a, b]"));
+        assert!(after.ends_with("task:\n    status: {kind: todo}\n---\n\n# T\n"));
     }
 
     #[test]

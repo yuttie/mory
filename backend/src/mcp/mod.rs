@@ -509,7 +509,11 @@ impl Mory {
                        takes, in hours and minutes (`3h`, `90m`, `1h 30m`), which the web app \
                        fills a planned day with. available_from is \
                        when it can be started, due_by the soft target and deadline the hard \
-                       cutoff.\n\nUrgency and progress are worked out from these and cannot be \
+                       cutoff, and due_by_alarms and deadline_alarms say when those two ring. A \
+                       status that carries more -- what is waited for and until when, why it is \
+                       on hold, when it was done -- takes it here as update_task does.\n\nThis \
+                       is how a task is made: create_note checks none of this.\n\nUrgency and \
+                       progress are worked out from these and cannot be \
                        set. To put it on a day's plan, use plan_task. The result echoes the \
                        whole file back so the defaults are visible.",
         annotations(title = "Create a task", read_only_hint = false, destructive_hint = false,
@@ -528,9 +532,14 @@ impl Mory {
 
     #[tool(
         name = "update_task",
-        description = "Change a task's status, optional importance, lead_time or estimate, editing its \
-                       frontmatter in place. Requires the notes:write scope.\n\nThe rest of the \
-                       note is untouched, comments and hand-formatting included. Changing \
+        description = "Change a task's title, body, tags, status, importance, lead_time or \
+                       estimate, each in place. Requires the notes:write scope.\n\nOnly what is \
+                       given changes, and the rest of the note is untouched, comments and \
+                       hand-formatting included: this, with set_task_dates for its dates and \
+                       alarms, changes everything the web app's task editor does, so a task \
+                       needs no update_note. title replaces the note's first `#` heading; body \
+                       replaces everything under it, whole, so read the note first; tags \
+                       replaces the list. Changing \
                        status replaces the whole status block, so the keys the new one requires \
                        must come with it: `waiting` needs waiting_for, `blocked` needs \
                        blocked_by, `on_hold` needs hold_reason, `canceled` needs cancel_reason, \

@@ -10,6 +10,7 @@ Layout of the tracked sources:
 - `backend/src/ical.rs` — parsing subscribed iCal feeds and expanding their recurrences.
 - `backend/src/note_events.rs` — expanding the events a note declares, the Rust twin of `eventsFromEntries`, for event alarms and the occurrences `list_agenda` and `list_events` return.
 - `backend/src/note_moves.rs` — where a note goes in the note tree: the renames that put it under another note or at the top level, for the web app's Move and the `move_note` tool alike.
+- `backend/src/note_text.rs` — a note's title and the text under it, changed in place and checked by parsing the result again, as the task editor reads a task: what `update_task` writes for a `title` or a `body`.
 - `backend/src/uploads.rs` — a file sent through MCP: the base64 `upload_file` decodes, and the broken or misplaced file it refuses before the web app's upload commit takes it.
 - `backend/src/task_moves.rs` — where a task goes in the task tree, as `note_moves.rs` says it of a note, and whether one can be deleted, for the web app's task views and the `move_task` and `delete_task` tools alike.
 - `backend/src/agenda.rs` — what is on over some days: the occurrences the notes declare, the imported events no note claims, and the task dates, in one zone, for `list_agenda`.
@@ -350,6 +351,16 @@ rule an edit leaves on an event is refused when `note_events::rule_fault` finds 
 against the event's `start` -- an ordinal past what its period counts, `bymonthday` under
 `freq: weekly`, an `until` before the start -- by the expander's own checks rather than a copy of
 them, so the tools write no rule the calendar draws nothing of.
+
+The task tools together change everything the task editor does, so that a task needs no
+`update_note`: `update_task` its title, body, tags, status, importance, lead time and estimate,
+`set_task_dates` its dates and their alarms, `move_task` its place and `delete_task` the task. A
+title and a body are edited where they stand (`backend/src/note_text.rs`) as the editor reads
+them (`extractFrontmatterH1AndRest`): the title is the first top-level level-1 heading and the
+body what follows it, so the frontmatter and anything above the heading keep every byte. Each
+result is parsed again and refused unless it reads back as asked, which is what catches a title
+Markdown reads as something else. `create_task` takes what a new task can hold in the editor,
+the alarms and every field of a status included.
 
 A note in the task tree is a task by its path alone, whatever its frontmatter holds: the tree,
 `TaskHierarchy`, the plans and `fixtures/urgency/hierarchy.json` count one without a `task:` block
