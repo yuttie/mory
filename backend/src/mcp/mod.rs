@@ -178,7 +178,11 @@ impl Mory {
                        a task by its path, so one without a `task:` block, or whose block holds \
                        no status, is listed too, with `task` as written (null where there is \
                        none); the web app draws it as Backlog, but a status filter matches only a \
-                       status the note writes.",
+                       status the note writes.\n\nEach result also gives the `version` the task \
+                       was listed at. A change made of what this list showed -- completing, \
+                       cancelling or rescheduling a task, or setting its status or estimate -- \
+                       passes it, as one made of read_note passes that version: the task \
+                       tools then refuse a change where what it sets has changed since.",
         annotations(title = "List tasks", read_only_hint = true, open_world_hint = false)
     )]
     pub async fn list_tasks(
@@ -554,8 +558,9 @@ impl Mory {
                        given changes, and the rest of the note is untouched, comments and \
                        hand-formatting included: this, with set_task_dates for its dates and \
                        alarms, changes everything the web app's task editor does, so a task \
-                       needs no update_note. It needs the `version` read_note gave for the \
-                       task, as the web app names the version it read with every change: what \
+                       needs no update_note. It needs the `version` read_note or list_tasks \
+                       gave for the task, as the web app names the version it read or drew with \
+                       every change: what \
                        this call sets is refused where it changed since, and a change since to \
                        anything else is kept. title replaces the note's first `#` heading; body \
                        replaces everything under it, whole, so read the note first, and a body \
@@ -591,8 +596,8 @@ impl Mory {
                        task already done keeps its completed_at and completion_note unless new \
                        ones are given, so completing it again with nothing new is refused, and \
                        nothing is committed. A parent's progress follows from it. It needs the \
-                       `version` read_note gave for the task: one whose status changed since is \
-                       left as it is, and the change refused.",
+                       `version` read_note or list_tasks gave for the task: one whose status \
+                       changed since is left as it is, and the change refused.",
         annotations(title = "Complete a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -612,8 +617,8 @@ impl Mory {
         description = "Cancel a task and commit it. Requires the notes:write scope.\n\nThe \
                        schema requires a reason, which is the point: a cancelled task with no \
                        reason is indistinguishable later from one that was forgotten. It needs \
-                       the `version` read_note gave for the task: one whose status changed since \
-                       is left as it is, and the change refused.",
+                       the `version` read_note or list_tasks gave for the task: one whose status \
+                       changed since is left as it is, and the change refused.",
         annotations(title = "Cancel a task", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -641,9 +646,9 @@ impl Mory {
                        on, and list_events under `task_dates`. \
                        `due_by_alarms` and `deadline_alarms` say when each rings, as offsets \
                        (`-1h`) or times on its day (`09:00`, `-1d 18:00`). It needs the \
-                       `version` read_note gave for the task: one where a date or alarms this \
-                       call sets or clears changed since is left as it is, and the change \
-                       refused.",
+                       `version` read_note or list_tasks gave for the task: one where a date or \
+                       alarms this call sets or clears changed since is left as it is, and the \
+                       change refused.",
         annotations(title = "Set a task's dates", read_only_hint = false,
                     destructive_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
@@ -994,9 +999,9 @@ Write new ones with the offset.
 ordinal: `3wed` is the third Wednesday of the month.
 
 Start with search_notes to find a path, then read_note to read it. read_note gives the note's \
-`version` with it, which update_note and the task tools ask for: a note changed since you read \
-it is not replaced, nor a task's field changed since that a task tool sets, so read it again and \
-make your change to what it holds now. To ask what is on, use \
+`version` with it, and list_tasks each task's, which update_note and the task tools ask for: a \
+note changed since you read it is not replaced, nor a task's field changed since that a task tool \
+sets, so read it again and make your change to what it holds now. To ask what is on, use \
 list_agenda: it lists the notes' events, the subscribed calendars' and the tasks' dates together, \
 as the calendar shows them.";
 
