@@ -201,7 +201,10 @@ pub enum Refusal {
 /// only if what it sets reads the same in both (`reads_alike`), as `made_of` gives the one it was
 /// made of: a board moving a task, or an editor left open, is not refused over a change elsewhere
 /// to something else, which would leave the reader nothing to do but redo it, and a change
-/// elsewhere to what it sets is not undone unseen.
+/// elsewhere to what it sets is not undone unseen. A change the note already says all of passes
+/// whatever version it names, as it writes nothing: one sent again, as a request is whose answer
+/// was lost, finds its own change there rather than being refused as made of a note changed since,
+/// as `check_version` lets the same call to a task tool through.
 fn edit(
     path: &str,
     found: Option<(git2::Oid, Vec<u8>)>,
@@ -217,13 +220,15 @@ fn edit(
     let read = format!("\"{oid}\"");
     let text = String::from_utf8(bytes)
         .map_err(|_| Refusal::Refused(format!("{path} is not UTF-8 text, so it holds no task to change.")))?;
-    if !crate::models::same_version(version, &read) {
+    let edited = body.applied(&text);
+    let says_it = matches!(&edited, Ok(edited) if *edited == text);
+    if !says_it && !crate::models::same_version(version, &read) {
         let made_of = made_of(version).and_then(|bytes| String::from_utf8(bytes).ok()).ok_or(Refusal::Stale)?;
         if !body.reads_alike(&made_of, &text).map_err(Refusal::Refused)? {
             return Err(Refusal::Stale);
         }
     }
-    let edited = body.applied(&text).map_err(Refusal::Refused)?;
+    let edited = edited.map_err(Refusal::Refused)?;
     Ok((read, text, edited))
 }
 
@@ -445,6 +450,31 @@ mod tests {
         assert!(unnamed.unwrap_err().to_string().contains("`version`"));
         assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": null, "change": {"estimate": "1h"}})).is_err());
         assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": "\"0\"", "change": {"estimate": "1h"}})).is_ok());
+    }
+
+    /// A change sent again of the version it was first made of, as a request is whose answer was
+    /// lost, finds the note saying all of it: nothing is written, and it is not refused as made of
+    /// a note changed since, when what changed was its own doing. Another change of that version,
+    /// which the note does not already say, is still held to it.
+    #[test]
+    fn a_change_sent_again_finds_its_own_change() {
+        let path = ".tasks/00000001-0000-4000-8000-000000000000.md";
+        let before = "---\ntask:\n    status: {kind: todo}\n---\n\n# Report\n";
+        let blob = |text: &str| git2::Oid::hash_object(git2::ObjectType::Blob, text.as_bytes()).unwrap();
+        let found = |text: &str| Some((blob(text), text.as_bytes().to_vec()));
+        let version = format!("\"{}\"", blob(before));
+        let made_of = |asked: &str| (asked == version).then(|| before.as_bytes().to_vec());
+        let started = body(serde_json::json!({"status": {"kind": "in_progress"}}));
+
+        let (_, _, first) = edit(path, found(before), &version, &made_of, &started).unwrap();
+        let (at, text, again) = edit(path, found(&first), &version, &made_of, &started).unwrap();
+        assert_eq!((at, text), (format!("\"{}\"", blob(&first)), first.clone()));
+        assert_eq!(again, first, "nothing more to write");
+
+        let done = body(serde_json::json!({"status": {"kind": "done", "completed_at": "2031-03-10"}}));
+        assert!(matches!(edit(path, found(&first), &version, &made_of, &done), Err(Refusal::Stale)));
+        let estimated = body(serde_json::json!({"status": {"kind": "in_progress"}, "estimate": "2h"}));
+        assert!(matches!(edit(path, found(&first), &version, &made_of, &estimated), Err(Refusal::Stale)));
     }
 
     /// What a refusal says is what the reader can do about it, so the checks come in an order: no
