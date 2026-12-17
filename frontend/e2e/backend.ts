@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
 import { CREATED_AT, held } from './creation';
 import { inTaskTree, move, rename, taskDirectoryOf } from './moves';
-import { NEW_TASKS, NOTE_SAVE, TASK_CHANGE, TASK_DELETION, readBody } from './bodies';
+import { NEW_TASKS, NOTE_SAVE, TASK_CHANGE, TASK_DELETION, readBody, versionNamed } from './bodies';
 import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
@@ -80,22 +80,24 @@ export async function mockBackend(
     const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], taskChanges: [], taskCreations: [], deletes: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
-    // Every version handed out, by the ID it names, with what it named, as moried reads a version
-    // named from the blobs the repository keeps.
+    // Every version handed out, by its ETag, with what it named, as moried reads a version named
+    // from the blobs the repository keeps.
     const versions = new Map<string, string>();
     const etagOf = (content: string) => {
-        const id = createHash('sha1').update(content).digest('hex');
-        versions.set(id, content);
-        return `"${id}"`;
+        const etag = `"${createHash('sha1').update(content).digest('hex')}"`;
+        versions.set(etag, content);
+        return etag;
     };
-    // What a change's version names, read as moried reads one (`content_at_version`): the ID, weak
-    // or strong, quoted or not, in either case.
-    const contentAt = (version: string) => versions.get(version.replace(/^W\//, '').replace(/^"+|"+$/g, '').toLowerCase());
+    // What a change's version names (`content_at_version`).
+    const contentAt = (version: string) => {
+        const named = versionNamed(version);
+        return named === undefined ? undefined : versions.get(named);
+    };
     // Whether a version a deletion or a save names is the one a file is at, as moried compares the
-    // two (`models::same_version`): either may carry the weak mark a proxy compressing a file puts on
-    // its ETag, and they are otherwise the same text. A query without one names none.
+    // two (`models::same_version`). A query without one names none; a blank one names no version
+    // the file is at.
     const atVersion = (version: string | null | undefined, current: string) =>
-        version == null || version.replace(/^W\//, '') === etagOf(current).replace(/^W\//, '');
+        version == null || versionNamed(version) === etagOf(current);
 
     await signIn(context);
     await context.route(`${API_URL}**`, async (route) => {
@@ -156,7 +158,9 @@ export async function mockBackend(
             }
             else {
                 const etag = etagOf(content);
-                await route.fulfill(request.headers()['if-none-match'] === etag
+                // Any tag the header lists, read as every version is (`v2::holds_version`).
+                const holds = (request.headers()['if-none-match'] ?? '').split(',').some((tag) => versionNamed(tag) === etag);
+                await route.fulfill(holds
                     ? { status: 304, headers: { etag, 'access-control-expose-headers': 'ETag' } }
                     : { body: content, headers: { etag, 'access-control-expose-headers': 'ETag' }, contentType: 'text/plain' });
             }
