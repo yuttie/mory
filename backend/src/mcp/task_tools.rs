@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_note, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_task, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -24,10 +24,11 @@ pub struct UpdateTaskArgs {
     pub path: String,
     /// The commit message. Say what changed and why.
     pub message: String,
-    /// The `version` read_note gave for the task. Required with `body`, which replaces what you
-    /// read: a task changed since, in the web app or by another tool, is then left as it is
-    /// rather than losing that change. Optional otherwise, and checked the same way if given.
-    #[serde(default)]
+    /// The `version` read_note gave for the task, or list_tasks for a change made of what it
+    /// listed. Only what this call sets is checked: a task where that changed since, in the web
+    /// app or by another tool, is left as it is rather than losing the change, and a change since
+    /// to anything else is kept -- the title included, where only `body` is given.
+    #[schemars(required)]
     pub version: Option<String>,
 
     /// `backlog`, `todo`, `in_progress`, `waiting`, `blocked`, `on_hold`, `done` or `canceled`.
@@ -80,7 +81,7 @@ pub struct UpdateTaskArgs {
     /// New Markdown for everything under the title, replacing all of it: read the note first,
     /// send back what should stay, and pass the `version` read_note gave. Empty removes
     /// everything under the title. The frontmatter, the title and anything above the title are
-    /// kept.
+    /// kept. Refused for a note longer than read_note returns, which cannot have been read whole.
     #[serde(default)]
     pub body: Option<String>,
     /// The task's tags, all of them: the list replaces the one it has. Empty to remove them all.
@@ -355,7 +356,11 @@ pub async fn update_task(
             "No note at {path:?}. Use list_tasks or search_notes to find one.",
         )));
     };
-    if let Err(message) = check_version(&args, &note.1) {
+    if let Err(message) = check_body_read_whole(&path, &note.0, &args) {
+        return Ok(tool_error(message));
+    }
+    let made_of = |version: &str| state.content_at_version(version);
+    if let Err(message) = check_version(&path, args.version.as_deref(), &args, None, (&note.1, &note.0), &made_of) {
         return Ok(tool_error(message));
     }
     let edited = match changed(&note.0, &args, None, StatusGiven::Merged) {
@@ -370,30 +375,70 @@ pub async fn update_task(
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
-    write_note(state, &path, &edited, &args.message, &note.1).await
+    write_task(state, &path, &edited, &args.message, &note.1).await
 }
 
-/// Refuses a change not made of `read`, the version of the note the tool read, where `args` names
-/// another, or names none with a `body`. A body replaces what was under the title, whole, as
-/// update_note replaces a note: made of an older read, it would take back whatever was written
-/// there since, unseen. The rest of a change names each field it sets, so it needs no version.
-fn check_version(args: &UpdateTaskArgs, read: &str) -> Result<(), String> {
-    match version_tag(args.version.as_deref()) {
-        Some(version) if !crate::models::same_version(&version, read) => Err(format!(
-            "{:?} is not at that version: it has changed since it was read, or the version is not \
-             one read_note gave for it. Nothing was written. Read it again with read_note, and \
-             make the change of what it holds now with the version that gives.",
-            args.path,
-        )),
-        None if args.body.is_some() => Err(
-            "`body` replaces everything under the title, so it needs the `version` read_note \
-             gave with the text it was made from: one changed since is then left rather than \
-             losing that change. Read the task with read_note and pass its `version`. Nothing \
-             was written."
-                .to_owned(),
-        ),
-        _ => Ok(()),
+/// Refuses a `body` for the note `text` at `path` where read_note hands over less than all of it,
+/// as update_note refuses to replace such a note (`check_read_whole`): a body replaces everything
+/// under the title with what was sent back of what was read, so the rest, which no model can have
+/// read, would go unseen. Naming a version does not show a note was read whole: read_note gives
+/// none for such a note, but list_tasks gives every task's, from the listing.
+fn check_body_read_whole(path: &str, text: &str, args: &UpdateTaskArgs) -> Result<(), String> {
+    let len = text.len();
+    if args.body.is_none() || !super::tools::is_cut_short(len) {
+        return Ok(());
     }
+    Err(format!(
+        "{path:?} is {len} bytes, more than the {} KiB read_note returns, so the text under its \
+         title cannot have been read whole, and `body`, which replaces all of it, would delete the \
+         rest. Nothing was written. Change the task's other fields without `body`; for its text, \
+         use the web app.",
+        super::tools::MAX_NOTE_BYTES / 1024,
+    ))
+}
+
+/// Refuses a change of the task at `path` that names no `version`, and one made of a version other
+/// than `read`, the version of the note `now` the tool read, where what `update` and `dates` set
+/// reads otherwise in the two (`reads_alike`), as `made_of` gives the one it names. The web app
+/// names one with every change it makes of a task -- the editor the version it read, a board the
+/// one it drew the task at -- so a model is held to the same: a change made of whatever the note
+/// holds by the time it arrives would undo, unseen, what was changed there since the model looked.
+/// Each task tool that changes a task in part asks here, so that what is checked is what the web
+/// app's task changes are checked for (`task_changes::edit`), whichever of them sets a field.
+///
+/// A change the note already says all of passes whatever version it names, as it writes nothing:
+/// the tool then says the note already says it. A call made again, as a client makes one whose
+/// answer was lost, so finds its own change rather than being told the task changed since.
+fn check_version(
+    path: &str,
+    version: Option<&str>,
+    update: &UpdateTaskArgs,
+    dates: Option<&SetTaskDatesArgs>,
+    (read, now): (&str, &str),
+    made_of: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Result<(), String> {
+    // A blank one names no version, rather than one the note has changed since.
+    let Some(version) = version_tag(version).filter(|version| version != "\"\"") else {
+        return Err(format!(
+            "{path:?} was not changed: name the `version` read_note or list_tasks gave for it, so \
+             that a change made there since, in the web app or by another tool, is not undone \
+             unseen. Read it with read_note and pass that version. Nothing was written.",
+        ));
+    };
+    if crate::models::same_version(&version, read) {
+        return Ok(());
+    }
+    let alike = made_of(&version)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .is_some_and(|made_of| reads_alike(&made_of, now, update, dates));
+    if alike || changed(now, update, dates, StatusGiven::Merged).is_ok_and(|edited| edited == now) {
+        return Ok(());
+    }
+    Err(format!(
+        "{path:?} has changed since that version in what this call sets, or the version is not \
+         one read_note or list_tasks gave for it. Nothing was written. Read it again with \
+         read_note, and make the change of what it holds now with the version that gives.",
+    ))
 }
 
 /// Whether `args` names anything to change.
@@ -456,6 +501,58 @@ pub fn changed(
     frontmatter::apply(&text, &changes).map_err(|error| error.to_string())
 }
 
+/// Whether `made_of`, the note a change was made of, and `now`, the note as it stands, hold alike
+/// everything `update` and `dates` set or clear: then the change means the same made of either,
+/// and `changed` makes it of `now`, so what was changed elsewhere in the meantime, being something
+/// else, is neither undone nor in the change's way. What a change sets is the title, the text under
+/// it (`note_text::body`), `tags`, and keys under `task:`, each compared as YAML reads it, so a
+/// change of spelling that reads the same is no change. A status is compared whole, as one is
+/// given; a date's alarms, all of `task.alarms`, as clearing a date's may remove the block; and
+/// `available_from` with `start_at`, which it replaces. The web app's task changes and
+/// `update_task` both ask here, of the version they name.
+pub fn reads_alike(made_of: &str, now: &str, update: &UpdateTaskArgs, dates: Option<&SetTaskDatesArgs>) -> bool {
+    let text_alike = |read: fn(&str) -> Result<String, String>| {
+        matches!((read(made_of), read(now)), (Ok(before), Ok(after)) if before == after)
+    };
+    if update.title.is_some() && !text_alike(crate::note_text::title) {
+        return false;
+    }
+    if update.body.is_some() && !text_alike(crate::note_text::body) {
+        return false;
+    }
+    let status = [
+        &update.status, &update.waiting_for, &update.expected_by, &update.contact, &update.follow_up_at,
+        &update.blocked_by, &update.hold_reason, &update.review_at, &update.completed_at,
+        &update.completion_note, &update.canceled_at, &update.cancel_reason,
+    ];
+    let mut keys: Vec<&[&str]> = Vec::new();
+    let mut asks = |given: bool, key: &'static [&'static str]| {
+        if given {
+            keys.push(key);
+        }
+    };
+    asks(update.tags.is_some(), &["tags"]);
+    asks(status.iter().any(|field| field.is_some()), &["task", "status"]);
+    // A clear given false removes nothing (`measure_changes`), so it sets nothing to compare.
+    asks(update.importance.is_some() || update.clear_importance == Some(true), &["task", "importance"]);
+    asks(update.lead_time.is_some() || update.clear_lead_time == Some(true), &["task", "lead_time"]);
+    asks(update.estimate.is_some() || update.clear_estimate == Some(true), &["task", "estimate"]);
+    if let Some(dates) = dates {
+        let cleared = |key: &str| dates.clear.as_deref().unwrap_or_default().iter().any(|name| name == key);
+        let available = dates.available_from.is_some() || cleared("available_from");
+        asks(available, &["task", "available_from"]);
+        asks(available, &["task", "start_at"]);
+        asks(dates.due_by.is_some() || cleared("due_by"), &["task", "due_by"]);
+        asks(dates.deadline.is_some() || cleared("deadline"), &["task", "deadline"]);
+        let alarms = dates.due_by_alarms.is_some() || dates.deadline_alarms.is_some()
+            || cleared("due_by_alarms") || cleared("deadline_alarms");
+        asks(alarms, &["task", "alarms"]);
+    }
+    let (before, after) = (frontmatter::value(made_of), frontmatter::value(now));
+    let at = |root: &Option<Value>, key: &[&str]| key.iter().try_fold(root.as_ref()?, |value, name| value.get(*name)).cloned();
+    keys.iter().all(|key| at(&before, key) == at(&after, key))
+}
+
 /// `text` with the title and the body a call gives in place of its own, each where it stands.
 fn retitled(text: &str, title: Option<&str>, body: Option<&str>) -> Result<String, String> {
     let mut text = std::borrow::Cow::Borrowed(text);
@@ -492,6 +589,11 @@ pub struct CompleteTaskArgs {
     pub path: String,
     /// The commit message.
     pub message: String,
+    /// The `version` read_note or list_tasks gave for the task: a task whose status changed
+    /// since, in the web app or by another tool, is left as it is rather than marked done over
+    /// that change. A change since to anything else is kept.
+    #[schemars(required)]
+    pub version: Option<String>,
     /// When it was finished. A date, or a datetime carrying its offset. Defaults to now.
     #[serde(default)]
     pub completed_at: Option<String>,
@@ -509,6 +611,7 @@ pub async fn complete_task(
         UpdateTaskArgs {
             path: args.path,
             message: args.message,
+            version: args.version,
             status: Some("done".to_owned()),
             completed_at: args.completed_at,
             completion_note: args.completion_note,
@@ -569,6 +672,11 @@ pub struct CancelTaskArgs {
     pub path: String,
     /// The commit message.
     pub message: String,
+    /// The `version` read_note or list_tasks gave for the task: a task whose status changed
+    /// since, in the web app or by another tool, is left as it is rather than cancelled over
+    /// that change. A change since to anything else is kept.
+    #[schemars(required)]
+    pub version: Option<String>,
     /// Why it was cancelled. The schema requires this, and it may not be blank.
     pub cancel_reason: String,
     /// When. A date, or a datetime carrying its offset. Defaults to now.
@@ -585,6 +693,7 @@ pub async fn cancel_task(
         UpdateTaskArgs {
             path: args.path,
             message: args.message,
+            version: args.version,
             status: Some("canceled".to_owned()),
             canceled_at: args.canceled_at,
             cancel_reason: Some(args.cancel_reason),
@@ -698,6 +807,12 @@ pub struct SetTaskDatesArgs {
     pub path: String,
     /// The commit message.
     pub message: String,
+    /// The `version` read_note or list_tasks gave for the task: a task where a date this call sets
+    /// or clears changed since, or any of its alarms where the call sets or clears some, in the
+    /// web app or by another tool, is left as it is rather than losing that change. A change since
+    /// to anything else is kept.
+    #[schemars(required)]
+    pub version: Option<String>,
     /// When work on it starts.
     #[serde(default)]
     pub available_from: Option<String>,
@@ -856,6 +971,10 @@ pub async fn set_task_dates(
     let Some(note) = note_to_edit(state, &path).await? else {
         return Ok(tool_error(format!("No note at {path:?}.")));
     };
+    let made_of = |version: &str| state.content_at_version(version);
+    if let Err(message) = check_version(&path, args.version.as_deref(), &empty_update(), Some(&args), (&note.1, &note.0), &made_of) {
+        return Ok(tool_error(message));
+    }
     let edited = match changed(&note.0, &empty_update(), Some(&args), StatusGiven::Merged) {
         Ok(edited) => edited,
         Err(message) => return Ok(tool_error(message)),
@@ -874,7 +993,7 @@ pub async fn set_task_dates(
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
-    write_note(state, &path, &edited, &args.message, &note.1).await
+    write_task(state, &path, &edited, &args.message, &note.1).await
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -970,6 +1089,9 @@ struct CreatedTask {
     written: WriteOutput,
     /// The whole file as it was written, so the caller can see what the defaults filled in.
     content: String,
+    /// Its version, spelt as `read_note` gives one, for the first change of it to name, as the
+    /// web app's quick add is answered with the version of each task it made.
+    version: String,
 }
 
 /// The note a new task is written as, or why what `args` gives makes none: its title, then its
@@ -1011,6 +1133,7 @@ pub fn composed(args: &CreateTaskArgs) -> Result<String, String> {
     let dates = SetTaskDatesArgs {
         path: String::new(),
         message: String::new(),
+        version: None,
         available_from: args.available_from.clone(),
         due_by: args.due_by.clone(),
         deadline: args.deadline.clone(),
@@ -1098,9 +1221,12 @@ pub async fn create_task(
     match create_tasks(state, std::slice::from_ref(&args), &message).await {
         Ok((commit, mut written)) => {
             let (path, content) = written.remove(0);
+            let version = git2::Oid::hash_object(git2::ObjectType::Blob, content.as_bytes())
+                .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
             json_result(&CreatedTask {
                 written: WriteOutput { path, commit: commit.to_string(), message },
                 content,
+                version: version.to_string(),
             })
         },
         Err(NotCreated::Refused(why)) => Ok(tool_error(why)),
@@ -1114,6 +1240,64 @@ pub async fn create_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A change made of an older version is made of the note as it stands where nothing it sets
+    /// has changed since, whatever else has.
+    #[test]
+    fn a_change_reads_alike_where_nothing_it_sets_has_changed() {
+        let made_of = "---\ntags: [work]\ntask:\n    status: {kind: todo}\n    estimate: 1h\n    due_by: 2031-03-10\n    start_at: 2031-03-01\n---\n\n# Report\n\nDraft.\n";
+        let update = |json: serde_json::Value| -> UpdateTaskArgs {
+            let mut json = json;
+            json["path"] = "t.md".into();
+            json["message"] = "Test".into();
+            serde_json::from_value(json).unwrap()
+        };
+        let alike = |now: &str, json: serde_json::Value| reads_alike(made_of, now, &update(json), None);
+        let dates_alike = |now: &str, json: serde_json::Value| reads_alike(made_of, now, &empty_update(), Some(&dates(json)));
+
+        assert!(alike(made_of, serde_json::json!({"title": "New", "status": "done", "tags": []})));
+
+        let estimated = made_of.replace("estimate: 1h", "estimate: 2h");
+        assert!(alike(&estimated, serde_json::json!({"status": "done"})));
+        assert!(!alike(&estimated, serde_json::json!({"estimate": "3h"})));
+        assert!(!alike(&estimated, serde_json::json!({"clear_estimate": true})));
+        // False clears nothing, as `update_task` reads it, so it sets nothing to compare.
+        assert!(alike(&estimated, serde_json::json!({"status": "done", "clear_estimate": false})));
+        let measured = estimated.replace("estimate: 2h", "estimate: 2h\n    importance: high\n    lead_time: 3d");
+        assert!(alike(&measured, serde_json::json!({"status": "done", "clear_importance": false, "clear_lead_time": false})));
+
+        // A status is one value, whichever of its fields a change names.
+        let done = made_of.replace("{kind: todo}", "{kind: done, completed_at: 2031-03-09}");
+        assert!(!alike(&done, serde_json::json!({"status": "todo"})));
+        assert!(!alike(&done, serde_json::json!({"completion_note": "Shipped"})));
+        assert!(alike(&done, serde_json::json!({"title": "New", "body": "Other."})));
+
+        let retitled = made_of.replace("# Report", "# Final report");
+        assert!(!alike(&retitled, serde_json::json!({"title": "New"})));
+        assert!(alike(&retitled, serde_json::json!({"body": "Other.", "estimate": "2h"})));
+        let rewritten = made_of.replace("Draft.", "Done.");
+        assert!(!alike(&rewritten, serde_json::json!({"body": "Other."})));
+        assert!(alike(&rewritten, serde_json::json!({"title": "New"})));
+
+        // As YAML reads it, not as it is spelt.
+        let respelt = made_of.replace("tags: [work]", "tags:\n    - work");
+        assert!(alike(&respelt, serde_json::json!({"tags": ["home"]})));
+        assert!(!alike(&made_of.replace("[work]", "[work, home]"), serde_json::json!({"tags": ["home"]})));
+
+        let due = made_of.replace("due_by: 2031-03-10", "due_by: 2031-03-11");
+        assert!(!dates_alike(&due, serde_json::json!({"due_by": "2031-03-12"})));
+        assert!(!dates_alike(&due, serde_json::json!({"clear": ["due_by"]})));
+        assert!(dates_alike(&due, serde_json::json!({"deadline": "2031-03-12"})));
+        // `available_from` replaces `start_at`, so a change to either is in its way.
+        let started = made_of.replace("start_at: 2031-03-01", "start_at: 2031-03-02");
+        assert!(!dates_alike(&started, serde_json::json!({"available_from": "2031-03-03"})));
+        assert!(dates_alike(&started, serde_json::json!({"deadline": "2031-03-12"})));
+        let alarmed = made_of.replace("    start_at", "    alarms: {deadline: [-1d 09:00]}\n    start_at");
+        assert!(!dates_alike(&alarmed, serde_json::json!({"due_by_alarms": ["-1h"]})));
+        // Clearing a date leaves its alarms, which are cleared by name.
+        assert!(dates_alike(&alarmed, serde_json::json!({"clear": ["deadline"]})));
+        assert!(!dates_alike(&alarmed, serde_json::json!({"clear": ["deadline_alarms"]})));
+    }
 
     #[test]
     fn changing_availability_removes_the_legacy_fallback() {
@@ -1204,15 +1388,137 @@ mod tests {
             args["message"] = "m".into();
             serde_json::from_value(args).expect("update_task takes these")
         };
+        let now = "---\ntask:\n    status: {kind: done}\n---\n\n# Report\n\nDraft.\n";
         let read = "\"0123\"";
-        assert!(check_version(&args(serde_json::json!({"body": "New."})), read).unwrap_err().contains("`version`"));
+        // The version a model read before the status was changed in the web app.
+        let made_of = |version: &str| (version == "\"4567\"").then(|| now.replace("{kind: done}", "{kind: todo}").into_bytes());
+        let check = |json: serde_json::Value| {
+            let args = args(json);
+            check_version(&args.path, args.version.as_deref(), &args, None, (read, now), &made_of)
+        };
+        assert!(check(serde_json::json!({"body": "New."})).unwrap_err().contains("`version`"));
         for version in ["0123", "\"0123\""] {
-            assert!(check_version(&args(serde_json::json!({"body": "New.", "version": version})), read).is_ok(), "{version}");
+            assert!(check(serde_json::json!({"body": "New.", "version": version})).is_ok(), "{version}");
         }
-        assert!(check_version(&args(serde_json::json!({"body": "New.", "version": "4567"})), read).unwrap_err().contains("changed since"));
-        // Optional for the rest, and held to where it is given.
-        assert!(check_version(&args(serde_json::json!({"title": "New"})), read).is_ok());
-        assert!(check_version(&args(serde_json::json!({"title": "New", "version": "4567"})), read).is_err());
+        // Of the version before the status changed: the body is as it was then, the status not.
+        assert!(check(serde_json::json!({"body": "New.", "version": "4567"})).is_ok());
+        assert!(check(serde_json::json!({"status": "in_progress", "version": "4567"})).unwrap_err().contains("changed since"));
+        assert!(check(serde_json::json!({"body": "New.", "version": "89ab"})).unwrap_err().contains("changed since"));
+        // A body stands apart from the title, which it keeps: one retitled since is no bar to it,
+        // and one whose text under the title changed since is.
+        let made_of = |version: &str| match version {
+            "\"retitled\"" => Some(now.replace("# Report", "# Draft report").into_bytes()),
+            "\"rewritten\"" => Some(now.replace("Draft.", "Outline.").into_bytes()),
+            _ => None,
+        };
+        let check = |json: serde_json::Value| {
+            let args = args(json);
+            check_version(&args.path, args.version.as_deref(), &args, None, (read, now), &made_of)
+        };
+        assert!(check(serde_json::json!({"body": "New.", "version": "retitled"})).is_ok());
+        assert!(check(serde_json::json!({"body": "New.", "version": "rewritten"})).unwrap_err().contains("changed since"));
+        // Required for the rest too, as the web app names one with every change.
+        assert!(check(serde_json::json!({"title": "New"})).unwrap_err().contains("`version`"));
+        assert!(check(serde_json::json!({"title": "New", "version": "89ab"})).is_err());
+    }
+
+    /// A change made again with the version it was first made of, as a client makes one whose
+    /// answer was lost, finds the note saying all of it: nothing is written, and the call is told
+    /// so rather than that the task changed since, when what changed was its own doing. A change
+    /// the note does not already say is still held to the version.
+    #[test]
+    fn a_change_made_again_is_not_taken_for_one_made_since() {
+        let before = "---\ntask:\n    status: {kind: todo}\n    due_by: 2031-03-10\n---\n\n# Report\n\nDraft.\n";
+        let made_of = |version: &str| (version == "\"before\"").then(|| before.as_bytes().to_vec());
+        let complete = UpdateTaskArgs { status: Some("done".into()), ..empty_update() };
+        let due = dates(serde_json::json!({"due_by": "2031-03-20"}));
+        let check = |now: &str, update: &UpdateTaskArgs, dates: Option<&SetTaskDatesArgs>| {
+            check_version("t.md", Some("before"), update, dates, ("\"now\"", now), &made_of)
+        };
+
+        let completed = changed(before, &complete, None, StatusGiven::Merged).unwrap();
+        assert!(check(&completed, &complete, None).is_ok());
+        assert_eq!(changed(&completed, &complete, None, StatusGiven::Merged).unwrap(), completed);
+        let moved = changed(before, &empty_update(), Some(&due), StatusGiven::Merged).unwrap();
+        assert!(check(&moved, &empty_update(), Some(&due)).is_ok());
+
+        let held = before.replace("{kind: todo}", "{kind: on_hold, hold_reason: Waiting on the budget}");
+        assert!(check(&held, &complete, None).unwrap_err().contains("changed since"));
+        let other = dates(serde_json::json!({"due_by": "2031-03-25"}));
+        assert!(check(&moved, &empty_update(), Some(&other)).unwrap_err().contains("changed since"));
+    }
+
+    /// read_note hands over no more than `MAX_NOTE_BYTES` of a note and no version with it, but
+    /// list_tasks gives the version of every task: a body made of what was read of a longer one
+    /// would delete the rest, unseen, whichever version it named.
+    #[test]
+    fn a_body_is_refused_for_a_note_read_note_does_not_return_whole() {
+        use super::super::tools::MAX_NOTE_BYTES;
+        let note = |len: usize| {
+            let head = "---\ntask:\n    status: {kind: todo}\n---\n\n# Long\n\n";
+            format!("{head}{}", "x".repeat(len - head.len()))
+        };
+        let args = |json: serde_json::Value| -> UpdateTaskArgs {
+            let mut args = json;
+            args["path"] = "t.md".into();
+            args["message"] = "m".into();
+            args["version"] = "0123".into();
+            serde_json::from_value(args).expect("update_task takes these")
+        };
+        let refused = check_body_read_whole("t.md", &note(MAX_NOTE_BYTES + 1), &args(serde_json::json!({"body": "x"})))
+            .unwrap_err();
+        assert!(refused.contains("cannot have been read whole"), "{refused}");
+        // What read_note returns whole, and what else a call sets of a longer note, are not held.
+        assert!(check_body_read_whole("t.md", &note(MAX_NOTE_BYTES), &args(serde_json::json!({"body": "x"}))).is_ok());
+        for json in [serde_json::json!({"status": "done"}), serde_json::json!({"title": "Shorter"})] {
+            assert!(check_body_read_whole("t.md", &note(MAX_NOTE_BYTES + 1), &args(json)).is_ok());
+        }
+    }
+
+    /// complete_task, cancel_task and set_task_dates name the version they were made of, and are
+    /// held to it as update_task is, for what each sets: a status whole, or the dates and alarms
+    /// named.
+    #[test]
+    fn a_status_or_a_date_is_changed_only_where_it_reads_as_in_the_version_named() {
+        let now = "---\ntask:\n    status: {kind: in_progress}\n    due_by: 2031-03-10\n    estimate: 2h\n---\n\n# Report\n\nDraft.\n";
+        let read = "\"now\"";
+        let made_of = |version: &str| match version {
+            // Read before the estimate changed, which none of these sets.
+            "\"estimated\"" => Some(now.replace("2h", "1h").into_bytes()),
+            // Read before the task was started in the web app.
+            "\"started\"" => Some(now.replace("in_progress", "todo").into_bytes()),
+            // Read before its due date moved.
+            "\"moved\"" => Some(now.replace("2031-03-10", "2031-03-01").into_bytes()),
+            _ => None,
+        };
+        let status = |kind: &str, version: &str| {
+            let update = UpdateTaskArgs { status: Some(kind.to_owned()), ..empty_update() };
+            check_version("t.md", Some(version), &update, None, (read, now), &made_of)
+        };
+        for kind in ["done", "canceled"] {
+            assert!(status(kind, "now").is_ok());
+            assert!(status(kind, "estimated").is_ok());
+            assert!(status(kind, "moved").is_ok());
+            assert!(status(kind, "started").unwrap_err().contains("changed since"));
+            assert!(status(kind, "unknown").unwrap_err().contains("changed since"));
+        }
+        let dated = |json: serde_json::Value, version: Option<&str>| {
+            check_version("t.md", version, &empty_update(), Some(&dates(json)), (read, now), &made_of)
+        };
+        let due = || serde_json::json!({"due_by": "2031-03-20"});
+        assert!(dated(due(), Some("estimated")).is_ok());
+        assert!(dated(due(), Some("started")).is_ok());
+        assert!(dated(due(), Some("moved")).unwrap_err().contains("changed since"));
+        assert!(dated(serde_json::json!({"clear": ["due_by"]}), Some("moved")).is_err());
+        assert!(dated(serde_json::json!({"due_by_alarms": ["-1d 09:00"]}), Some("moved")).is_ok());
+        assert!(dated(serde_json::json!({"deadline": "2031-04-01"}), Some("moved")).is_ok());
+        // Naming none, a change is refused, as the web app names one with every change, and a
+        // blank one names none: nothing has changed since it.
+        assert!(dated(due(), None).unwrap_err().contains("`version`"));
+        for blank in ["", "  ", "\"\""] {
+            let refused = status("done", blank).unwrap_err();
+            assert!(refused.contains("`version`") && !refused.contains("changed since"), "{blank:?}: {refused}");
+        }
     }
 
     #[test]

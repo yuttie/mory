@@ -94,18 +94,29 @@ pub fn with_title(text: &str, title: &str) -> Result<String, String> {
     Ok(edited)
 }
 
+/// Where what follows the title begins, which `with_body` replaces: after the title, or after the
+/// frontmatter for a note without one. An empty `#` is no title, as the listing reads it, but it
+/// is a line of the note, which the editor keeps at the start of the body: there the body begins.
+fn body_start(layout: &Layout) -> usize {
+    match &layout.heading {
+        Some((_, end, written)) if !written.is_empty() => *end,
+        Some((start, _, _)) => *start,
+        None => layout.frontmatter_end,
+    }
+}
+
+/// What follows the title of `text`, as `with_body` would replace it, byte for byte.
+pub fn body(text: &str) -> Result<String, String> {
+    let layout = layout(text)?;
+    Ok(text[body_start(&layout)..].to_owned())
+}
+
 /// `text` with `body` as what follows its title, or, for a note without a title, as everything
 /// after the frontmatter. An empty `body` leaves the title alone.
 pub fn with_body(text: &str, body: &str) -> Result<String, String> {
     let layout = layout(text)?;
     let title = layout.heading.as_ref().map(|(_, _, written)| written.clone()).unwrap_or_default();
-    // An empty `#` is no title, as the listing reads it, but it is a line of the note, which the
-    // editor keeps at the start of the body: there it is replaced with the rest.
-    let keep = match &layout.heading {
-        Some((_, end, written)) if !written.is_empty() => *end,
-        Some((start, _, _)) => *start,
-        None => layout.frontmatter_end,
-    };
+    let keep = body_start(&layout);
     let head = text[..keep].trim_end_matches(['\n', '\r', ' ', '\t']);
     let body = without_leading_blank_lines(body).trim_end();
     let edited = match (head.is_empty(), body.is_empty()) {
@@ -155,6 +166,18 @@ mod tests {
         // Not top-level, so body, as the listing reads it.
         assert_eq!(title("> # Quoted\n\n- # Listed\n").unwrap(), "");
         assert_eq!(title("#\n\nBody\n").unwrap(), "");
+    }
+
+    #[test]
+    fn the_body_is_what_a_new_one_would_replace() {
+        assert_eq!(body(NOTE).unwrap(), "\n\nFirst.\n\n## Part\n\nSecond.\n");
+        // From the end of the closing fence, as the frontmatter ends there.
+        assert_eq!(body("---\ntask: {}\n---\nNo heading.\n").unwrap(), "\nNo heading.\n");
+        assert_eq!(body("#\nKept.\n").unwrap(), "#\nKept.\n");
+        for text in [NOTE, "---\ntask: {}\n---\nNo heading.\n", "#\nKept.\n"] {
+            let replaced = with_body(text, "New.").unwrap();
+            assert_eq!(replaced.strip_suffix(&body(&replaced).unwrap()), text.strip_suffix(&body(text).unwrap()), "{text:?}");
+        }
     }
 
     #[test]

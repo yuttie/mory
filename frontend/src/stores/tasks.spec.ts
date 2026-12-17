@@ -311,7 +311,7 @@ describe('the derived forest', () => {
         ]);
         expect(titles(store.tree)).toEqual(['Newer', 'Older']);
 
-        await store.setStatus(`.tasks/${uuid(1)}.md`, { kind: 'in_progress' });
+        await store.setStatus(`.tasks/${uuid(1)}.md`, { kind: 'in_progress' }, '"drawn"');
 
         expect(titles(store.tree)).toEqual(['Older', 'Newer']);
     });
@@ -585,6 +585,15 @@ describe('save over a note', () => {
         await expect(store.save(read(uuid(3)), `.tasks/${uuid(3)}.md`)).rejects.toThrow('changed elsewhere');
     });
 
+    // The editor saves to the path it read the task from, which a move, a rename or a deletion
+    // elsewhere empties.
+    it('says a task gone from where it was read was not saved', async () => {
+        const { store } = await storeWith(sample);
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } });
+
+        await expect(store.save(read(uuid(3)), `.tasks/${uuid(3)}.md`)).rejects.toThrow('moved, renamed or deleted elsewhere since it was opened, so it was not saved');
+    });
+
     it('says why moried refused a change', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'estimate must be hours and minutes, such as 3h, 90m or 1h 30m.' } });
@@ -652,14 +661,14 @@ describe('createAll', () => {
 });
 
 describe('setStatus', () => {
-    it('asks moried for the status alone, of the note as it stands, and waits for the listing', async () => {
+    it('asks moried for the status alone, of the version the view drew, and waits for the listing', async () => {
         const { store } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
         const syncs = apiMocks.getEntries.mock.calls.length;
 
-        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' });
+        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' }, '"drawn"');
 
-        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, undefined, { status: { kind: 'blocked', blocked_by: 'the vendor' } });
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, '"drawn"', { status: { kind: 'blocked', blocked_by: 'the vendor' } });
         expect(apiMocks.addNote).not.toHaveBeenCalled();
         expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
@@ -672,7 +681,7 @@ describe('setStatus', () => {
         const path = `.tasks/${uuid(3)}.md`;
         repo.lag(2);
 
-        await store.setStatus(path, { kind: 'in_progress' });
+        await store.setStatus(path, { kind: 'in_progress' }, '"drawn"');
 
         expect(store.node(uuid(3))?.metadata?.task?.status?.kind).toBe('in_progress');
     });
@@ -683,27 +692,59 @@ describe('setStatus', () => {
         apiMocks.changeTask.mockResolvedValueOnce({ commit: null, task: { path, version: '"v"', content: '' } });
         const syncs = apiMocks.getEntries.mock.calls.length;
 
-        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' });
+        await store.setStatus(path, { kind: 'blocked', blocked_by: 'the vendor' }, '"drawn"');
 
+        expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
+    });
+
+    // moried requires a version, and the view names the one it drew: a task drawn from a listing
+    // too old to carry one is named so that moried refuses the change as one of a task changed
+    // since, rather than making it unchecked. Refused whether or not anything changed, which the
+    // reader is told as it is, and the listing is taken again to carry one.
+    it('names a version for a task drawn without one, which moried refuses', async () => {
+        const { store } = await storeWith(sample);
+        const path = `.tasks/${uuid(3)}.md`;
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 412 } });
+        const syncs = apiMocks.getEntries.mock.calls.length;
+
+        const error = await store.setStatus(path, { kind: 'in_progress' }, undefined).catch((refusal: Error) => refusal);
+
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, 'absent', { status: { kind: 'in_progress' } });
+        expect(String(error)).toContain('Its status was left as it is: this was drawn from a listing too old to say which version');
+        expect(String(error)).not.toContain('changed elsewhere');
         expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
 
     it('says why moried refused', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: '`blocked` needs blocked_by: what is blocking it.' } });
-        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: '' })).rejects.toThrow('needs blocked_by');
+        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'blocked', blocked_by: '' }, '"drawn"')).rejects.toThrow('needs blocked_by');
+    });
+
+    // The view names the path it drew the task at, which a move, a rename or a deletion elsewhere
+    // empties: moried finds no note there. Said so, rather than as a bare 404, and the listing is
+    // taken again, for the view to draw the task where it is now.
+    it('says the task left the path it was drawn at, and takes the listing again', async () => {
+        const { store } = await storeWith(sample);
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } });
+        const syncs = apiMocks.getEntries.mock.calls.length;
+
+        await expect(store.setStatus(`.tasks/${uuid(3)}.md`, { kind: 'in_progress' }, '"drawn"'))
+            .rejects.toThrow('moved, renamed or deleted elsewhere since this was drawn');
+
+        expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
 });
 
 describe('setEstimate', () => {
-    it('asks moried for the estimate alone and waits for the listing', async () => {
+    it('asks moried for the estimate alone, of the version the view drew, and waits for the listing', async () => {
         const { store, repo } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
         repo.lag(2);
 
-        await store.setEstimate(path, '1h 30m');
+        await store.setEstimate(path, '1h 30m', '"drawn"');
 
-        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, undefined, { estimate: '1h 30m' });
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, '"drawn"', { estimate: '1h 30m' });
         expect(apiMocks.saveFileChecked).not.toHaveBeenCalled();
         expect(store.node(uuid(3))?.metadata?.task?.estimate).toBe('1h 30m');
     });
@@ -711,7 +752,17 @@ describe('setEstimate', () => {
     it('says why moried refused', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'estimate must be hours and minutes, such as 3h, 90m or 1h 30m.' } });
-        await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, 'soon')).rejects.toThrow('estimate must be');
+        await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, 'soon', '"drawn"')).rejects.toThrow('estimate must be');
+    });
+
+    it('names a version for a task drawn without one, and says why moried refused it', async () => {
+        const { store } = await storeWith(sample);
+        const path = `.tasks/${uuid(3)}.md`;
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 412 } });
+
+        await expect(store.setEstimate(path, '2h', undefined)).rejects.toThrow('Its estimate was left as it is: this was drawn from a listing too old');
+
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, 'absent', { estimate: '2h' });
     });
 });
 

@@ -370,7 +370,7 @@ async function complete(date: string, uuid: string): Promise<void> {
     }
     // Record effort before completing the note; a failure leaves a truthful work record to retry.
     await plans.recordResult(date, uuid, 'worked');
-    await tasks.setStatus(task.path, makeDefaultStatus('done'));
+    await tasks.setStatus(task.path, makeDefaultStatus('done'), task.version);
 }
 async function recordInterruption(): Promise<void> {
     const date = interruptionDate.value;

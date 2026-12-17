@@ -231,12 +231,14 @@ export const useTasksStore = defineStore('tasks', () => {
     // changed (`changeOf`), in place, so a save cannot rewrite what the reader did not touch.
     async function save(task: Task, path: string): Promise<TaskWritten | undefined> {
         let written: TaskWritten | undefined;
-        // Only over the note it was read from. The editor stays open after a save, so the note can
-        // move on while it is -- completed through MCP, its dates set on another device -- and
-        // changing that note as the form reads would undo it unannounced. A note read without a
-        // version is refused as one that changed, rather than changed unchecked. A task not read
-        // from a note is a new one, made only where there is none: a read that failed leaves the
-        // editor holding no task, and offering to create one over the note it could not read.
+        // Named as a change of the note it was read from. The editor stays open after a save, so
+        // the note can move on while it is -- completed through MCP, its dates set on another
+        // device -- and moried makes the change of the note as it stands only where what it changes
+        // is as it was read: a change elsewhere to anything else stays, and one to what it changes
+        // is not undone unannounced. A note read without a version is refused as one that changed,
+        // rather than changed unchecked. A task not read from a note is a new one, made only where
+        // there is none: a read that failed leaves the editor holding no task, and offering to
+        // create one over the note it could not read.
         try {
             if (task.source === undefined) {
                 const created = await files.createTasks([{ path, task: changeOf(undefined, task) }]);
@@ -251,8 +253,18 @@ export const useTasksStore = defineStore('tasks', () => {
         catch (error) {
             if (axios.isAxiosError(error) && error.response?.status === 412) {
                 throw new Error(
-                    'The task changed elsewhere since it was opened. Copy anything you want to '
-                        + 'keep, then close it and open it again.',
+                    'What this changes was changed elsewhere too since the task was opened. Copy '
+                        + 'anything you want to keep, then close it and open it again.',
+                    { cause: error },
+                );
+            }
+            // moried finds no note where the task was read: it was moved, renamed or deleted
+            // elsewhere since. The editor is left open on what was typed rather than following the
+            // task, which a deletion would close it on.
+            if (axios.isAxiosError(error) && error.response?.status === 404 && task.source !== undefined) {
+                throw new Error(
+                    'The task was moved, renamed or deleted elsewhere since it was opened, so it was '
+                        + 'not saved. Copy anything you want to keep, then close it and open it again.',
                     { cause: error },
                 );
             }
@@ -290,15 +302,54 @@ export const useTasksStore = defineStore('tasks', () => {
         }
     }
 
-    // Change the status alone, of the note as it stands: a board holds no note to have changed.
-    // moried replaces the status and nothing else, and commits nothing for a note that already
-    // says so, changed by something the listing had not caught up with.
-    async function setStatus(path: string, status: Status): Promise<void> {
+    // A change of what a view listed, made of `version`, refused for what happened since the view
+    // was drawn: `what` changed since (412), or the task left the path the view drew it at (404),
+    // moved, renamed or deleted elsewhere. The listing is taken again, so the view shows it as it
+    // is, and the reader is told; after a move, a change made again names the path the task is at
+    // now. A view drawn without a version is refused whatever happened since, so it says that
+    // rather than claim a change elsewhere that need not have been.
+    async function refusedAsListed(error: unknown, what: string, version: string | undefined): Promise<unknown> {
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+        if (status !== 412 && status !== 404) {
+            return refused(error);
+        }
+        await subset.refresh().catch(() => undefined);
+        let why: string;
+        if (status === 404) {
+            // Of `what` alone: the Plan view records the work before it completes the task.
+            why = `${what} was left as it is: the task was moved, renamed or deleted elsewhere since `
+                + 'this was drawn. The tasks are shown as they are now.';
+        }
+        else if (version === undefined) {
+            why = `${what} was left as it is: this was drawn from a listing too old to say which `
+                + 'version of the task it showed, so the change could not be checked against it. It '
+                + 'is shown as it is now, for the change to be made again.';
+        }
+        else {
+            why = `${what} was changed elsewhere since this was drawn, so it was left as it is, `
+                + 'and is shown as it is now.';
+        }
+        return new Error(why, { cause: error });
+    }
+
+    // Change the status alone, of `version`, the one the view drew the task at (`TaskNode.version`).
+    // A board or the Plan view changes what it lists rather than a note it read, so it names that,
+    // and moried makes the change only while what it sets is as the view showed it: a status set
+    // elsewhere is not undone by a drop made of an older listing, nor a task completed twice, while
+    // a change elsewhere to anything else is no bar. Taken when the view drew the task rather than
+    // when the change is sent, since the listing can be taken again in between -- whenever the
+    // window comes back to the view, while a drop's fields are filled in -- and hold a change the
+    // reader has not seen. A listing from a moried too old to carry one gives none, and a change
+    // made once a newer one answers -- deployed while the view was open -- names a version no note
+    // has, which moried refuses as it refuses one of a task changed since, rather than make it
+    // unchecked: the reader is told why, and the listing taken again carries one. moried replaces
+    // the status and nothing else, and commits nothing for a note that already says so.
+    async function setStatus(path: string, status: Status, version: string | undefined): Promise<void> {
         try {
-            await files.changeTask(path, undefined, { status: withoutBlanks(status) });
+            await files.changeTask(path, version ?? 'absent', { status: withoutBlanks(status) });
         }
         catch (error) {
-            throw refused(error);
+            throw await refusedAsListed(error, 'Its status', version);
         }
         // The note is listed before the write as after it, so its path shows nothing: the status
         // the listing gives it does. Returning before that would let a caller drawing the task in
@@ -309,14 +360,15 @@ export const useTasksStore = defineStore('tasks', () => {
         );
     }
 
-    // Change the estimate alone, as `setStatus` changes the status: the Plan view corrects one
-    // where the task is planned, as the work left turns out longer or shorter than it was thought.
-    async function setEstimate(path: string, estimate: string): Promise<void> {
+    // Change the estimate alone, of the version the view drew, as `setStatus` changes the status:
+    // the Plan view corrects one where the task is planned, as the work left turns out longer or
+    // shorter than it was thought.
+    async function setEstimate(path: string, estimate: string, version: string | undefined): Promise<void> {
         try {
-            await files.changeTask(path, undefined, { estimate });
+            await files.changeTask(path, version ?? 'absent', { estimate });
         }
         catch (error) {
-            throw refused(error);
+            throw await refusedAsListed(error, 'Its estimate', version);
         }
         await subset.settle(
             path,

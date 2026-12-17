@@ -427,8 +427,9 @@ test('keeps the editor open when a save fails', async ({ context, page }) => {
 });
 
 // The editor stays open after a save, and the note can move on while it is: completed through
-// MCP, edited on another device. Saving the form then would put back what it still holds.
-test('refuses to save over a change made since the task was opened', async ({ context, page }) => {
+// MCP, edited on another device. A save is made of the note as it stands where what it changes is
+// as the editor read it: the change elsewhere stays, and the editor shows it.
+test('saves over a change made since the task was opened to something else, and shows it', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
     await listed(page, 'Step').click();
@@ -442,13 +443,98 @@ test('refuses to save over a change made since the task was opened', async ({ co
             body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
         });
     }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, done]);
+
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => repository.writes.length).toBe(2);
+    // Both changes, as the stand-in writes a task's frontmatter.
+    expect(repository.writes[1].content).toMatch(/kind: done\n\s+completed_at: 2026-10-04 12:00:00\+09:00\n---\n\n# First step\n$/);
+    expect(repository.taskChanges).toEqual([{ path: `.tasks/${PROJECT}/${STEP}.md`, change: { title: 'First step' } }]);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(dialog(page).getByRole('combobox', { name: 'Status' })).toHaveValue('Done');
+    await expect(title(page)).toHaveValue('First step');
+});
+
+// But not where what it changes was changed too: that would undo a change nobody here has seen.
+test('refuses to save over a change made since the task was opened to what it changes', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    const renamed = note('Step one');
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Renamed elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, renamed]);
     expect(repository.writes).toHaveLength(1);
 
     await title(page).fill('First step');
     await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText('The task changed elsewhere since it was opened.')).toBeVisible();
+    await expect(page.getByText('What this changes was changed elsewhere too since the task was opened.')).toBeVisible();
     expect(repository.writes).toHaveLength(1);
-    expect(repository.writes[0].content).toBe(done);
+    expect(repository.writes[0].content).toBe(renamed);
+    await expect(title(page)).toHaveValue('First step');
+});
+
+// A save whose answer was lost was made all the same, and the editor, still counting from the note
+// it read, sends it again: the note already says all of it, so moried writes nothing and the save
+// goes through, rather than being refused as made of a note changed since by its own first try.
+test('saves again a change already made of the note it was read from', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    // The first try, which reached moried, of the version the editor read.
+    const path = `.tasks/${PROJECT}/${STEP}.md`;
+    const first = await page.evaluate(async ([url, path]) => {
+        const files = await fetch(`${url}v2/files/${path}`);
+        const response = await fetch(`${url}v2/task-changes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, version: files.headers.get('etag'), change: { title: 'First step' } }),
+        });
+        return response.status;
+    }, [API_URL, path]);
+    expect(first).toBe(200);
+    expect(repository.writes).toHaveLength(1);
+
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => repository.taskChanges).toHaveLength(2);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(page.getByText('changed elsewhere')).toBeHidden();
+    expect(repository.taskChanges[1]).toEqual({ path, change: { title: 'First step' } });
+    expect(repository.writes).toHaveLength(1);
+    await expect(title(page)).toHaveValue('First step');
+});
+
+// The editor saves to the path it read the task from, which a move, a rename or a deletion
+// elsewhere empties: moried finds no note there. Said so, rather than as moried's bare 404, and the
+// editor stays open on what was typed.
+test('says a task moved elsewhere since it was opened was not saved', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    await page.evaluate(async ([url, path]) => {
+        await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, parent: null }),
+        });
+    }, [`${API_URL}v2/task-moves`, `.tasks/${PROJECT}/${STEP}.md`]);
+    expect(repository.renames).toEqual([{ from: `.tasks/${PROJECT}/${STEP}.md`, to: `.tasks/${STEP}.md` }]);
+
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('The task was moved, renamed or deleted elsewhere since it was opened, so it was not saved.')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
     await expect(title(page)).toHaveValue('First step');
 });
 
@@ -475,8 +561,9 @@ test('saves a done task whose time is written without its offset, keeping that t
 });
 
 // The save is read back, and what the read finds can be a change that landed after it. The form,
-// kept for what was typed meanwhile, still counts from the save, so saving it is refused.
-test('refuses a save over a change that landed while the last one was read back', async ({ context, page }) => {
+// kept for what was typed meanwhile, still counts from the save, so the next is made of the note
+// as it stands only where what it changes is as the save left it, as here, and the change kept.
+test('saves over a change that landed while the last one was read back, keeping it', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
@@ -510,8 +597,126 @@ test('refuses a save over a change that landed while the last one was read back'
     await expect(title(page)).toHaveValue('First step, revised');
 
     await save.click();
-    await expect(page.getByText('The task changed elsewhere since it was opened.')).toBeVisible();
+    await expect.poll(() => repository.writes.length).toBe(3);
+    expect(repository.writes[2].content).toMatch(/deadline: 2026-10-20\n---\n\n# First step, revised\n$/);
+});
+
+// A save is made of the note as it stands where what it changes is as the editor read it, so the
+// note written can hold a change made elsewhere. The form, typed into while the save ran, keeps
+// what was typed and takes that change, or the next save would send the form's old status back.
+test('takes in a change elsewhere that a save brought, keeping what was typed meanwhile', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/files/**`, async (route) => {
+        if (repository.taskChanges.length > 0 && route.request().method() === 'GET') {
+            await held;
+        }
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    const done = note('Step').replace('kind: todo', 'kind: done\n    completed_at: 2026-10-04 12:00:00+09:00');
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, done]);
+
+    await title(page).fill('First step');
+    const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(2);
+    await title(page).fill('First step, revised');
+    release();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(title(page)).toHaveValue('First step, revised');
+    await expect(dialog(page).getByRole('combobox', { name: 'Status' })).toHaveValue('Done');
+
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(3);
+    expect(repository.taskChanges[1]).toEqual({ path: `.tasks/${PROJECT}/${STEP}.md`, change: { title: 'First step, revised' } });
+    expect(repository.writes[2].content).toMatch(/kind: done\n[\s\S]*# First step, revised\n$/);
+});
+
+// What was typed while a save ran was made of what the form showed, not of the note the save
+// wrote: where that note holds a change made elsewhere to the same field, the next save is
+// refused, as it would have been typed before the save, rather than made over that change.
+test('refuses a save of what was typed while the last one ran over a change elsewhere to it', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/files/**`, async (route) => {
+        if (repository.taskChanges.length > 0 && route.request().method() === 'GET') {
+            await held;
+        }
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    const estimated = note('Step', ['  estimate: 2h']);
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Estimated elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, estimated]);
+
+    await title(page).fill('First step');
+    const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(2);
+    await dialog(page).getByRole('textbox', { name: 'Estimate', exact: true }).fill('3h');
+    release();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+
+    await save.click();
+    await expect(page.getByText('What this changes was changed elsewhere too since the task was opened.')).toBeVisible();
     expect(repository.writes).toHaveLength(2);
+    expect(repository.writes[1].content).toMatch(/estimate: 2h\n[\s\S]*# First step\n$/);
+});
+
+// The save went through and wrote a change made elsewhere, which the form takes in though the
+// note could not be read back: the next save would otherwise send the status it still showed.
+test('takes in a change elsewhere that a save brought, though it could not read the save back', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/files/**`, (route) => repository.taskChanges.length > 0 && route.request().method() === 'GET' ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    const done = note('Step').replace('kind: todo', 'kind: done\n    completed_at: 2026-10-04 12:00:00+09:00');
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
+        });
+    }, [`${API_URL}notes/.tasks/${PROJECT}/${STEP}.md`, done]);
+
+    await title(page).fill('First step');
+    const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect(page.getByText('Saved "First step", but could not read it again')).toBeVisible();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(dialog(page).getByRole('combobox', { name: 'Status' })).toHaveValue('Done');
+
+    await title(page).fill('First step, again');
+    await save.click();
+    await expect.poll(() => repository.writes.length).toBe(3);
+    expect(repository.taskChanges[1]).toEqual({ path: `.tasks/${PROJECT}/${STEP}.md`, change: { title: 'First step, again' } });
+    expect(repository.writes[2].content).toMatch(/kind: done\n[\s\S]*# First step, again\n$/);
 });
 
 // The save went through: the next one counts from it, though the note could not be read back.

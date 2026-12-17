@@ -1,4 +1,5 @@
 import YAML from 'yaml';
+import { MORIED_SCALARS } from '../src/frontmatter';
 
 // A stand-in for how moried makes and changes a task (`composed` and `changed` in
 // `backend/src/mcp/task_tools.rs`, behind `POST /v2/tasks` and `POST /v2/task-changes`), for the
@@ -48,6 +49,14 @@ function unknownInBody(body: TaskBody, where: string): string | undefined {
 // What moried would refuse to deserialize in the body of `POST /v2/task-changes` (`TaskChange` in
 // `backend/src/main.rs`), or `undefined` for one it reads.
 export function unreadChange(request: object): string | undefined {
+    // A change names the version it was made of: moried reads none of a change without one.
+    const { version } = request as { version?: unknown };
+    if (version === undefined) {
+        return 'request: missing field `version`';
+    }
+    if (typeof version !== 'string') {
+        return 'request.version: invalid type, expected a string';
+    }
     return unknownKey(request, ['path', 'version', 'change'], 'request')
         ?? unknownInBody((request as { change: TaskBody }).change, 'change');
 }
@@ -91,6 +100,47 @@ export function composed(task: TaskBody, createdAt: string): string {
     });
     const body = (task.body ?? '').trim();
     return write(doc, `\n# ${(task.title ?? '').trim()}\n${body === '' ? '' : `\n${body}\n`}`);
+}
+
+// Whether `madeOf`, the note a change was made of, and `now`, the note as it stands, hold alike
+// what `change` sets, as `reads_alike` in `backend/src/mcp/task_tools.rs` decides: then moried
+// makes the change of `now`, and refuses it otherwise. Its title, the text under it, and the keys
+// under `task:` it names, a status whole and the alarms whole.
+export function readsAlike(madeOf: string, now: string, change: TaskBody): boolean {
+    const read = (text: string) => {
+        const { frontmatter, rest } = parts(text);
+        const lines = rest.split('\n');
+        // The first level-1 heading, ATX or Setext: a line of text underlined with `=`.
+        const at = lines.findIndex((line, i) => /^# \S/.test(line)
+            || (/^\S/.test(line) && !/^#/.test(line) && (i === 0 || lines[i - 1].trim() === '') && /^=+[ \t]*$/.test(lines[i + 1] ?? '')));
+        const setext = at !== -1 && !lines[at].startsWith('# ');
+        return {
+            // Read as moried reads YAML: `017` is text to it, as `'017'` is.
+            meta: (YAML.parse(frontmatter ?? '', MORIED_SCALARS) ?? {}) as Record<string, unknown>,
+            title: at === -1 ? '' : (setext ? lines[at] : lines[at].slice(2)).trim(),
+            body: at === -1 ? rest : lines.slice(at + (setext ? 2 : 1)).join('\n'),
+        };
+    };
+    const [before, after] = [read(madeOf), read(now)];
+    const named = (key: string) => (change as Record<string, unknown>)[key] !== undefined || (change.clear ?? []).includes(key);
+    const keys: string[][] = [
+        ...(change.tags === undefined ? [] : [['tags']]),
+        ...(change.status === undefined ? [] : [['task', 'status']]),
+        ...[...MEASURES, ...DATES].filter(named).map((key) => ['task', key]),
+        ...(named('available_from') ? [['task', 'start_at']] : []),
+        ...(ALARMS.some((date) => named(`${date}_alarms`)) ? [['task', 'alarms']] : []),
+    ];
+    // A mapping is the same whatever order its keys are written in, as moried compares one.
+    const canonical = (value: unknown): unknown => value === null || typeof value !== 'object'
+        ? value
+        : Array.isArray(value)
+            ? value.map(canonical)
+            : Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, each]) => [key, canonical(each)]));
+    const at = (meta: Record<string, unknown>, key: string[]) =>
+        JSON.stringify(canonical(key.reduce<unknown>((value, name) => (value as Record<string, unknown> | undefined)?.[name], meta)));
+    return (change.title === undefined || before.title === after.title)
+        && (change.body === undefined || before.body === after.body)
+        && keys.every((key) => at(before.meta, key) === at(after.meta, key));
 }
 
 // The note `text` with what `change` names changed, and the rest of it kept.

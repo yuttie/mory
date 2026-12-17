@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { BrowserContext, Locator, Page } from '@playwright/test';
-import { type Repository, mockBackend, uuid } from './backend';
+import { API_URL, type Repository, mockBackend, uuid } from './backend';
 
 // Written by hand rather than by the editor -- a comment, two-space indentation, a flow sequence
 // and a key the editor has no field for -- so rewriting anything but the status shows.
@@ -112,6 +112,135 @@ test('moves a task to the status it is dropped on, asking for nothing but the st
     await expect.poll(() => repository.taskChanges).toEqual([
         { path: ALPHA, change: { status: { kind: 'in_progress' } } },
     ]);
+});
+
+// A board changes what it lists, so it names the version it drew: a change elsewhere since to
+// anything but the status is no bar, and stays.
+test('moves a task changed elsewhere since the board was drawn, keeping that change', async ({ context, page }) => {
+    const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Renamed elsewhere' } }),
+        });
+    }, [`${API_URL}notes/${ALPHA}`, note('Alpha, renamed', ['kind: todo'])]);
+
+    await startDrag(page, task(page, 'Alpha'));
+    await moveOver(page, column(page, 'In progress'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect.poll(() => repository.writes.length).toBe(2);
+    expect(repository.writes[1].content).toMatch(/kind: in_progress[\s\S]*# Alpha, renamed\n$/);
+});
+
+// But a status set elsewhere since is not undone by a drop made of the board as it was.
+test('leaves a task whose status changed elsewhere since the board was drawn, and shows it', async ({ context, page }) => {
+    const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
+    const done = note('Alpha', ['kind: done', 'completed_at: 2026-10-04 12:00:00+09:00']);
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
+        });
+    }, [`${API_URL}notes/${ALPHA}`, done]);
+
+    await startDrag(page, task(page, 'Alpha'));
+    await moveOver(page, column(page, 'In progress'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect(page.getByText('Could not move "Alpha" to In progress: Its status was changed elsewhere since this was drawn')).toBeVisible();
+    expect(repository.writes).toHaveLength(1);
+    expect(repository.taskChanges).toEqual([]);
+    await expect(column(page, 'Done')).toContainText('Alpha');
+    await expect(column(page, 'In progress')).not.toContainText('Alpha');
+});
+
+// The version is the one the board drew the task at when it was dropped, not the one listed when
+// the move is asked for: the listing taken again while the fields are filled in can hold a status
+// set elsewhere, which the move, made of the board as it was, would replace unseen.
+test('leaves a task whose status changed elsewhere while its fields were filled in', async ({ context, page }) => {
+    const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'Waiting'));
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Move to Waiting');
+    await dialog.getByRole('textbox', { name: 'Waiting for' }).fill('the figures');
+
+    const done = note('Alpha', ['kind: done', 'completed_at: 2026-10-04 12:00:00+09:00']);
+    await page.evaluate(async ([url, content]) => {
+        await fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Done elsewhere' } }),
+        });
+        // As the window coming back to the view takes the listing again.
+        window.dispatchEvent(new Event('focus'));
+    }, [`${API_URL}notes/${ALPHA}`, done]);
+    await expect(column(page, 'Done')).toContainText('Alpha');
+
+    await dialog.getByRole('button', { name: 'Move' }).click();
+    await expect(page.getByText('Could not move "Alpha" to Waiting: Its status was changed elsewhere since this was drawn')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
+    expect(repository.writes.at(-1)?.content).toBe(done);
+});
+
+// A board names the path it drew a task at: one moved elsewhere since is not there to change. The
+// board says so, rather than give moried's bare 404, and takes the listing again, so the task is
+// drawn where it is now and a drop moves it.
+test('leaves a task moved elsewhere since the board was drawn, and moves it once drawn again', async ({ context, page }) => {
+    const repository = await openStatusView(context, page, {
+        [ALPHA]: note('Alpha', ['kind: todo']),
+        [BETA]: note('Beta', ['kind: in_progress']),
+    });
+    await page.evaluate(async ([url, path, parent]) => {
+        await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path, parent }),
+        });
+    }, [`${API_URL}v2/task-moves`, ALPHA, BETA]);
+    const moved = `.tasks/${uuid(2)}/${uuid(1)}.md`;
+    expect(repository.renames).toEqual([{ from: ALPHA, to: moved }]);
+
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect(page.getByText('Could not move "Alpha" to In progress: Its status was left as it is: the task was moved, renamed or deleted elsewhere since this was drawn')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
+    await expect(column(page, 'To do')).toContainText('Alpha');
+
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect.poll(() => repository.taskChanges).toEqual([
+        { path: moved, change: { status: { kind: 'in_progress' } } },
+    ]);
+    await expect(column(page, 'In progress')).toContainText('Alpha');
+});
+
+// A board drawn from a moried too old to give versions names none for a task, so a drop made once
+// a newer moried answers -- one deployed while the board was open -- names one no note has, which
+// moried refuses whether or not anything changed. The board says so as it is, and once drawn from
+// the listing taken again, which gives versions, the drop is made.
+test('says why a drop on a board drawn without versions was left, and makes it once drawn again', async ({ context, page }) => {
+    const options = { unversioned: true };
+    const repository = await mockBackend(context, { [ALPHA]: note('Alpha', ['kind: todo']) }, options);
+    await page.goto('/tasks-next/_/descendants/status');
+    await expect(task(page, 'Alpha')).toBeVisible();
+    // Once the listings the page takes as it opens are in: the board draws what they gave.
+    await page.waitForLoadState('networkidle');
+    options.unversioned = false;
+
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect(page.getByText('Could not move "Alpha" to In progress: Its status was left as it is: this was drawn from a listing too old to say which version of the task it showed')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
+    await expect(column(page, 'To do')).toContainText('Alpha');
+
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect.poll(() => repository.taskChanges).toEqual([
+        { path: ALPHA, change: { status: { kind: 'in_progress' } } },
+    ]);
+    await expect(column(page, 'In progress')).toContainText('Alpha');
 });
 
 test('draws a dropped task in its new status before the write lands', async ({ context, page }) => {

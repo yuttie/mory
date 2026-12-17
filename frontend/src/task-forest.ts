@@ -53,6 +53,9 @@ export interface TaskNode extends ForestNode {
     metadata: TaskMetadata | null;
     title: string | null;
     mtime: string;
+    // The version of the file the node was drawn from, as the listing gave it, for a view changing
+    // what it drew to name. Absent from a listing taken from a moried too old to give it.
+    version?: string;
 }
 
 // The nested shape v-treeview consumes. `children` is absent, not empty, on a leaf: the tree
@@ -201,6 +204,7 @@ export const taskPolicy: PathForestPolicy<TaskNode> = {
         metadata: entry.metadata as TaskMetadata | null,
         title: entry.title,
         mtime: entry.time,
+        version: entry.version,
     }),
 
     // A directory under `.tasks/` with no task file covering it is an anomaly, not structure --
