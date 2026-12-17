@@ -227,7 +227,7 @@
                         <v-btn
                             color="error"
                             variant="text"
-                            v-on:click="showConfirmationDialog = false; save();"
+                            v-on:click="confirmSave"
                         >
                             OK
                         </v-btn>
@@ -484,6 +484,13 @@ const notePath = computed<string>(() => notePathOf(route));
 const text = ref('');
 const initialText = ref('');
 const upstreamState = ref('same');
+// The version of the note that `initialText` is: the one read, or the one last saved. A save
+// replaces that version and no other, and moried checks it as it writes, so what was saved
+// elsewhere meanwhile -- on another device, through MCP -- is never written over unasked.
+let baseVersion = 'absent';
+// The version upstream held when it was last compared, which a save the reader confirms replaces:
+// what they were told of, and nothing newer still.
+let upstreamVersion = 'absent';
 const showUpstreamState = ref(false);
 const rendered = ref({ metadata: null as null | any, content: '' });
 const defaultLockScroll = useConfigValue('lock-scroll', false);
@@ -902,43 +909,35 @@ function onRendered({ metadata, parseError, content }: { metadata: unknown, pars
     document.title = `${title.value} | ${import.meta.env.VITE_APP_NAME}`;
 }
 
-function checkUpstreamState() {
+// How the note upstream compares with the one this text was read as, and its version there.
+function checkUpstreamState(): Promise<'same' | 'different' | 'deleted'> {
     const path = notePath.value;
-    return files.read(path)
-        .then(content => {
-            if (content === initialText.value) {
-                return 'same';
-            }
-            else {
-                return 'different';
-            }
+    return files.readVersion(path, noteHasUpstream.value ? baseVersion : undefined)
+        .then(({ content, etag }) => {
+            upstreamVersion = etag;
+            // Not sent again when it is still the version read.
+            return content === null || content === initialText.value ? 'same' : 'different';
         })
         .catch(error => {
-            if (error.response) {
-                if (error.response.status === 404) {
-                    // Not Found
-                    return 'deleted';
-                }
-                else {
-                    throw error;
-                }
+            if (error.response?.status === 404) {
+                upstreamVersion = 'absent';
+                return 'deleted';
             }
-            else {
-                throw error;
-            }
+            throw error;
         });
 }
 
 async function load(path: string) {
     const read = ++latestRead;
     isLoading.value = true;
-    await files.read(path)
-    .then(async content => {
+    await files.readVersion(path)
+    .then(async ({ content, etag }) => {
         if (read !== latestRead) {
             return;
         }
-        text.value = content;
+        text.value = content ?? '';
         initialText.value = text.value;
+        baseVersion = etag;
         upstreamState.value = 'same';
         noteHasUpstream.value = true;
 
@@ -1274,62 +1273,40 @@ function handleKeydown(e: KeyboardEvent) {
     }
 }
 
+// The reader has said to write over what is upstream, as they were told it is.
+function confirmSave() {
+    showConfirmationDialog.value = false;
+    save(upstreamVersion);
+}
+
 function saveIfNeeded() {
     if (needSave.value) {
-        checkUpstreamState()
-            .then(state => {
-                if (noteHasUpstream.value) {
-                    if (state === 'same') {
-                        save();
-                    }
-                    else {
-                        upstreamState.value = state;
-                        showConfirmationDialog.value = true;
-                    }
-                }
-                else {
-                    if (state === 'same' || state === 'deleted') {
-                        save();
-                    }
-                    else {
-                        upstreamState.value = state;
-                        showConfirmationDialog.value = true;
-                    }
-                }
-            })
-            .catch(err => {
-                if (err.response) {
-                    if (err.response.status === 401) {
-                        // Unauthorized
-                        emit('tokenExpired', () => {
-                            saveIfNeeded();
-                        });
-                    }
-                    else {
-                        error.value = true;
-                        errorText.value = err.toString();
-                        throw err;
-                    }
-                }
-                else {
-                    error.value = true;
-                    errorText.value = err.toString();
-                    throw err;
-                }
-            });
+        save(noteHasUpstream.value ? baseVersion : 'absent');
     }
 }
 
-function save(): void {
+// Saves the text over the version `expected` names, or over no note for `absent`, and over nothing
+// else: moried refuses where the note is at another version, and the reader is then asked.
+function save(expected: string): void {
     isSaving.value = true;
     const path = notePath.value;
     let content = text.value;
+    // The view reads another note in over this one once its reader agrees to leave, save or not:
+    // whatever this save then comes to is of a note the view no longer holds, and its text, version
+    // and address are not that note's to take.
+    const read = latestRead;
     void Promise.resolve().then(() => {
         content = noteHasUpstream.value ? text.value : withCreatedAt(text.value);
         text.value = content;
-        return files.write(path, content);
-    }).then(() => {
+        return files.writeChecked(path, content, expected);
+    }).then((written) => {
+        if (read !== latestRead) {
+            return;
+        }
         initialText.value = content;
+        // moried says which version it left. One that did not would be a save that the next
+        // could not be checked against, so that one is refused and the reader asked.
+        baseVersion = written ?? '';
         noteHasUpstream.value = true;
         if (Object.hasOwn(route.query, 'mode')) {
             const newQuery = { ...route.query };
@@ -1343,17 +1320,43 @@ function save(): void {
                 ownNavigation = false;
             });
         }
-    }).catch((failure) => {
+    }).catch(async (failure) => {
+        // Left without saving, as its reader agreed to: nothing to retry or ask about here.
+        if (read !== latestRead) {
+            return;
+        }
         if (failure.response?.status === 401) {
             emit('tokenExpired', () => {
-                save();
+                save(expected);
                 focusOrBlurEditor();
             });
+        }
+        else if (failure.response?.status === 412) {
+            // Not at the version this text was read as: changed, deleted, or made meanwhile where
+            // there was none. Nothing was written, and whether to write over it is the reader's
+            // to say, knowing which.
+            const state = await checkUpstreamState();
+            if (read !== latestRead) {
+                return;
+            }
+            if (state === 'same' && upstreamVersion !== expected) {
+                // The same text all the same, as a note made elsewhere with what this one holds:
+                // nothing there to lose.
+                save(upstreamVersion);
+            }
+            else {
+                upstreamState.value = state === 'same' ? 'different' : state;
+                showConfirmationDialog.value = true;
+            }
         }
         else {
             error.value = true;
             errorText.value = refusalOf(failure) ?? String(failure);
         }
+    }).catch((failure) => {
+        // The comparison itself failed, so there is nothing to ask the reader about.
+        error.value = true;
+        errorText.value = refusalOf(failure) ?? String(failure);
     }).finally(() => {
         isSaving.value = false;
     });

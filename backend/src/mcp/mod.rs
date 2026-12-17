@@ -280,7 +280,8 @@ impl Mory {
                        `path` and it becomes `<uuid>.md` at the repository root, which is what \
                        the web app does. A path under `.tasks/` must end with a UUIDv4 -- \
                        `<uuid>.md` or `readable-name-<uuid>.md` -- because the task tree is \
-                       derived from the paths. Fails rather than overwriting an existing file.\
+                       derived from the paths. Fails rather than overwriting an existing file. \
+                       The result gives the note's `version`, for update_note to name.\
                        \n\nA Markdown note without `created_at` in its frontmatter is given one \
                        of now, as the web app gives a new note, and one whose frontmatter does \
                        not read as a YAML mapping is refused, as is one whose fences are not \
@@ -305,7 +306,10 @@ impl Mory {
         description = "Replace a note's entire content and commit it. Requires the notes:write \
                        scope.\n\nThis is not a patch: read_note first and send the whole file \
                        back, frontmatter included, or everything you did not send is lost. \
-                       It also writes over anything changed in the note since you read it. A \
+                       Send with it the `version` read_note gave: a note that has changed \
+                       since, in the web app or by another tool, is not replaced, and the call \
+                       says to read it again. The result gives the version the note now has, \
+                       for the next call to name without reading it back. A \
                        file read_note does not return whole -- one longer than it returns, an \
                        image, or text not in UTF-8 -- is refused, since it cannot have been \
                        read whole. A Markdown note sent without `created_at` keeps the one it \
@@ -653,10 +657,12 @@ impl Mory {
     #[tool(
         name = "read_note",
         description = "Read one note's Markdown source, YAML frontmatter included, by the \
-                       exact repository path a search result reported.\n\nA file over 256 KiB \
+                       exact repository path a search result reported.\n\n`version` names \
+                       what was read, for update_note to replace that and nothing newer. A file \
+                       over 256 KiB \
                        is cut there, at a character boundary, and `truncated_at_bytes` says how \
                        much was returned; search_notes in `grep` mode still finds text in the \
-                       rest.",
+                       rest. One cut so carries no version, as update_note does not replace it.",
         annotations(title = "Read a note", read_only_hint = true, open_world_hint = false)
     )]
     pub async fn read_note(
@@ -882,7 +888,9 @@ Write new ones with the offset.
 - Weekdays in a recurrence rule are three letters (`wed`), not iCal's two, and may carry an \
 ordinal: `3wed` is the third Wednesday of the month.
 
-Start with search_notes to find a path, then read_note to read it. To ask what is on, use \
+Start with search_notes to find a path, then read_note to read it. read_note gives the note's \
+`version` with it, which update_note asks for: a note changed since you read it is not replaced, \
+so read it again and make your change to what it holds now. To ask what is on, use \
 list_agenda: it lists the notes' events, the subscribed calendars' and the tasks' dates together, \
 as the calendar shows them.";
 

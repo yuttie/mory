@@ -8,7 +8,7 @@ test('keeps the mode picked while the note loads', async ({ context, page }) => 
         release = resolve;
     });
     let reads = 0;
-    await page.route(`${API_URL}notes/notes/slow.md`, async (route) => {
+    await page.route(`${API_URL}v2/files/notes/slow.md`, async (route) => {
         reads += 1;
         await released;
         await route.fallback();
@@ -35,7 +35,7 @@ test('shows the note moved to when the note left arrives after it', async ({ con
         release = resolve;
     });
     let reads = 0;
-    await page.route(`${API_URL}notes/notes/child.md`, async (route) => {
+    await page.route(`${API_URL}v2/files/notes/child.md`, async (route) => {
         reads += 1;
         await released;
         await route.fallback();
@@ -45,7 +45,7 @@ test('shows the note moved to when the note left arrives after it', async ({ con
 
     await page.getByRole('link', { name: 'Parent' }).click();
     await expect(page.getByRole('heading', { name: 'Parent' })).toBeVisible();
-    const childRead = page.waitForResponse(`${API_URL}notes/notes/child.md`);
+    const childRead = page.waitForResponse(`${API_URL}v2/files/notes/child.md`);
     release();
     await childRead;
     // Time for the read's answer to reach the view, as it did before it was dropped.
