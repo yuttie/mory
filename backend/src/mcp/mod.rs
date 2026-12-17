@@ -1084,6 +1084,36 @@ mod argument_tests {
         assert_eq!(refused, Vec::<String>::new());
     }
 
+    /// A task changed in part names the version it was made of, as the web app's changes do, so
+    /// the schema asks for one as text; a new task, a move and a deletion name none, nor need to.
+    /// Left out or sent as null all the same, it reaches the tool, which says what to name, rather
+    /// than failing the call as arguments it cannot read.
+    #[test]
+    fn a_task_change_requires_the_version_it_was_made_of() {
+        let mut requiring = Vec::new();
+        for tool in Mory::tool_router().list_all() {
+            let schema = serde_json::Value::Object((*tool.input_schema).clone());
+            if schema["required"].as_array().is_some_and(|names| names.iter().any(|name| name == "version")) {
+                assert_eq!(schema["properties"]["version"]["type"], "string", "{}", tool.name);
+                requiring.push(tool.name.to_string());
+            }
+        }
+        requiring.sort();
+        assert_eq!(requiring, ["cancel_task", "complete_task", "set_task_dates", "update_note", "update_task"]);
+
+        for version in [serde_json::json!({}), serde_json::json!({"version": null})] {
+            let mut args = serde_json::json!({"path": "a.md", "message": "m", "cancel_reason": "r"});
+            args.as_object_mut().unwrap().extend(version.as_object().unwrap().clone());
+            let cancel: crate::mcp::task_tools::CancelTaskArgs = serde_json::from_value(args.clone()).unwrap();
+            assert_eq!(cancel.version, None);
+            args.as_object_mut().unwrap().remove("cancel_reason");
+            let complete: crate::mcp::task_tools::CompleteTaskArgs = serde_json::from_value(args.clone()).unwrap();
+            let update: crate::mcp::task_tools::UpdateTaskArgs = serde_json::from_value(args.clone()).unwrap();
+            let dates: crate::mcp::task_tools::SetTaskDatesArgs = serde_json::from_value(args).unwrap();
+            assert_eq!((complete.version, update.version, dates.version), (None, None, None));
+        }
+    }
+
     #[test]
     fn a_flag_sent_as_null_is_left_unset() {
         let args: crate::mcp::task_tools::UpdateTaskArgs = serde_json::from_value(serde_json::json!({
