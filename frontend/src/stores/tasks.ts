@@ -316,8 +316,9 @@ export const useTasksStore = defineStore('tasks', () => {
         await subset.refresh().catch(() => undefined);
         let why: string;
         if (status === 404) {
-            why = 'The task was moved, renamed or deleted elsewhere since this was drawn, so nothing '
-                + 'was changed, and the tasks are shown as they are now.';
+            // Of `what` alone: the Plan view records the work before it completes the task.
+            why = `${what} was left as it is: the task was moved, renamed or deleted elsewhere since `
+                + 'this was drawn. The tasks are shown as they are now.';
         }
         else if (version === undefined) {
             why = `${what} was left as it is: this was drawn from a listing too old to say which `
