@@ -126,6 +126,26 @@ pub(crate) fn date_texts(task: &Mapping) -> impl Iterator<Item = (TaskField, &st
         .filter_map(|field| Some((field, task.get(field.key())?.as_str()?)))
 }
 
+/// Every task in the tree, by the UUID its file name ends with, which is what a day plan names one
+/// by. The web app finds a task by its path alone, so a note there without a `task:` block is still
+/// one. Of two files ending with one UUID, the first listed is the task, as the web app's forest
+/// and `TaskHierarchy` take it.
+pub(crate) fn by_uuid(entries: &[ListEntry]) -> std::collections::BTreeMap<String, &ListEntry> {
+    let mut known = std::collections::BTreeMap::new();
+    for entry in entries {
+        let path = entry.path.to_string_lossy();
+        let uuid = Some(&*path)
+            .filter(|path| in_task_tree(path))
+            .and_then(|path| path.strip_suffix(".md"))
+            .and_then(|stem| stem.get(stem.len().checked_sub(36)?..))
+            .and_then(|tail| crate::plans::task_uuid(tail).ok());
+        if let Some(uuid) = uuid {
+            known.entry(uuid).or_insert(entry);
+        }
+    }
+    known
+}
+
 /// The `task.status.kind` of a note, when it has one.
 pub(crate) fn task_status_of(metadata: Option<&serde_yaml::Value>) -> Option<String> {
     metadata?

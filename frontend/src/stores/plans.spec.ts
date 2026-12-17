@@ -3,12 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import YAML from 'yaml';
 import { reactive } from 'vue';
 
-const files = vi.hoisted(() => ({ readVersion: vi.fn(), writeChecked: vi.fn(), refresh: vi.fn(), entries: [] as { path: string }[], commitId: null as string | null }));
+const files = vi.hoisted(() => ({ readVersion: vi.fn(), changePlans: vi.fn(), refresh: vi.fn(), entries: [] as { path: string }[], commitId: null as string | null }));
 vi.mock('@/stores/files', async () => {
     const { reactive } = await import('vue');
     return { useFilesStore: () => reactive(files) };
 });
 import { usePlansStore } from '@/stores/plans';
+import type { MonthPlan } from '@/plans';
 const A = '4955857d-3267-4b94-83f2-538a428970d7';
 const B = '2a997a71-0d2b-4938-b8ff-5178c28a5ad9';
 let repository: Map<string, { content: string; etag: string }>;
@@ -28,11 +29,27 @@ beforeEach(() => {
         }
         return { content: etag === file.etag ? null : file.content, etag: file.etag };
     });
-    files.writeChecked.mockImplementation(async (path: string, content: string, expected: string) => {
-        expect(expected).toBe(repository.get(path)?.etag ?? 'absent');
-        repository.set(path, { content, etag: `v${++version}` });
-    });
 });
+
+// moried making the next change asked for: it leaves each month of `written` as given, and says
+// which it wrote and which it left out.
+function answered(written: Record<string, MonthPlan>, leftOut: string[] = []): void {
+    files.changePlans.mockImplementationOnce(async () => {
+        for (const [month, plan] of Object.entries(written)) {
+            repository.set(`.mory/plans/${month}.yaml`, { content: YAML.stringify(plan), etag: `v${++version}` });
+        }
+        const months = Object.keys(written);
+        return { commit: months.length > 0 ? `c${version}` : null, months, left_out: leftOut };
+    });
+}
+
+// moried refusing the next change asked for, the repository being as `found` leaves it.
+function refused(why: string, found: () => void = () => undefined): void {
+    files.changePlans.mockImplementationOnce(async () => {
+        found();
+        throw { isAxiosError: true, response: { status: 409, data: why } };
+    });
+}
 
 describe('monthly plan store', () => {
     it('discovers the first external plan after an empty history load', async () => {
@@ -110,94 +127,83 @@ describe('monthly plan store', () => {
         expect(store.months['2026-11']).toBe(november);
         expect(store.days).toBe(days);
     });
-    it('serializes additions, ordering and effort records with one month per change', async () => {
+    it('asks moried for each change and draws the months it wrote', async () => {
         const store = usePlansStore();
-        await Promise.all([store.planTask('2026-10-05', A), store.planTask('2026-10-05', B, 'interruption')]);
-        await store.reorder('2026-10-05', [B, A]);
-        await store.recordResult('2026-10-05', A, 'worked');
-        expect(store.days['2026-10-05']).toEqual([{ task: B, origin: 'interruption', result: 'worked' }, { task: A, origin: 'planned', result: 'worked' }]);
-        expect(files.writeChecked.mock.calls.every(([path]) => path === '.mory/plans/2026-10.yaml')).toBe(true);
-        expect(store.plannedDays(A)).toEqual(['2026-10-05']);
-        await store.unplanTask('2026-10-05', B);
-        expect(store.days['2026-10-05']).toHaveLength(1);
+        const day = '2026-10-05';
+        answered({ '2026-10': { [day]: [{ task: A, origin: 'planned' }] } });
+        await store.planTask(day, A);
+        expect(store.days[day]).toEqual([{ task: A, origin: 'planned' }]);
+        answered({ '2026-10': { [day]: [{ task: B, origin: 'interruption', result: 'worked' }, { task: A, origin: 'planned' }] } });
+        await store.planTask(day, B, 'interruption', 0);
+        answered({ '2026-10': { [day]: [{ task: A, origin: 'planned' }, { task: B, origin: 'interruption', result: 'worked' }] } });
+        await store.moveTask(day, day, A, 0);
+        answered({ '2026-10': { [day]: [{ task: A, origin: 'planned', result: 'worked' }, { task: B, origin: 'interruption', result: 'worked' }] } });
+        await store.recordResult(day, A, 'worked');
+        // The plans said so already: moried wrote nothing, and nothing is read again.
+        answered({});
+        const read = files.readVersion.mock.calls.length;
+        await store.recordResult(day, B);
+        expect(files.readVersion).toHaveBeenCalledTimes(read);
+        answered({ '2026-10': { [day]: [{ task: A, origin: 'planned', result: 'worked' }] } });
+        await store.unplanTask(day, B);
+        expect(files.changePlans.mock.calls.map(([changes]) => changes)).toEqual([
+            [{ kind: 'plan', date: day, task: A, origin: 'planned' }],
+            [{ kind: 'plan', date: day, task: B, origin: 'interruption', position: 0 }],
+            [{ kind: 'move', from: day, to: day, task: A, position: 0 }],
+            [{ kind: 'record', date: day, task: A, result: 'worked' }],
+            [{ kind: 'record', date: day, task: B }],
+            [{ kind: 'unplan', date: day, task: B }],
+        ]);
+        expect(store.days[day]).toEqual([{ task: A, origin: 'planned', result: 'worked' }]);
+        expect(store.plannedDays(A)).toEqual([day]);
     });
-    it('refuses invalid months and never overwrites malformed plan files', async () => {
+    it('asks for several changes as one, and for them in the order they were made', async () => {
         const store = usePlansStore();
-        repository.set('.mory/plans/2026-10.yaml', { content: '2026-10-05: invalid', etag: 'v0' });
-        await expect(store.planTask('2026-10-05', A)).rejects.toThrow();
-        await expect(store.loadMonths(['../../bad'])).rejects.toThrow();
-        expect(files.writeChecked).not.toHaveBeenCalled();
-    });
-    it('inserts a dropped task at its day position in one write and preserves existing work records', async () => {
-        const store = usePlansStore();
-        await store.planTask('2026-10-05', A, 'interruption');
-        const before = files.writeChecked.mock.calls.length;
-        await store.planTask('2026-10-05', B, 'planned', 0);
-        expect(files.writeChecked).toHaveBeenCalledTimes(before + 1);
-        expect(store.days['2026-10-05']).toEqual([{ task: B, origin: 'planned' }, { task: A, origin: 'interruption', result: 'worked' }]);
-        await store.planTask('2026-10-05', A, 'planned', 0);
-        expect(store.days['2026-10-05']).toEqual([{ task: B, origin: 'planned' }, { task: A, origin: 'interruption', result: 'worked' }]);
-    });
-    it('reloads a concurrent edit after a rejected version check', async () => {
-        const store = usePlansStore();
-        await store.planTask('2026-10-05', A);
-        files.writeChecked.mockImplementationOnce(async () => {
-            repository.set('.mory/plans/2026-10.yaml', { content: YAML.stringify({ '2026-10-05': [{ task: B, origin: 'planned' }] }), etag: 'external' });
-            throw { isAxiosError: true, response: { status: 412 } };
-        });
-        await expect(store.recordResult('2026-10-05', A, 'worked')).rejects.toThrow('changed elsewhere');
-        expect(store.days['2026-10-05']).toEqual([{ task: B, origin: 'planned' }]);
-    });
-    it('moves an entry within a month in one write, retaining its origin and result', async () => {
-        const store = usePlansStore();
-        await store.planTask('2026-10-05', A, 'interruption');
-        await store.planTask('2026-10-06', B);
-        files.writeChecked.mockClear();
-        await store.moveTask('2026-10-05', '2026-10-06', A, 0);
-        expect(files.writeChecked).toHaveBeenCalledTimes(1);
+        answered({ '2026-10': { '2026-10-05': [{ task: A, origin: 'planned', result: 'worked' }], '2026-10-06': [{ task: A, origin: 'planned' }] } });
+        answered({ '2026-10': { '2026-10-05': [], '2026-10-06': [{ task: A, origin: 'planned' }] } });
+        const changes = [
+            { kind: 'record', date: '2026-10-05', task: A, result: 'worked' },
+            { kind: 'plan', date: '2026-10-06', task: A, origin: 'planned' },
+        ] as const;
+        await Promise.all([store.change(changes), store.unplanTask('2026-10-05', A)]);
+        expect(files.changePlans.mock.calls.map(([asked]) => asked)).toEqual([changes, [{ kind: 'unplan', date: '2026-10-05', task: A }]]);
         expect(store.days['2026-10-05']).toEqual([]);
-        expect(store.days['2026-10-06']).toEqual([{ task: A, origin: 'interruption', result: 'worked' }, { task: B, origin: 'planned' }]);
-        expect(store.plannedDays(A)).toEqual(['2026-10-06']);
     });
-    it('moves across months, saving the destination before removing the source', async () => {
+    it('reads both months a move across a month\'s end wrote', async () => {
+        repository.set('.mory/plans/2026-10.yaml', { content: YAML.stringify({ '2026-10-31': [{ task: A, origin: 'planned', result: 'missed' }] }), etag: 'october' });
         const store = usePlansStore();
-        await store.planTask('2026-10-31', A);
-        await store.recordResult('2026-10-31', A, 'missed');
-        files.writeChecked.mockClear();
+        await store.loadMonths(['2026-10']);
+        answered({ '2026-10': { '2026-10-31': [] }, '2026-11': { '2026-11-01': [{ task: A, origin: 'planned', result: 'missed' }] } });
         await store.moveTask('2026-10-31', '2026-11-01', A, 0);
-        expect(files.writeChecked.mock.calls.map(([path]) => path)).toEqual(['.mory/plans/2026-11.yaml', '.mory/plans/2026-10.yaml']);
+        expect(files.changePlans).toHaveBeenCalledTimes(1);
         expect(store.days['2026-10-31']).toEqual([]);
         expect(store.days['2026-11-01']).toEqual([{ task: A, origin: 'planned', result: 'missed' }]);
+        expect(store.plannedDays(A)).toEqual(['2026-11-01']);
     });
-    it('keeps the source when a destination write fails and refuses missing or duplicate moves', async () => {
+    it('says why moried refused a change, and reads again the plan it was asked about', async () => {
+        repository.set('.mory/plans/2026-10.yaml', { content: YAML.stringify({ '2026-10-05': [{ task: A, origin: 'planned' }] }), etag: 'october' });
         const store = usePlansStore();
-        await store.planTask('2026-10-31', A);
-        const source = repository.get('.mory/plans/2026-10.yaml')!.content;
-        files.writeChecked.mockImplementationOnce(async () => { throw new Error('Offline'); });
-        await expect(store.moveTask('2026-10-31', '2026-11-01', A, 0)).rejects.toThrow('Offline');
-        expect(repository.get('.mory/plans/2026-10.yaml')!.content).toBe(source);
-        expect(store.days['2026-10-31']).toEqual([{ task: A, origin: 'planned' }]);
-        await store.planTask('2026-11-01', A);
-        files.writeChecked.mockClear();
-        await expect(store.moveTask('2026-10-31', '2026-11-01', A, 0)).rejects.toThrow('already planned');
-        await expect(store.moveTask('2026-10-30', '2026-11-02', A, 0)).rejects.toThrow('no longer planned');
-        expect(files.writeChecked).not.toHaveBeenCalled();
-    });
-    it('keeps both records and reports a partial move when source removal fails', async () => {
-        const store = usePlansStore();
-        await store.planTask('2026-10-31', A);
-        const write = files.writeChecked.getMockImplementation()!;
-        files.writeChecked.mockImplementation(async (path: string, content: string, expected: string) => {
-            if (path.endsWith('2026-10.yaml')) {
-                throw new Error('Offline');
-            }
-            await write(path, content, expected);
+        await store.loadMonths(['2026-10']);
+        // Taken off the day on another device, which this one had not heard of yet.
+        refused('This task is not planned on that date.', () => {
+            repository.set('.mory/plans/2026-10.yaml', { content: YAML.stringify({ '2026-10-05': [{ task: B, origin: 'planned' }] }), etag: 'external' });
         });
-        await expect(store.moveTask('2026-10-31', '2026-11-01', A, 0)).rejects.toThrow('destination was saved');
-        expect(store.plannedDays(A)).toEqual(['2026-10-31', '2026-11-01']);
-        for (const month of ['2026-10', '2026-11']) {
-            expect(YAML.parse(repository.get(`.mory/plans/${month}.yaml`)!.content)[`${month}-${month.endsWith('10') ? '31' : '01'}`]).toEqual([{ task: A, origin: 'planned' }]);
-        }
+        await expect(store.recordResult('2026-10-05', A, 'worked')).rejects.toThrow('This task is not planned on that date.');
+        expect(store.days['2026-10-05']).toEqual([{ task: B, origin: 'planned' }]);
+        // A day that is no date names no month to read again, and the refusal is still said.
+        refused('Use a valid date in YYYY-MM-DD format.');
+        await expect(store.planTask('someday', A)).rejects.toThrow('Use a valid date');
+    });
+    it('leaves a failure that is no refusal as it is', async () => {
+        const store = usePlansStore();
+        files.changePlans.mockRejectedValueOnce(new Error('Offline'));
+        await expect(store.planTask('2026-10-05', A)).rejects.toThrow('Offline');
+        expect(files.readVersion).not.toHaveBeenCalled();
+        // The changes after it are still made.
+        answered({ '2026-10': { '2026-10-05': [{ task: A, origin: 'planned' }] } });
+        await store.planTask('2026-10-05', A);
+        expect(store.plannedDays(A)).toEqual(['2026-10-05']);
+        await expect(store.loadMonths(['../../bad'])).rejects.toThrow();
     });
     it('reads every other month when one does not read, and refuses only that one', async () => {
         repository.set('.mory/plans/2026-07.yaml', { content: '2026-07-05: invalid', etag: 'bad' });
@@ -208,91 +214,33 @@ describe('monthly plan store', () => {
         expect(store.plannedDays(A)).toEqual(['2026-08-05']);
         expect(Object.keys(store.errors)).toEqual(['2026-07']);
         await expect(store.loadMonths(['2026-07', '2026-08'])).rejects.toThrow('2026-07');
-        await expect(store.planTask('2026-07-06', A)).rejects.toThrow('2026-07');
-        await store.planTask('2026-08-06', A);
-        expect(files.writeChecked.mock.calls.map(([path]) => path)).toEqual(['.mory/plans/2026-08.yaml']);
-        expect(repository.get('.mory/plans/2026-07.yaml')!.content).toBe('2026-07-05: invalid');
     });
-    it('collects from the months that read and names the one it left out', async () => {
-        repository.set('.mory/plans/2026-08.yaml', { content: YAML.stringify({ '2026-08-05': [{ task: A, origin: 'planned' }] }), etag: 'august' });
-        repository.set('.mory/plans/2026-09.yaml', { content: YAML.stringify({ '2026-09-30': [{ task: B, origin: 'planned' }] }), etag: 'september' });
-        files.entries = [{ path: '.mory/plans/2026-08.yaml' }, { path: '.mory/plans/2026-09.yaml' }];
-        const store = usePlansStore();
-        await store.loadAll();
-        // Read cleanly once, then broken: what the store still holds of it must not be collected.
-        repository.set('.mory/plans/2026-08.yaml', { content: '2026-08-05: invalid', etag: 'bad' });
-        await expect(store.loadAll()).rejects.toThrow('2026-08');
-        expect(store.plannedDays(A)).toEqual([]);
-        await expect(store.collect('2026-10-04', () => 'todo')).rejects.toThrow(/Left out 2026-08,/);
-        expect(files.writeChecked.mock.calls.map(([path]) => path)).toEqual(['.mory/plans/2026-10.yaml', '.mory/plans/2026-09.yaml']);
-        expect(store.days['2026-10-04']).toEqual([{ task: B, origin: 'planned' }]);
-        expect(repository.get('.mory/plans/2026-08.yaml')!.content).toBe('2026-08-05: invalid');
-        // Once its file is gone, the month neither fails nor is left out.
-        repository.delete('.mory/plans/2026-08.yaml');
-        files.entries = [{ path: '.mory/plans/2026-09.yaml' }, { path: '.mory/plans/2026-10.yaml' }];
-        await store.collect('2026-10-04', () => 'todo');
-        expect(store.errors).toEqual({});
-    });
-    it('collects a month it left out once that reads, adding nothing twice', async () => {
-        repository.set('.mory/plans/2026-08.yaml', { content: '2026-08-05: invalid', etag: 'bad' });
-        repository.set('.mory/plans/2026-09.yaml', { content: YAML.stringify({ '2026-09-30': [{ task: A, origin: 'planned' }, { task: B, origin: 'planned' }] }), etag: 'september' });
-        files.entries = [{ path: '.mory/plans/2026-08.yaml' }, { path: '.mory/plans/2026-09.yaml' }];
-        const store = usePlansStore();
-        await expect(store.collect('2026-10-04', () => 'todo')).rejects.toThrow(/Left out 2026-08,/);
-        repository.set('.mory/plans/2026-08.yaml', { content: YAML.stringify({ '2026-08-05': [{ task: A, origin: 'planned' }] }), etag: 'fixed' });
-        files.entries = [...files.entries, { path: '.mory/plans/2026-10.yaml' }];
-        files.writeChecked.mockClear();
-        await store.collect('2026-10-04', () => 'todo');
-        expect(files.writeChecked.mock.calls.map(([path]) => path)).toEqual(['.mory/plans/2026-08.yaml']);
-        expect(store.days['2026-08-05']).toEqual([{ task: A, origin: 'planned', result: 'missed' }]);
-        expect(store.days['2026-09-30']).toEqual([{ task: A, origin: 'planned', result: 'missed' }, { task: B, origin: 'planned', result: 'missed' }]);
-        expect(store.days['2026-10-04']).toEqual([{ task: A, origin: 'planned' }, { task: B, origin: 'planned' }]);
-    });
-    it('keeps showing a month that could not be fetched, but neither writes nor collects it', async () => {
+    it('keeps showing a month that could not be fetched', async () => {
         repository.set('.mory/plans/2026-09.yaml', { content: YAML.stringify({ '2026-09-30': [{ task: A, origin: 'planned' }] }), etag: 'september' });
         files.entries = [{ path: '.mory/plans/2026-09.yaml' }];
         const store = usePlansStore();
         await store.loadAll();
-        const read = files.readVersion.getMockImplementation()!;
-        files.readVersion.mockImplementation(async (path: string, etag?: string) => {
-            if (path.endsWith('2026-09.yaml')) {
-                throw new Error('Network Error');
-            }
-            return read(path, etag);
-        });
+        files.readVersion.mockRejectedValueOnce(new Error('Network Error'));
         await expect(store.loadAll()).rejects.toThrow('Network Error');
         // Its file may well be unchanged, so what was last read of it is still shown.
         expect(store.plannedDays(A)).toEqual(['2026-09-30']);
-        await expect(store.planTask('2026-09-29', B)).rejects.toThrow('Network Error');
-        await expect(store.collect('2026-10-04', () => 'todo')).rejects.toThrow(/Left out 2026-09,/);
-        expect(files.writeChecked).not.toHaveBeenCalled();
     });
-    it('collects nothing when the month it would add today to does not read', async () => {
-        repository.set('.mory/plans/2026-09.yaml', { content: YAML.stringify({ '2026-09-30': [{ task: B, origin: 'planned' }] }), etag: 'september' });
-        repository.set('.mory/plans/2026-10.yaml', { content: '2026-10-01: invalid', etag: 'bad' });
-        files.entries = [{ path: '.mory/plans/2026-09.yaml' }, { path: '.mory/plans/2026-10.yaml' }];
+    it('collects as moried collects, and names the months it left out', async () => {
+        repository.set('.mory/plans/2026-08.yaml', { content: '2026-08-05: invalid', etag: 'bad' });
+        repository.set('.mory/plans/2026-09.yaml', { content: YAML.stringify({ '2026-09-30': [{ task: A, origin: 'planned' }] }), etag: 'september' });
         const store = usePlansStore();
-        await expect(store.collect('2026-10-04', () => 'todo')).rejects.toThrow('2026-10');
-        expect(files.writeChecked).not.toHaveBeenCalled();
-    });
-    it('collects past an unreadable month later than today', async () => {
-        repository.set('.mory/plans/2026-09.yaml', { content: YAML.stringify({ '2026-09-30': [{ task: B, origin: 'planned' }] }), etag: 'september' });
-        repository.set('.mory/plans/2026-12.yaml', { content: '2026-12-01: invalid', etag: 'bad' });
-        files.entries = [{ path: '.mory/plans/2026-09.yaml' }, { path: '.mory/plans/2026-12.yaml' }];
-        const store = usePlansStore();
-        await store.collect('2026-10-04', () => 'todo');
-        expect(store.days['2026-10-04']).toEqual([{ task: B, origin: 'planned' }]);
-    });
-    it('collects all past months, saves today first and counts missed days', async () => {
-        const store = usePlansStore();
-        repository.set('.mory/plans/2026-09.yaml', { content: YAML.stringify({ '2026-09-30': [{ task: A, origin: 'planned' }] }), etag: 'old' });
-        files.entries = [{ path: '.mory/plans/2026-09.yaml' }];
-        await store.collect('2026-10-04', () => 'todo');
-        expect(files.writeChecked.mock.calls.map(([path]) => path)).toEqual(['.mory/plans/2026-10.yaml', '.mory/plans/2026-09.yaml']);
-        expect(store.days['2026-09-30'][0].result).toBe('missed');
-        expect(store.days['2026-10-04']).toEqual([{ task: A, origin: 'planned' }]);
+        const collected: Record<string, MonthPlan> = {
+            '2026-09': { '2026-09-30': [{ task: A, origin: 'planned', result: 'missed' }] },
+            '2026-10': { '2026-10-04': [{ task: A, origin: 'planned' }] },
+        };
+        answered(collected, ['2026-08']);
+        await expect(store.collect('2026-10-04')).rejects.toThrow('Left out 2026-08, which could not be read, and collected undone tasks from the other months. Collect again once it reads.');
+        expect(files.changePlans.mock.calls).toEqual([[[{ kind: 'collect', today: '2026-10-04' }]]]);
+        // What was collected is drawn all the same, the month it came from with it.
+        expect(store.days['2026-09-30']).toEqual(collected['2026-09']['2026-09-30']);
+        expect(store.days['2026-10-04']).toEqual(collected['2026-10']['2026-10-04']);
         expect(store.missedCount(A)).toBe(1);
-        await store.collect('2026-10-04', () => 'todo');
-        expect(files.writeChecked).toHaveBeenCalledTimes(2);
+        answered({});
+        await store.collect('2026-10-04');
     });
 });

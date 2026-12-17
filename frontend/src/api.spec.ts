@@ -10,7 +10,7 @@ const client = vi.hoisted(() => ({
 
 vi.mock('@/axios', () => ({ getAxios: () => client }));
 
-import { addNote, deleteNote, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
+import { addNote, changePlans, deleteNote, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked } from '@/api';
 import { getTask } from '@/api/task';
 
 // A path with the characters that end a URL's path early when they are not encoded.
@@ -66,6 +66,14 @@ describe('the requests for a note', () => {
         client.post.mockResolvedValueOnce({ data: { renames: [{ from: '.tasks/a.md', to: '.tasks/b/a.md' }], commit: 'c' } });
         expect(await moveTask('.tasks/a.md', '.tasks/b.md')).toEqual([['.tasks/a.md', '.tasks/b/a.md']]);
         expect(client.post).toHaveBeenLastCalledWith('/v2/task-moves', { path: '.tasks/a.md', parent: '.tasks/b.md', dry_run: false });
+    });
+
+    it('asks for changes to the day plans together, and gives what moried wrote', async () => {
+        const changed = { commit: 'c', months: ['2026-10', '2026-11'], left_out: [] };
+        client.post.mockResolvedValueOnce({ data: changed });
+        const changes = [{ kind: 'move', from: '2026-10-31', to: '2026-11-01', task: 'a', position: 0 }] as const;
+        expect(await changePlans(changes)).toEqual(changed);
+        expect(client.post).toHaveBeenLastCalledWith('/v2/plan-changes', { changes });
     });
 
     it('deletes a note by its encoded path', async () => {
