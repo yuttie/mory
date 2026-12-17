@@ -739,11 +739,9 @@ test('saves no task while it moves', async ({ context, page }) => {
     const renamed = new Promise<void>((resolve) => {
         moving = resolve;
     });
-    await page.route(`${API_URL}notes/**`, async (route) => {
-        if (route.request().method() === 'PUT' && 'Rename' in route.request().postDataJSON()) {
-            moving();
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-        }
+    await page.route(`${API_URL}v2/task-moves`, async (route) => {
+        moving();
+        await new Promise((resolve) => setTimeout(resolve, 1000));
         await route.fallback();
     });
     let reading!: () => void;

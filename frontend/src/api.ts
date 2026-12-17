@@ -275,8 +275,18 @@ export function renameNote(oldPath: string, newPath: string) {
 // moried lays the move out, as it does for the `move_note` tool, so a move is the same whichever
 // asks. With `dryRun` nothing is moved: the answer is what would be, and a move that would be
 // refused is refused, for the reason to be said before it is asked for.
-export async function moveNote(path: string, parent: string | null, dryRun = false): Promise<[string, string][]> {
-    const response = await getAxios().post('/v2/note-moves', { path, parent, dry_run: dryRun });
+export function moveNote(path: string, parent: string | null, dryRun = false): Promise<[string, string][]> {
+    return moveInTree('/v2/note-moves', path, parent, dryRun);
+}
+
+// Moves a task under the task at `parent`, or to the top of the task tree for `null`, with its
+// subtasks, as `moveNote` moves a note: moried lays this move out too, as it does for `move_task`.
+export function moveTask(path: string, parent: string | null, dryRun = false): Promise<[string, string][]> {
+    return moveInTree('/v2/task-moves', path, parent, dryRun);
+}
+
+async function moveInTree(url: string, path: string, parent: string | null, dryRun: boolean): Promise<[string, string][]> {
+    const response = await getAxios().post(url, { path, parent, dry_run: dryRun });
     const renames = response.data.renames as { from: string; to: string }[];
     return renames.map(({ from, to }) => [from, to]);
 }

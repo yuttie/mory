@@ -86,41 +86,64 @@ pub fn plan(
         return Ok(Some(Vec::new()));
     }
 
-    let mut renames = vec![(path.to_owned(), new_path.clone())];
-    let Some(old_directory) = cover_of(path) else {
-        return Ok(Some(renames));
+    let old_directory = cover_of(path).map(str::to_owned);
+    if let Some(old_directory) = &old_directory {
+        let old_prefix = format!("{old_directory}/");
+        if parent.is_some_and(|parent| parent == path || parent.starts_with(&old_prefix)) {
+            return Err(Refused("A note cannot be moved under itself or a note under it.".to_owned()));
+        }
+    }
+    let cover = |file: &str| cover_of(file).map(str::to_owned);
+    relocate(files, path, &new_path, &cover).map(Some)
+}
+
+/// The renames that take the file at `path` to `new_path` with the files in the directory it
+/// covers, as `cover_of` says which directory a file's children are in: its own first, then one
+/// for each file there. The rule the note tree and the task tree share, each with its own
+/// `cover_of`, so a note and a task move alike.
+///
+/// What is at the paths the files go to is not looked at here: making the renames refuses a file
+/// or a directory already there, as any rename does. What is refused here is what would be made
+/// and then drawn as nobody asked: files taken from, or given to, a file they were not under.
+pub(crate) fn relocate(
+    files: &BTreeSet<String>,
+    path: &str,
+    new_path: &str,
+    cover_of: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<(String, String)>, Refused> {
+    let mut renames = vec![(path.to_owned(), new_path.to_owned())];
+    let (Some(old_directory), Some(new_directory)) = (cover_of(path), cover_of(new_path)) else {
+        return Ok(renames);
     };
     let old_prefix = format!("{old_directory}/");
-    if parent.is_some_and(|parent| parent == path || parent.starts_with(&old_prefix)) {
-        return Err(Refused("A note cannot be moved under itself or a note under it.".to_owned()));
-    }
-    let new_directory = strip_extension(&new_path).to_owned();
     let new_prefix = format!("{new_directory}/");
-    let rival_for = |directory: &str, but: &str| {
-        files.iter().find(|file| file.as_str() != but && cover_of(file) == Some(directory))
+    let rival_for = |directory: &str| {
+        files.iter().find(|file| file.as_str() != path && cover_of(file).as_deref() == Some(directory))
     };
 
     let carried: Vec<&String> = files.iter().filter(|file| file.starts_with(&old_prefix)).collect();
     if !carried.is_empty() {
-        // Two notes may cover one directory, `a.md` and `a.markdown`, and the tree draws its files
-        // under whichever its listing holds first, which is not the same in every browser. Taking
-        // them along could take them from the other note, and leaving them could leave this
-        // one's behind.
-        if let Some(rival) = rival_for(old_directory, path) {
+        // Two files may cover one directory, `a.md` and `a.markdown`, or a task's file under two
+        // names, and the tree draws its files under whichever its listing holds first, which is
+        // not the same in every browser. Taking them along could take them from the other, and
+        // leaving them could leave this one's behind.
+        if let Some(rival) = rival_for(&old_directory) {
             return Err(Refused(format!(
-                "{rival} has {old_directory} for its notes too, so which of the two the files \
-                 there are under is not known. Rename one of them first.",
+                "{rival} has {old_directory} for what is under it too, so which of the two the \
+                 files there are under is not known. Rename one of them first.",
             )));
         }
-        // Nor into a directory another note covers already, for the same reason.
-        if let Some(rival) = rival_for(&new_directory, path) {
-            return Err(Refused(format!("{rival} already has {new_directory} for its notes.")));
+        // Nor into a directory another file covers already, for the same reason.
+        if let Some(rival) = rival_for(&new_directory) {
+            return Err(Refused(format!(
+                "{rival} already has {new_directory} for what is under it.",
+            )));
         }
     }
-    // A directory already where the note's own would go: nothing would be overwritten, but the
-    // note would take the files in it for its own, and moving it back would carry them off with
-    // it. What the move itself takes away does not count: a note moved up out of a directory
-    // holding nothing but itself leaves it to the files it brings.
+    // A directory already where the file's own would go: nothing would be overwritten, but it
+    // would take the files in it for its own, and moving it back would carry them off with it.
+    // What the move itself takes away does not count: a note moved up out of a directory holding
+    // nothing but itself leaves it to the files it brings.
     let leaves = |file: &str| file == path || file.starts_with(&old_prefix);
     if files.iter().any(|file| file.starts_with(&new_prefix) && !leaves(file)) {
         return Err(Refused(format!("There is already a directory at {new_directory}.")));
@@ -129,7 +152,7 @@ pub fn plan(
     renames.extend(carried.into_iter().map(|file| {
         (file.clone(), format!("{new_directory}{}", &file[old_directory.len()..]))
     }));
-    Ok(Some(renames))
+    Ok(renames)
 }
 
 /// The message of the commit that makes `renames`: the first, which is the note moved, and below
@@ -287,7 +310,7 @@ mod tests {
         let held = files(&["a.md", "a/x.md", "c.md", "c/a.markdown"]);
         assert_eq!(
             refused(plan(&held, "a.md", Some("c.md"))),
-            "c/a.markdown already has c/a for its notes.",
+            "c/a.markdown already has c/a for what is under it.",
         );
     }
 

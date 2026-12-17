@@ -344,6 +344,8 @@ test('scrolls the tree while the task is held near its edge, to a task out of si
         `.tasks/${PROJECT}/${PHASE}/${STEP}.md`,
     ]);
     expect(repository.renames[0].to).toBe(`.tasks/${OTHER}/${PHASE}.md`);
+    // The task and its subtask in one move, which moried commits as one.
+    expect(repository.moves).toHaveLength(1);
 });
 
 test('drops the task on the row a wheel brings under the pointer', async ({ context, page }) => {

@@ -383,6 +383,33 @@ impl Mory {
     }
 
     #[tool(
+        name = "move_task",
+        description = "Move a task under another task, or to the top of the task tree, keeping \
+                       its file name, and commit it. Requires the notes:write scope.\n\nA \
+                       task's subtasks live in the directory beside its file named by its bare \
+                       UUID, so this renames the task into its new parent's directory \
+                       (`.tasks/<uuid>.md` under `.tasks/<parent-uuid>.md` becomes \
+                       `.tasks/<parent-uuid>/<uuid>.md`) and every file in its own directory \
+                       with it, in one commit: what dragging a task in the web app's tree does. \
+                       Name the task and its new parent by their paths, as list_tasks gives \
+                       them. The task keeps its UUID, so the day plans still name it. Refuses a \
+                       move under the task itself or one of its subtasks, and one that meets a \
+                       file or a directory already there; nothing is renamed then.",
+        annotations(title = "Move a task in the task tree", read_only_hint = false,
+                    destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+    )]
+    pub async fn move_task(
+        &self,
+        Parameters(args): Parameters<tools::MoveNoteArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        tools::move_task(&self.state, args).await
+    }
+
+    #[tool(
         name = "delete_note",
         description = "Delete a note and commit the deletion. Requires the notes:write \
                        scope.\n\nThe content stays in the Git history, so this is recoverable, \
@@ -778,7 +805,8 @@ under another, or back at the top level, use move_note, which takes the notes un
 - Under `.tasks/` the naming is strict, because the task tree is derived from it: a file name \
 ends with a UUIDv4, optionally after a readable prefix (`report-<uuid>.md`), and a subtask lives \
 in a directory named by its parent's bare UUID (`.tasks/<uuid>/`). A task named any other way is \
-not in the task tree.
+not in the task tree. To put a task under another, or back at the top, use move_task, which \
+takes its subtasks along.
 - A note links another file, or shows an image, by its path, as GitHub reads one: from the \
 repository's root after a leading slash (`[Draft](/ideas/draft.md)`, `![Plot](/plot.png)`), and \
 from the note's own directory without one. Never write the web app's address for a file \

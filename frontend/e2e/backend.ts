@@ -38,7 +38,7 @@ function mimeTypeOf(path: string): string {
 export interface Repository {
     writes: { path: string; content: string }[];
     renames: { from: string; to: string }[];
-    // The renames made together, as one commit: those of each move of a note.
+    // The renames made together, as one commit: those of each move of a note or a task.
     moves: { from: string; to: string }[][];
     deletes: string[];
 }
@@ -146,6 +146,40 @@ export async function mockBackend(
                 ...Array.from(files.keys())
                     .filter((name) => name.startsWith(`${withoutExtension(note)}/`))
                     .map((name) => ({ from: name, to: withoutExtension(to) + name.slice(withoutExtension(note).length) })),
+            ];
+            const taken = renames.find((rename) => files.has(rename.to));
+            if (taken !== undefined) {
+                await route.fulfill({ status: 409, body: `${taken.to} already exists`, contentType: 'text/plain' });
+                return;
+            }
+            if (dryRun !== true && renames.length > 0) {
+                for (const rename of renames) {
+                    files.set(rename.to, files.get(rename.from) as string);
+                    files.delete(rename.from);
+                }
+                repository.renames.push(...renames);
+                repository.moves.push(renames);
+                commit += 1;
+            }
+            await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
+            return;
+        }
+        // A task moved under another, or to the top, with the files in its directory, all of it or
+        // none: a stand-in for what moried lays out, as the note's above is. A task's directory is
+        // the one beside its file named by its UUID, whatever readable name the file carries.
+        if (path === '/api/v2/task-moves' && request.method() === 'POST') {
+            const { path: task, parent, dry_run: dryRun } = request.postDataJSON() as { path: string; parent: string | null; dry_run?: boolean };
+            if (!files.has(task)) {
+                await route.fulfill({ status: 404, json: {} });
+                return;
+            }
+            const directoryOf = (name: string) => `${name.slice(0, name.lastIndexOf('/'))}/${name.replace(/\.[^./]+$/, '').slice(-36)}`;
+            const to = (parent === null ? '.tasks' : directoryOf(parent)) + task.slice(task.lastIndexOf('/'));
+            const renames = to === task ? [] : [
+                { from: task, to },
+                ...Array.from(files.keys())
+                    .filter((name) => name.startsWith(`${directoryOf(task)}/`))
+                    .map((name) => ({ from: name, to: directoryOf(to) + name.slice(directoryOf(task).length) })),
             ];
             const taken = renames.find((rename) => files.has(rename.to));
             if (taken !== undefined) {
