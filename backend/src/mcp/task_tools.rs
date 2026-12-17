@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_task, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_note, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -375,7 +375,7 @@ pub async fn update_task(
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
-    write_task(state, &path, &edited, &args.message, &note.1).await
+    write_note(state, &path, &edited, &args.message, &note.1).await
 }
 
 /// Refuses a `body` for the note `text` at `path` where read_note hands over less than all of it,
@@ -993,7 +993,7 @@ pub async fn set_task_dates(
     if edited == note.0 {
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
-    write_task(state, &path, &edited, &args.message, &note.1).await
+    write_note(state, &path, &edited, &args.message, &note.1).await
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
