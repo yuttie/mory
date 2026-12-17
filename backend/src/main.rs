@@ -1375,6 +1375,11 @@ async fn put_notes_path(
             tracing::info!("Refused to write {}: {:#}", path, e);
             (StatusCode::BAD_REQUEST, e.to_string()).into_response()
         },
+        // A save or a rename that would change the task tree as only the task tools do.
+        Err(e) if e.downcast_ref::<note_moves::Refused>().is_some() => {
+            tracing::info!("Refused to write {}: {:#}", path, e);
+            (StatusCode::CONFLICT, e.to_string()).into_response()
+        },
         Err(e) => {
             tracing::error!("Failed to write {}: {:?}", path, e);
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -3872,6 +3877,9 @@ mod models {
     /// Commit one blob at `path`, replacing the file HEAD held there. A path that is a directory,
     /// or lies under a file, is refused with a `PathConflict`.
     ///
+    /// Nothing is made in the task tree, which only the task tools and the web app's new task do,
+    /// as they check what a task holds: a `note_moves::Refused` from `task_moves::saving`.
+    ///
     /// What is written is what `creation::held` makes of `content`: a note being made is given
     /// its `created_at`, and one being replaced keeps the one it has, or the save is refused with
     /// a `creation::Refused`. It is applied here, under the lock and against the blob being
@@ -3890,7 +3898,10 @@ mod models {
         check_path(path.as_bytes())?;
         let (mut index, head_commit) = head_index(repo)?;
         let content = match path_taken(&index, path.as_bytes()) {
-            None => crate::creation::held(path, content, None)?,
+            None => {
+                crate::task_moves::saving(path)?;
+                crate::creation::held(path, content, None)?
+            },
             // Anything at the path that is not a blob, such as a submodule, is no note to keep
             // the time of.
             Some(Taken::File(existing)) => match repo.find_blob(existing) {
@@ -3964,7 +3975,9 @@ mod models {
     ///
     /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
     /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
-    /// (`creation::moved`). Checked against HEAD under the lock the caller holds, as the commit is.
+    /// (`creation::moved`), and a `note_moves::Refused` for a file brought into the task tree, or
+    /// a task taken from what is under it (`task_moves::renaming`). Checked against HEAD under
+    /// the lock the caller holds, as the commit is.
     pub(crate) fn commit_rename(
         repo: &Repository,
         from: &str,
@@ -3974,6 +3987,11 @@ mod models {
         check_path(to.as_bytes())?;
         let (index, _) = head_index(repo)?;
         if let Some(entry) = find_index_entry(&index, from) {
+            let files: std::collections::BTreeSet<String> = index
+                .iter()
+                .filter_map(|entry| String::from_utf8(entry.path).ok())
+                .collect();
+            crate::task_moves::renaming(&files, from, to)?;
             if let Ok(blob) = repo.find_blob(entry.id) {
                 crate::creation::moved(from, to, blob.content())?;
             }
@@ -4220,18 +4238,25 @@ mod models {
 
     /// Write every one of `files` where nothing is, in one commit, or none of them: what several
     /// new notes made together, as a task and its subtasks are, come to. A `PathConflict` names
-    /// the first whose path is taken, by a file of HEAD or by one before it in `files`.
+    /// the first whose path is taken, by a file of HEAD or by one before it in `files`, and a
+    /// `note_moves::Refused` the first task under one that is neither (`task_moves::making`).
     pub(crate) fn commit_new_files(
         repo: &Repository,
         files: &[(String, Vec<u8>)],
         message: &str,
     ) -> Result<Oid> {
         let (mut index, head_commit) = head_index(repo)?;
+        let mut there: std::collections::BTreeSet<String> = index
+            .iter()
+            .filter_map(|entry| String::from_utf8(entry.path).ok())
+            .collect();
         for (path, content) in files {
             check_path(path.as_bytes())?;
             if let Some(taken) = path_taken(&index, path.as_bytes()) {
                 return Err(conflict(path.as_bytes(), &taken).into());
             }
+            crate::task_moves::making(&there, path)?;
+            there.insert(path.clone());
             let blob_oid = repo.blob(content).context("failed to write the blob")?;
             index
                 .add(&blob_index_entry(path.as_bytes(), blob_oid))
@@ -4352,7 +4377,8 @@ mod models {
     ///
     /// A note is held to `creation::held` as a save of a new one is: written with the time it is
     /// uploaded as its `created_at`, and refused where it carries one of its own, or frontmatter
-    /// that does not read. The rule is the note's, whatever door it came in by.
+    /// that does not read. The rule is the note's, whatever door it came in by. Nothing is made
+    /// in `.tasks/`, as a save makes nothing there (`task_moves::saving`).
     ///
     /// Paths are bytes because they come from a multipart filename, which git stores verbatim
     /// and which need not be UTF-8.
@@ -4369,6 +4395,12 @@ mod models {
             // One bad name refuses its own file, not the whole upload.
             if let Err(bad) = check_path(path) {
                 outcomes.push(Uploaded::Refused(format!("{bad}. Upload it under another name.")));
+                continue;
+            }
+            // The browser sends a base name, but a request names its file as it likes: nothing
+            // is made in the task tree by an upload either.
+            if let Err(refused) = crate::task_moves::saving(&String::from_utf8_lossy(path)) {
+                outcomes.push(Uploaded::Refused(refused.to_string()));
                 continue;
             }
             let outcome = match path_taken(&index, path) {

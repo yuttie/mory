@@ -1257,8 +1257,11 @@ pub async fn write_note(
 /// under `.tasks/` is a task, which has a shape a note written free-hand is not held to, so only
 /// `create_task`, which checks every value of one, makes it. `update_note` still replaces a task
 /// whole: it is the way to mend one the task tools refuse to edit.
+///
+/// The save would refuse it as well (`task_moves::saving`), which decides it here too. This says
+/// so before anything is read, and in a model's terms: it can pass its `path` to `create_task`.
 pub fn made_by_another_tool(path: &str) -> Option<String> {
-    path.starts_with(TASKS_DIR).then(|| format!(
+    crate::task_moves::saving(path).is_err().then(|| format!(
         "{path:?} is in the task tree, so a note there is a task. Make one with create_task, \
          which takes its title, body, tags, status, dates and the rest as arguments and checks \
          each. It names the file itself, at the top of the tree; to put the task under another, \
@@ -1521,24 +1524,6 @@ pub struct RenameNoteArgs {
     pub message: Option<String>,
 }
 
-/// Refuses a rename that gives a task another UUID within the task tree. The day plans name a task
-/// by its UUID, and its subtasks live in the directory named by it, so the renamed task would lose
-/// both; the web app never changes it.
-fn check_task_uuid_kept(from: &str, to: &str) -> Result<(), String> {
-    let uuid = |path: &str| {
-        let stem = path.strip_suffix(".md")?;
-        Some(stem.get(stem.len().checked_sub(36)?..)?.to_ascii_lowercase())
-    };
-    if crate::tasks::in_task_tree(from) && to.starts_with(crate::tasks::TASKS_DIR) && uuid(from) != uuid(to) {
-        return Err(format!(
-            "{from:?} is a task, and its UUID must stay the same: day plans name it by that UUID, \
-             and its subtasks live in the directory it names. Change only the readable prefix \
-             before it.",
-        ));
-    }
-    Ok(())
-}
-
 pub async fn rename_note(
     state: &AppState,
     args: RenameNoteArgs,
@@ -1546,16 +1531,24 @@ pub async fn rename_note(
     // The source is only checked for safety -- renaming a badly-named task into a conforming
     // name is the other way to repair a broken tree -- but it is still checked, because renaming
     // *out of* a read-only path removes it just as surely as deleting it. The destination is
-    // where content lands, so it gets the full rules.
-    let (from, to) = match (safe_path(&args.from), writable_path(&args.to)) {
+    // where content lands, so it gets the full rules: after a move into the task tree is refused,
+    // which a model told the naming there would only meet on its next call.
+    let (from, to) = match (safe_path(&args.from), safe_path(&args.to)) {
         (Ok(from), Ok(to)) => (from, to),
         (Err(message), _) | (_, Err(message)) => return Ok(tool_error(message)),
+    };
+    if let Err(refused) = crate::task_moves::entering(&from, &to) {
+        return Ok(tool_error(refused.0));
+    }
+    let to = match writable_path(&to) {
+        Ok(to) => to,
+        Err(message) => return Ok(tool_error(message)),
     };
     if from == to {
         return Ok(tool_error("The source and destination are the same path."));
     }
-    if let Err(message) = check_task_uuid_kept(&from, &to) {
-        return Ok(tool_error(message));
+    if let Err(refused) = crate::task_moves::keeping(&from, &to) {
+        return Ok(tool_error(refused.0));
     }
     if crate::find_entry_blob(state, &to).await.is_some() {
         return Ok(tool_error(format!("{to:?} already exists.")));
@@ -1579,7 +1572,9 @@ pub async fn rename_note(
             message,
         }),
         Ok(None) => Ok(tool_error(format!("No file at {from:?}, so nothing was renamed."))),
-        Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some() => {
+        Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some()
+            || e.downcast_ref::<crate::note_moves::Refused>().is_some() =>
+        {
             tracing::info!("MCP rename_note refused {} -> {}: {:#}", from, to, e);
             Ok(tool_error(e.to_string()))
         },
@@ -2153,19 +2148,6 @@ mod tests {
         assert_eq!(read, serde_json::json!({ "available_from": "2026-10-12" }));
         let read = canonical_task(&block("available_from: 2026-10-10\nstart_at: 2026-10-12\n"));
         assert_eq!(read, serde_json::json!({ "available_from": "2026-10-10" }));
-    }
-
-    #[test]
-    fn a_task_keeps_its_uuid_through_a_rename() {
-        let uuid = "4955857d-3267-4b94-83f2-538a428970d7";
-        let other = "2a997a71-0d2b-4938-b8ff-5178c28a5ad9";
-        let from = format!(".tasks/report-{uuid}.md");
-        assert!(check_task_uuid_kept(&from, &format!(".tasks/final-report-{uuid}.md")).is_ok());
-        assert!(check_task_uuid_kept(&from, &format!(".tasks/{other}/report-{}.md", uuid.to_uppercase())).is_ok());
-        assert!(check_task_uuid_kept(&from, &format!(".tasks/report-{other}.md")).unwrap_err().contains("UUID must stay"));
-        // Out of the tree is out of the plans' reach anyway, and a note entering it has no UUID to keep.
-        assert!(check_task_uuid_kept(&from, "archive/report.md").is_ok());
-        assert!(check_task_uuid_kept("ideas.md", &format!(".tasks/ideas-{other}.md")).is_ok());
     }
 
     /// update_note takes the whole file back, and read_note gives no more than the limit of one.

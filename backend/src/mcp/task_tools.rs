@@ -886,8 +886,9 @@ pub struct CreateTaskArgs {
     pub message: String,
     /// Where to put it, under `.tasks/`. Omit for `.tasks/<uuid>.md`, a task at the top of the
     /// tree; a subtask goes in the directory named by its parent's bare UUID, beside the parent's
-    /// file: `.tasks/<parent-uuid>/<uuid>.md`. A readable prefix is welcome, but the name must
-    /// still end with a UUIDv4 and `.md`. A path outside `.tasks/` is refused.
+    /// file: `.tasks/<parent-uuid>/<uuid>.md`, refused unless that parent is there. A readable
+    /// prefix is welcome, but the name must still end with a UUIDv4 and `.md`. A path outside
+    /// `.tasks/` is refused.
     #[serde(default)]
     pub path: Option<String>,
     /// Markdown to put under the heading.
@@ -1034,8 +1035,8 @@ pub enum NotCreated {
 /// task's path and the note written there, in the order asked: what `create_task` does with one,
 /// and the web app's quick add with a task and all that is under it.
 ///
-/// A task after another in `tasks` may be under it: nothing here asks that a subtask's parent
-/// exist, as nothing does of a task moved or written by hand.
+/// A task after another in `tasks` may be under it. One under a task that is neither in HEAD nor
+/// before it in `tasks` is refused, as the commit is made (`task_moves::making`).
 pub async fn create_tasks(
     state: &AppState,
     tasks: &[CreateTaskArgs],
@@ -1079,7 +1080,11 @@ pub async fn create_tasks(
             Some(taken) => NotCreated::Refused(format!("{taken}, so nothing was written.")),
             None => match error.downcast_ref::<crate::models::BadPath>() {
                 Some(bad) => NotCreated::Refused(bad.to_string()),
-                None => NotCreated::Failed(error),
+                // Under a task that is not there, deleted or moved since the listing was read.
+                None => match error.downcast_ref::<crate::note_moves::Refused>() {
+                    Some(orphaned) => NotCreated::Refused(orphaned.to_string()),
+                    None => NotCreated::Failed(error),
+                },
             },
         }),
     }

@@ -3578,6 +3578,13 @@ fn head_of(fixture: &RepoFixture) -> Oid {
         .id()
 }
 
+/// Commit `content` at `path`, where there is no file, as a task is made: a save makes nothing in
+/// the task tree (`task_moves::saving`), so a fixture puts a task there as the task tools do.
+fn add_new(fixture: &RepoFixture, path: &str, content: &[u8]) -> Oid {
+    crate::models::commit_new_files(&fixture.repo, &[(path.to_owned(), content.to_vec())], "Add")
+        .unwrap_or_else(|e| panic!("{path} should be made: {e:#}"))
+}
+
 fn message_of(fixture: &RepoFixture, commit: Oid) -> String {
     fixture
         .repo
@@ -3759,7 +3766,7 @@ fn a_deletion_leaves_a_file_that_is_not_the_version_named() {
     use crate::models::{commit_delete, commit_save, commit_task_delete, Stale};
     let fixture = write_fixture();
     let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
-    commit_save(&fixture.repo, task, b"# Task\n", "Add").unwrap();
+    add_new(&fixture, task, b"# Task\n");
     let version = |path: &str| format!("\"{}\"", crate::entry_blob(&fixture.repo, path).unwrap().0);
     let (read_note, read_task) = (version("note.md"), version(task));
 
@@ -3879,15 +3886,15 @@ fn commit_save_refuses_a_path_under_a_file_or_on_a_directory() {
 /// `W/"<oid>"` and sends that back to check its save against.
 #[test]
 fn commit_save_checked_takes_the_weak_etag_a_compressing_proxy_passes_on() {
-    use crate::models::{commit_save, commit_save_checked};
+    use crate::models::commit_save_checked;
     let fixture = write_fixture();
     let path = ".tasks/00000000-0000-4000-8000-000000000001.md";
-    commit_save(&fixture.repo, path, b"# Task\n", "Add task").unwrap();
+    add_new(&fixture, path, b"# Task\n");
     let (version, _) = crate::entry_blob(&fixture.repo, path).unwrap();
     let weak = format!("W/\"{version}\"");
 
     assert!(commit_save_checked(&fixture.repo, path, b"# Task, edited\n", "Edit task", &weak).unwrap().is_some());
-    assert!(crate::entry_blob(&fixture.repo, path).unwrap().1.ends_with(b"---\n\n# Task, edited\n"));
+    assert!(crate::entry_blob(&fixture.repo, path).unwrap().1 == b"# Task, edited\n");
 
     // Still a version: the one read before the edit is stale, weak or not, and `absent` is no
     // entity tag a proxy could have weakened.
@@ -3952,6 +3959,41 @@ fn commit_save_checked_refuses_to_create_over_a_submodule() {
     assert_eq!(head_of(&fixture), before, "HEAD must not move");
 }
 
+/// A save writes whatever it is sent, so a task it made would be one none of the checks a task is
+/// made with had read: from the web app's note editor at a typed address, a task with no `task:`
+/// block or one the task editor refuses to open. A file already there is still replaced by one,
+/// which is how a task the task tools refuse to edit is mended.
+#[test]
+fn commit_save_makes_no_file_in_the_task_tree() {
+    use crate::models::{commit_new_files, commit_save, commit_save_checked};
+    let fixture = write_fixture();
+    let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
+    commit_new_files(&fixture.repo, &[(task.to_owned(), b"# Task\n".to_vec())], "Add").unwrap();
+    let before = head_of(&fixture);
+
+    for path in [
+        ".tasks/00000002-0000-4000-8000-000000000000.md",
+        ".tasks/00000001-0000-4000-8000-000000000000/00000002-0000-4000-8000-000000000000.md",
+        ".tasks/notes.md",
+        ".tasks/00000001-0000-4000-8000-000000000000/plot.png",
+    ] {
+        for refused in [
+            commit_save(&fixture.repo, path, b"# Made\n", "Add").expect_err("a save makes nothing in the task tree"),
+            commit_save_checked(&fixture.repo, path, b"# Made\n", "Add", "absent").expect_err("nor a checked one"),
+        ] {
+            let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+            assert!(why.0.contains("create_task") && why.0.contains("New task"), "{why}");
+        }
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    let mended = commit_save(&fixture.repo, task, b"# Task\n\nMended.\n", "Mend").unwrap();
+    assert_eq!(fixture.blob_at(mended, task).as_deref(), Some("# Task\n\nMended.\n"));
+    // Beside the task tree, a save makes a file as ever.
+    let beside = commit_save(&fixture.repo, ".tasksx.md", b"# Beside\n", "Add").unwrap();
+    assert!(fixture.blob_at(beside, ".tasksx.md").is_some());
+}
+
 #[test]
 fn commit_rename_refuses_to_replace_or_remove_what_is_there() {
     let fixture = write_fixture();
@@ -4014,6 +4056,110 @@ fn commit_rename_makes_no_note_of_a_file_carrying_a_time() {
     assert_eq!(fixture.blob_at(moved, "ideas/made.md"), text);
     let moved = commit_rename(&fixture.repo, "draft.txt", "draft.yaml", "Rename").unwrap().unwrap();
     assert_eq!(fixture.blob_at(moved, "draft.yaml").as_deref(), Some(carried));
+}
+
+/// A file renamed into `.tasks/` from elsewhere would be a task none of the checks a task is made
+/// with had read, which is why `create_note` makes nothing there. Within `.tasks/`, a file named
+/// outside the convention is renamed into it: that is how such a file is mended.
+#[test]
+fn commit_rename_brings_no_file_into_the_task_tree() {
+    use crate::models::{commit_rename, commit_save};
+    let fixture = write_fixture();
+    let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
+    add_new(&fixture, task, b"# Task\n");
+    commit_save(&fixture.repo, "plot.png", b"png", "Add").unwrap();
+    add_new(&fixture, ".tasks/misnamed.md", b"# Misnamed\n");
+    let before = head_of(&fixture);
+
+    for (from, to) in [
+        ("note.md", ".tasks/00000002-0000-4000-8000-000000000000.md"),
+        ("note.md", ".tasks/notes.md"),
+        ("plot.png", ".tasks/00000001-0000-4000-8000-000000000000/plot.png"),
+    ] {
+        let refused = commit_rename(&fixture.repo, from, to, "Rename").expect_err("nothing enters the task tree by a rename");
+        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains("create_task") && why.0.contains("New task"), "{why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    let mended = commit_rename(&fixture.repo, ".tasks/misnamed.md", ".tasks/misnamed-00000003-0000-4000-8000-000000000000.md", "Rename")
+        .unwrap()
+        .unwrap();
+    assert_eq!(fixture.blob_at(mended, ".tasks/misnamed.md"), None);
+    // Out of the tree, a task with nothing under it is an ordinary note.
+    let out = commit_rename(&fixture.repo, task, "done/task.md", "Rename").unwrap().unwrap();
+    assert!(fixture.blob_at(out, "done/task.md").is_some());
+}
+
+/// A task's subtasks, and any file kept with it, are in the directory named by its UUID: a rename
+/// that takes the task from beside that directory leaves them with nothing to say what they were
+/// part of, as a deletion would. A move takes them along; a rename may change only the readable
+/// name before the UUID, where the task stands.
+#[test]
+fn commit_rename_leaves_nothing_behind_a_task() {
+    use crate::models::commit_rename;
+    let fixture = write_fixture();
+    let a = "00000001-0000-4000-8000-000000000000";
+    let b = "00000002-0000-4000-8000-000000000000";
+    let c = "00000003-0000-4000-8000-000000000000";
+    for path in [format!(".tasks/{a}.md"), format!(".tasks/{a}/{b}.md"), format!(".tasks/{b}/figure.png"), format!(".tasks/report-{b}.md"), format!(".tasks/{c}.md")] {
+        add_new(&fixture, &path, b"# Task\n");
+    }
+    let before = head_of(&fixture);
+
+    for (from, to) in [
+        // Out of the task tree.
+        format!("archive/{a}.md"),
+        // Elsewhere in it, under another task or under its own UUID in another directory.
+        format!(".tasks/{c}/{a}.md"),
+    ].into_iter().map(|to| (format!(".tasks/{a}.md"), to)).chain([
+        // A file under it, not a subtask, holds it as surely.
+        (format!(".tasks/report-{b}.md"), format!("archive/report-{b}.md")),
+    ]) {
+        let refused = commit_rename(&fixture.repo, &from, &to, "Rename").expect_err("nothing is left behind");
+        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains("move_task") && why.0.contains("Change Parent"), "{from} to {to}: {why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // Its readable name changed where it stands, the task keeps its directory.
+    let renamed = commit_rename(&fixture.repo, &format!(".tasks/{a}.md"), &format!(".tasks/plan-{a}.md"), "Rename").unwrap().unwrap();
+    assert!(fixture.blob_at(renamed, &format!(".tasks/plan-{a}.md")).is_some());
+    // A task with nothing under it goes anywhere a rename takes it.
+    commit_rename(&fixture.repo, &format!(".tasks/{c}.md"), &format!("archive/{c}.md"), "Rename").unwrap().unwrap();
+    // Nor is anything left behind where another file covers the directory too, which is how one
+    // of two files sharing a UUID is renamed away.
+    add_new(&fixture, &format!(".tasks/{b}.md"), b"# Twin\n");
+    commit_rename(&fixture.repo, &format!(".tasks/report-{b}.md"), &format!("archive/report-{b}.md"), "Rename").unwrap().unwrap();
+}
+
+/// The day plans name a task by its UUID, so one renamed to another within the tree would be on
+/// none of its days, with nothing under it as with something. `rename_note` refused it alone
+/// while the note view's rename made it.
+#[test]
+fn commit_rename_keeps_a_task_its_uuid() {
+    use crate::models::commit_rename;
+    let fixture = write_fixture();
+    let a = "00000001-0000-4000-8000-000000000000";
+    let b = "00000002-0000-4000-8000-000000000000";
+    for path in [format!(".tasks/report-{a}.md"), format!(".tasks/{b}.md")] {
+        add_new(&fixture, &path, b"# Task\n");
+    }
+    let before = head_of(&fixture);
+
+    for to in [
+        ".tasks/report-00000004-0000-4000-8000-000000000000.md".to_owned(),
+        format!(".tasks/{b}/00000004-0000-4000-8000-000000000000.md"),
+        ".tasks/report.md".to_owned(),
+    ] {
+        let refused = commit_rename(&fixture.repo, &format!(".tasks/report-{a}.md"), &to, "Rename").expect_err("a task keeps its UUID");
+        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains(&format!("ending with its UUID, {a}")), "{to}: {why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    let renamed = commit_rename(&fixture.repo, &format!(".tasks/report-{a}.md"), &format!(".tasks/{b}/plan-{a}.md"), "Rename").unwrap().unwrap();
+    assert!(fixture.blob_at(renamed, &format!(".tasks/{b}/plan-{a}.md")).is_some());
 }
 
 /// A note moved with the notes under it is one commit, on top of the HEAD it started from.
@@ -4134,9 +4280,9 @@ fn commit_move_moves_a_task_and_its_subtasks_in_one_commit() {
     let a = ".tasks/00000001-0000-4000-8000-000000000000";
     let b = "00000002-0000-4000-8000-000000000000";
     let c = "00000003-0000-4000-8000-000000000000";
-    crate::models::commit_save(&fixture.repo, &format!("{a}.md"), b"a\n", "Add").unwrap();
-    crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}.md"), b"b\n", "Add").unwrap();
-    crate::models::commit_save(&fixture.repo, &format!(".tasks/{b}/{c}.md"), b"c\n", "Add").unwrap();
+    add_new(&fixture, &format!("{a}.md"), b"a\n");
+    add_new(&fixture, &format!(".tasks/{b}.md"), b"b\n");
+    add_new(&fixture, &format!(".tasks/{b}/{c}.md"), b"c\n");
     let before = head_of(&fixture);
     // As they were saved, each with the creation time a save gives a note.
     let (task, subtask) = (fixture.blob_at(before, &format!(".tasks/{b}.md")), fixture.blob_at(before, &format!(".tasks/{b}/{c}.md")));
@@ -4345,14 +4491,59 @@ fn commit_new_files_writes_all_or_none() {
     assert_eq!(message_of(&fixture, commit), "Add two");
 }
 
+/// A subtask is made only under a task that is there, in HEAD or before it among the files made
+/// with it, as quick add makes a task and then what is under it. One made under a task deleted
+/// since, from an editor left open, would be drawn at the top of the tree with nothing to say what
+/// it was part of: what deleting a task with subtasks is refused for.
+#[test]
+fn commit_new_files_makes_a_subtask_only_under_a_task_that_is_there() {
+    use crate::models::{commit_delete, commit_new_files};
+    let fixture = write_fixture();
+    let a = "00000001-0000-4000-8000-000000000000";
+    let b = "00000002-0000-4000-8000-000000000000";
+    let c = "00000003-0000-4000-8000-000000000000";
+    let d = "00000004-0000-4000-8000-000000000000";
+    let task = |path: String| (path, b"# Task\n".to_vec());
+    let before = head_of(&fixture);
+
+    for files in [
+        vec![task(format!(".tasks/{a}/{b}.md"))],
+        // After the task it would be under, which would be made too late to hold it.
+        vec![task(format!(".tasks/{a}/{b}.md")), task(format!(".tasks/{a}.md"))],
+        // A file of that UUID elsewhere has another directory.
+        vec![task(format!(".tasks/{d}.md")), task(format!(".tasks/{d}/{a}.md")), task(format!(".tasks/{a}/{b}.md"))],
+    ] {
+        let refused = commit_new_files(&fixture.repo, &files, "Add").expect_err("there is no task to be under");
+        let why = refused.downcast_ref::<crate::note_moves::Refused>().unwrap_or_else(|| panic!("{refused:#}"));
+        assert!(why.0.contains(&format!(".tasks/{a}/")), "{why}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // Made first among them, under a readable name, and then from HEAD.
+    let made = commit_new_files(
+        &fixture.repo,
+        &[task(format!(".tasks/plan-{a}.md")), task(format!(".tasks/{a}/{b}.md")), task(format!(".tasks/{a}/{b}/{c}.md"))],
+        "Add",
+    ).unwrap();
+    assert!(fixture.blob_at(made, &format!(".tasks/{a}/{b}/{c}.md")).is_some());
+    commit_new_files(&fixture.repo, &[task(format!(".tasks/{a}/{d}.md"))], "Add").unwrap();
+
+    // Deleted since: what the web app's editor for a new subtask meets once its parent has gone.
+    commit_delete(&fixture.repo, &format!(".tasks/{a}/{d}.md"), "Delete", None).unwrap().unwrap();
+    let after = head_of(&fixture);
+    let refused = commit_new_files(&fixture.repo, &[task(format!(".tasks/{a}/{d}/x-{c}.md"))], "Add").unwrap_err();
+    assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some(), "{refused:#}");
+    assert_eq!(head_of(&fixture), after, "HEAD must not move");
+}
+
 /// A task is deleted in one commit, and not while a subtask is under it.
 #[test]
 fn commit_task_delete_refuses_a_task_with_subtasks() {
     let fixture = write_fixture();
     let a = ".tasks/00000001-0000-4000-8000-000000000000";
     let b = "00000002-0000-4000-8000-000000000000";
-    crate::models::commit_save(&fixture.repo, &format!("{a}.md"), b"a\n", "Add").unwrap();
-    crate::models::commit_save(&fixture.repo, &format!("{a}/{b}.md"), b"b\n", "Add").unwrap();
+    add_new(&fixture, &format!("{a}.md"), b"a\n");
+    add_new(&fixture, &format!("{a}/{b}.md"), b"b\n");
     let before = head_of(&fixture);
 
     let refused = crate::models::commit_task_delete(&fixture.repo, &format!("{a}.md"), "Delete", None)
@@ -4529,6 +4720,29 @@ fn commit_files_refuses_a_bad_name_alone() {
     let commit = commit.expect("one file was new, so there is a commit");
     assert_eq!(fixture.blob_at(commit, "new.png").as_deref(), Some("one"));
     assert_eq!(fixture.blob_at(commit, "note.md").as_deref(), Some("first\n"));
+}
+
+/// An upload makes no file in the task tree, as a save and a rename make none: the browser names
+/// a file by its base name, but the name is whatever the request says, and a task made of one
+/// would be a task nothing had checked.
+#[test]
+fn commit_files_makes_no_file_in_the_task_tree() {
+    use crate::models::Uploaded::{Refused, Written};
+    let fixture = write_fixture();
+
+    let files = vec![
+        (b".tasks/00000001-0000-4000-8000-000000000000.md".to_vec(), b"---\ntask:\n    status: done\n---\n# T\n".to_vec()),
+        (b".tasks/00000001-0000-4000-8000-000000000000/plot.png".to_vec(), b"png".to_vec()),
+        (b".tasksx.png".to_vec(), b"one".to_vec()),
+    ];
+    let (commit, outcomes) = crate::models::commit_files(&fixture.repo, &files, None)
+        .expect("the upload should succeed");
+
+    assert!(matches!(outcomes.as_slice(), [Refused(_), Refused(_), Written]), "{outcomes:?}");
+    assert!(outcomes[0].reason().is_some_and(|reason| reason.contains("New task")), "{outcomes:?}");
+    let commit = commit.expect("one file was new, so there is a commit");
+    assert_eq!(fixture.blob_at(commit, ".tasks/00000001-0000-4000-8000-000000000000.md"), None);
+    assert_eq!(fixture.blob_at(commit, ".tasksx.png").as_deref(), Some("one"));
 }
 
 
