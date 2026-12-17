@@ -81,7 +81,7 @@ pub struct UpdateTaskArgs {
     /// New Markdown for everything under the title, replacing all of it: read the note first,
     /// send back what should stay, and pass the `version` read_note gave. Empty removes
     /// everything under the title. The frontmatter, the title and anything above the title are
-    /// kept.
+    /// kept. Refused for a note longer than read_note returns, which cannot have been read whole.
     #[serde(default)]
     pub body: Option<String>,
     /// The task's tags, all of them: the list replaces the one it has. Empty to remove them all.
@@ -356,6 +356,9 @@ pub async fn update_task(
             "No note at {path:?}. Use list_tasks or search_notes to find one.",
         )));
     };
+    if let Err(message) = check_body_read_whole(&path, &note.0, &args) {
+        return Ok(tool_error(message));
+    }
     let made_of = |version: &str| state.content_at_version(version);
     if let Err(message) = check_version(&path, args.version.as_deref(), &args, None, (&note.1, &note.0), &made_of) {
         return Ok(tool_error(message));
@@ -373,6 +376,25 @@ pub async fn update_task(
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
     write_note(state, &path, &edited, &args.message, &note.1).await
+}
+
+/// Refuses a `body` for the note `text` at `path` where read_note hands over less than all of it,
+/// as update_note refuses to replace such a note (`check_read_whole`): a body replaces everything
+/// under the title with what was sent back of what was read, so the rest, which no model can have
+/// read, would go unseen. Naming a version does not show a note was read whole: read_note gives
+/// none for such a note, but list_tasks gives every task's, from the listing.
+fn check_body_read_whole(path: &str, text: &str, args: &UpdateTaskArgs) -> Result<(), String> {
+    let len = text.len();
+    if args.body.is_none() || !super::tools::is_cut_short(len) {
+        return Ok(());
+    }
+    Err(format!(
+        "{path:?} is {len} bytes, more than the {} KiB read_note returns, so the text under its \
+         title cannot have been read whole, and `body`, which replaces all of it, would delete the \
+         rest. Nothing was written. Change the task's other fields without `body`; for its text, \
+         use the web app.",
+        super::tools::MAX_NOTE_BYTES / 1024,
+    ))
 }
 
 /// Refuses a change of the task at `path` that names no `version`, and one made of a version other
@@ -1386,6 +1408,33 @@ mod tests {
         // Required for the rest too, as the web app names one with every change.
         assert!(check(serde_json::json!({"title": "New"})).unwrap_err().contains("`version`"));
         assert!(check(serde_json::json!({"title": "New", "version": "89ab"})).is_err());
+    }
+
+    /// read_note hands over no more than `MAX_NOTE_BYTES` of a note and no version with it, but
+    /// list_tasks gives the version of every task: a body made of what was read of a longer one
+    /// would delete the rest, unseen, whichever version it named.
+    #[test]
+    fn a_body_is_refused_for_a_note_read_note_does_not_return_whole() {
+        use super::super::tools::MAX_NOTE_BYTES;
+        let note = |len: usize| {
+            let head = "---\ntask:\n    status: {kind: todo}\n---\n\n# Long\n\n";
+            format!("{head}{}", "x".repeat(len - head.len()))
+        };
+        let args = |json: serde_json::Value| -> UpdateTaskArgs {
+            let mut args = json;
+            args["path"] = "t.md".into();
+            args["message"] = "m".into();
+            args["version"] = "0123".into();
+            serde_json::from_value(args).expect("update_task takes these")
+        };
+        let refused = check_body_read_whole("t.md", &note(MAX_NOTE_BYTES + 1), &args(serde_json::json!({"body": "x"})))
+            .unwrap_err();
+        assert!(refused.contains("cannot have been read whole"), "{refused}");
+        // What read_note returns whole, and what else a call sets of a longer note, are not held.
+        assert!(check_body_read_whole("t.md", &note(MAX_NOTE_BYTES), &args(serde_json::json!({"body": "x"}))).is_ok());
+        for json in [serde_json::json!({"status": "done"}), serde_json::json!({"title": "Shorter"})] {
+            assert!(check_body_read_whole("t.md", &note(MAX_NOTE_BYTES + 1), &args(json)).is_ok());
+        }
     }
 
     /// complete_task, cancel_task and set_task_dates name the version they were made of, and are

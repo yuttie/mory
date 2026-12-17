@@ -564,8 +564,8 @@ impl Mory {
                        this call sets is refused where it changed since, and a change since to \
                        anything else is kept. title replaces the note's first `#` heading; body \
                        replaces everything under it, whole, so read the note first, and a body \
-                       is refused where the text under the title changed since; tags replaces \
-                       the list. Changing \
+                       is refused where the text under the title changed since, or where the \
+                       note is longer than read_note returns; tags replaces the list. Changing \
                        status replaces the whole status block, so the keys the new one requires \
                        must come with it: `waiting` needs waiting_for, `blocked` needs \
                        blocked_by, `on_hold` needs hold_reason, `canceled` needs cancel_reason, \

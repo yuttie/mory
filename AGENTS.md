@@ -382,7 +382,10 @@ as the way to mend one the task tools refuse to edit, and the web app's note vie
 saves one as text for the same reason. A body replaces what was under the title when the model read it, whole, as `update_note`
 replaces a note, so `update_task` refuses one where the text under the title changed since the
 version it names, which for a body is the one `read_note` gave with the text; a change since to
-the title, or to anything else, is kept.
+the title, or to anything else, is kept. It also refuses a body for a note longer than
+`read_note` returns, as `update_note` refuses to replace one (`check_body_read_whole`): `read_note`
+gives no version for such a note, but `list_tasks` does, so a version named is no sign the note was
+read whole.
 
 A task changed in part, rather than replaced, names the version it was made of and is checked for
 what it sets rather than for the whole note: where the note has moved on, the change is made of the
