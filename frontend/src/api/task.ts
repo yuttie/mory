@@ -10,7 +10,7 @@ import { readImportance } from '@/urgency';
 
 export { UUID, Task };
 
-export async function getTask(taskPath: string, eTag?: string): Promise<[string, Task | null]> {
+export async function getTask(taskPath: string, eTag?: string): Promise<[string | undefined, Task | null]> {
     const headers: Record<string, string> = {};
     if (eTag) {
         headers['If-None-Match'] = eTag;

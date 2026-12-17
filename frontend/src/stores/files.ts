@@ -296,7 +296,9 @@ export const useFilesStore = defineStore('files', () => {
         await clearEntries();
     }
 
-    async function readVersion(path: string, etag?: string): Promise<{ content: string | null; etag: string }> {
+    // The file and the version it is at, which a write of it names; `undefined` where the answer
+    // named none, which a write must not be sent over (`ReadWithoutVersion`).
+    async function readVersion(path: string, etag?: string): Promise<{ content: string | null; etag: string | undefined }> {
         return api.getFile(path, etag);
     }
 

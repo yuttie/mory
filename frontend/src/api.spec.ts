@@ -168,6 +168,22 @@ describe('the requests for a note', () => {
         await expect(saveFileChecked('.tasks/a.md', 'text', '"v1"')).resolves.toBe('"v2"');
     });
 
+    // moried names one for every file it serves, but what stands between may drop it, and a file
+    // held as read at a version it was not would be saved over unchecked.
+    it('gives no version where the answer names none, or a blank one', async () => {
+        client.get.mockResolvedValue({ status: 200, data: '# Note\n', headers: {} });
+        expect(await getFile('notes/note.md')).toEqual({ content: '# Note\n', etag: undefined });
+        client.get.mockResolvedValue({ status: 200, data: '# Note\n', headers: { etag: '' } });
+        expect((await getFile('notes/note.md')).etag).toBeUndefined();
+        client.get.mockResolvedValue({
+            status: 200,
+            data: '---\ntask:\n    status:\n        kind: todo\n---\n\n# Step\n',
+            headers: { etag: '' },
+        });
+        const [etag, task] = await getTask('.tasks/00000000-0000-4000-8000-000000000001.md');
+        expect([etag, task?.etag]).toEqual([undefined, undefined]);
+    });
+
     it('keeps the slashes of an ordinary path', async () => {
         await getNote('research/programming-learning/codewalker.md');
         expect(client.get.mock.calls[0][0]).toBe('/notes/research/programming-learning/codewalker.md');
