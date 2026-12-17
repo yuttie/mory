@@ -216,6 +216,33 @@ test('leaves a task moved elsewhere since the board was drawn, and moves it once
     await expect(column(page, 'In progress')).toContainText('Alpha');
 });
 
+// A board drawn from a moried too old to give versions names none for a task, so a drop made once
+// a newer moried answers -- one deployed while the board was open -- names one no note has, which
+// moried refuses whether or not anything changed. The board says so as it is, and once drawn from
+// the listing taken again, which gives versions, the drop is made.
+test('says why a drop on a board drawn without versions was left, and makes it once drawn again', async ({ context, page }) => {
+    const options = { unversioned: true };
+    const repository = await mockBackend(context, { [ALPHA]: note('Alpha', ['kind: todo']) }, options);
+    await page.goto('/tasks-next/_/descendants/status');
+    await expect(task(page, 'Alpha')).toBeVisible();
+    // Once the listings the page takes as it opens are in: the board draws what they gave.
+    await page.waitForLoadState('networkidle');
+    options.unversioned = false;
+
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect(page.getByText('Could not move "Alpha" to In progress: Its status was left as it is: this was drawn from a listing too old to say which version of the task it showed')).toBeVisible();
+    expect(repository.taskChanges).toEqual([]);
+    await expect(column(page, 'To do')).toContainText('Alpha');
+
+    await startDrag(page, task(page, 'Alpha'));
+    await dropOn(page, column(page, 'In progress'));
+    await expect.poll(() => repository.taskChanges).toEqual([
+        { path: ALPHA, change: { status: { kind: 'in_progress' } } },
+    ]);
+    await expect(column(page, 'In progress')).toContainText('Alpha');
+});
+
 test('draws a dropped task in its new status before the write lands', async ({ context, page }) => {
     const repository = await openStatusView(context, page, { [ALPHA]: note('Alpha', ['kind: todo']) });
     // The write held back, as a slow network would hold it.

@@ -690,15 +690,20 @@ describe('setStatus', () => {
 
     // moried requires a version, and the view names the one it drew: a task drawn from a listing
     // too old to carry one is named so that moried refuses the change as one of a task changed
-    // since, rather than making it unchecked.
+    // since, rather than making it unchecked. Refused whether or not anything changed, which the
+    // reader is told as it is, and the listing is taken again to carry one.
     it('names a version for a task drawn without one, which moried refuses', async () => {
         const { store } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 412 } });
+        const syncs = apiMocks.getEntries.mock.calls.length;
 
-        await expect(store.setStatus(path, { kind: 'in_progress' }, undefined)).rejects.toThrow('changed elsewhere');
+        const error = await store.setStatus(path, { kind: 'in_progress' }, undefined).catch((refusal: Error) => refusal);
 
         expect(apiMocks.changeTask).toHaveBeenCalledWith(path, 'absent', { status: { kind: 'in_progress' } });
+        expect(String(error)).toContain('Its status was left as it is: this was drawn from a listing too old to say which version');
+        expect(String(error)).not.toContain('changed elsewhere');
+        expect(apiMocks.getEntries.mock.calls.length).toBeGreaterThan(syncs);
     });
 
     it('says why moried refused', async () => {
@@ -739,6 +744,16 @@ describe('setEstimate', () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'estimate must be hours and minutes, such as 3h, 90m or 1h 30m.' } });
         await expect(store.setEstimate(`.tasks/${uuid(3)}.md`, 'soon', '"drawn"')).rejects.toThrow('estimate must be');
+    });
+
+    it('names a version for a task drawn without one, and says why moried refused it', async () => {
+        const { store } = await storeWith(sample);
+        const path = `.tasks/${uuid(3)}.md`;
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 412 } });
+
+        await expect(store.setEstimate(path, '2h', undefined)).rejects.toThrow('Its estimate was left as it is: this was drawn from a listing too old');
+
+        expect(apiMocks.changeTask).toHaveBeenCalledWith(path, 'absent', { estimate: '2h' });
     });
 });
 

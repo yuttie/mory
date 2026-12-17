@@ -292,24 +292,33 @@ export const useTasksStore = defineStore('tasks', () => {
         }
     }
 
-    // A change of what a view listed, refused for what happened since the view was drawn: `what`
-    // changed since (412), or the task left the path the view drew it at (404), moved, renamed or
-    // deleted elsewhere. The listing is taken again, so the view shows it as it is, and the reader
-    // is told; after a move, a change made again names the path the task is at now.
-    async function refusedAsListed(error: unknown, what: string): Promise<unknown> {
+    // A change of what a view listed, made of `version`, refused for what happened since the view
+    // was drawn: `what` changed since (412), or the task left the path the view drew it at (404),
+    // moved, renamed or deleted elsewhere. The listing is taken again, so the view shows it as it
+    // is, and the reader is told; after a move, a change made again names the path the task is at
+    // now. A view drawn without a version is refused whatever happened since, so it says that
+    // rather than claim a change elsewhere that need not have been.
+    async function refusedAsListed(error: unknown, what: string, version: string | undefined): Promise<unknown> {
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         if (status !== 412 && status !== 404) {
             return refused(error);
         }
         await subset.refresh().catch(() => undefined);
-        return new Error(
-            status === 404
-                ? 'The task was moved, renamed or deleted elsewhere since this was drawn, so nothing '
-                    + 'was changed, and the tasks are shown as they are now.'
-                : `${what} was changed elsewhere since this was drawn, so it was left as it is, `
-                    + 'and is shown as it is now.',
-            { cause: error },
-        );
+        let why: string;
+        if (status === 404) {
+            why = 'The task was moved, renamed or deleted elsewhere since this was drawn, so nothing '
+                + 'was changed, and the tasks are shown as they are now.';
+        }
+        else if (version === undefined) {
+            why = `${what} was left as it is: this was drawn from a listing too old to say which `
+                + 'version of the task it showed, so the change could not be checked against it. It '
+                + 'is shown as it is now, for the change to be made again.';
+        }
+        else {
+            why = `${what} was changed elsewhere since this was drawn, so it was left as it is, `
+                + 'and is shown as it is now.';
+        }
+        return new Error(why, { cause: error });
     }
 
     // Change the status alone, of `version`, the one the view drew the task at (`TaskNode.version`).
@@ -319,16 +328,17 @@ export const useTasksStore = defineStore('tasks', () => {
     // a change elsewhere to anything else is no bar. Taken when the view drew the task rather than
     // when the change is sent, since the listing can be taken again in between -- whenever the
     // window comes back to the view, while a drop's fields are filled in -- and hold a change the
-    // reader has not seen. A listing too old to carry one names none, and the change is refused as
-    // one of a task changed since, as the editor's of a note read without a version is, rather than
-    // made unchecked: the listing taken again carries one. moried replaces the status and nothing
-    // else, and commits nothing for a note that already says so.
+    // reader has not seen. A listing from a moried too old to carry one gives none, and a change
+    // made once a newer one answers -- deployed while the view was open -- names a version no note
+    // has, which moried refuses as it refuses one of a task changed since, rather than make it
+    // unchecked: the reader is told why, and the listing taken again carries one. moried replaces
+    // the status and nothing else, and commits nothing for a note that already says so.
     async function setStatus(path: string, status: Status, version: string | undefined): Promise<void> {
         try {
             await files.changeTask(path, version ?? 'absent', { status: withoutBlanks(status) });
         }
         catch (error) {
-            throw await refusedAsListed(error, 'Its status');
+            throw await refusedAsListed(error, 'Its status', version);
         }
         // The note is listed before the write as after it, so its path shows nothing: the status
         // the listing gives it does. Returning before that would let a caller drawing the task in
@@ -347,7 +357,7 @@ export const useTasksStore = defineStore('tasks', () => {
             await files.changeTask(path, version ?? 'absent', { estimate });
         }
         catch (error) {
-            throw await refusedAsListed(error, 'Its estimate');
+            throw await refusedAsListed(error, 'Its estimate', version);
         }
         await subset.settle(
             path,
