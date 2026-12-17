@@ -102,6 +102,20 @@ export function childNotePath(parentPath: string, id: string): string {
     return `${stripExtension(parentPath)}/${id}.md`;
 }
 
+// The note `path` is a child of, as `notePolicy` parents it: the Markdown file covering the
+// directory it is in, the first listed where two do, as the tree takes it. `null` for a note at
+// the top level, and for one in a directory no note covers, which the tree draws under that
+// directory rather than under a note.
+export function parentNoteOf(entries: readonly ListEntry2[], path: string): string | null {
+    const cut = path.lastIndexOf('/');
+    if (cut === -1) {
+        return null;
+    }
+    const directory = path.slice(0, cut);
+    const parent = entries.find((entry) => notePolicy.coverOf(entry) === directory);
+    return parent?.path ?? null;
+}
+
 // Newest first, mixing directories and files. Ties break on the path so that the tree cannot
 // reorder itself between renders.
 export function compareByLatestDesc(a: NoteNode, b: NoteNode): number {

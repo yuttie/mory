@@ -356,6 +356,33 @@ impl Mory {
     }
 
     #[tool(
+        name = "move_note",
+        description = "Move a note under another note, or to the top level, keeping its file \
+                       name, and commit it. Requires the notes:write scope.\n\nA note's place \
+                       in the note tree is its path, so this renames the note into the directory \
+                       its new parent covers (`plan.md` under `ideas.md` becomes \
+                       `ideas/plan.md`) and every file in the directory the note itself covers \
+                       with it, in one commit: the web app's Move. Use it rather than \
+                       rename_note to change where a note is in the tree, since rename_note \
+                       moves one file and leaves the notes under it behind. Refuses a file \
+                       under `.tasks/`, `.events/` or `.mory/`, a move under the note itself, \
+                       and one that meets a file or a directory already there; nothing is \
+                       renamed then. Links to the files moved are not rewritten.",
+        annotations(title = "Move a note in the note tree", read_only_hint = false,
+                    destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+    )]
+    pub async fn move_note(
+        &self,
+        Parameters(args): Parameters<tools::MoveNoteArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        tools::move_note(&self.state, args).await
+    }
+
+    #[tool(
         name = "delete_note",
         description = "Delete a note and commit the deletion. Requires the notes:write \
                        scope.\n\nThe content stays in the Git history, so this is recoverable, \
@@ -746,7 +773,8 @@ Structure comes from the paths, not from a database:
 - `.tasks/` holds tasks, `.events/` holds calendar entries, `.mory/` holds configuration and, \
 under `.mory/plans/`, the day plans.
 - Anything else is an ordinary note, named freely. Its children are the notes in the directory \
-named as it is without `.md`: `ideas.md` is the parent of `ideas/draft.md`.
+named as it is without `.md`: `ideas.md` is the parent of `ideas/draft.md`. To put a note \
+under another, or back at the top level, use move_note, which takes the notes under it along.
 - Under `.tasks/` the naming is strict, because the task tree is derived from it: a file name \
 ends with a UUIDv4, optionally after a readable prefix (`report-<uuid>.md`), and a subtask lives \
 in a directory named by its parent's bare UUID (`.tasks/<uuid>/`). A task named any other way is \
