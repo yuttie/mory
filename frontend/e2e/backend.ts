@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
 import { CREATED_AT, held } from './creation';
 import { move, rename } from './moves';
-import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike, unreadChange, unreadCreation } from './task-changes';
+import { NEW_TASKS, NOTE_SAVE, TASK_CHANGE, TASK_DELETION, readBody } from './bodies';
+import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
 // VITE_APP_API_URL of its own: `playwright.config.ts` hands this value to the dev
@@ -92,7 +93,7 @@ export async function mockBackend(
     const contentAt = (version: string) => versions.get(version.replace(/^W\//, '').replace(/^"+|"+$/g, '').toLowerCase());
     // Whether a version a deletion or a save names is the one a file is at, as moried compares the
     // two (`models::same_version`): either may carry the weak mark a proxy compressing a file puts on
-    // its ETag, and they are otherwise the same text. `null` names none, as one left out does.
+    // its ETag, and they are otherwise the same text. A query without one names none.
     const atVersion = (version: string | null | undefined, current: string) =>
         version == null || version.replace(/^W\//, '') === etagOf(current).replace(/^W\//, '');
 
@@ -190,12 +191,12 @@ export async function mockBackend(
         // A task changed as moried changes one: only what is named, of the note as it stands where
         // what it names is as it was in the version named.
         if (path === '/api/v2/task-changes' && request.method() === 'POST') {
-            const unread = unreadChange(request.postDataJSON());
-            if (unread !== undefined) {
-                await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
+            const read = readBody(request.postDataJSON(), TASK_CHANGE);
+            if ('unread' in read) {
+                await route.fulfill({ status: 422, body: read.unread, contentType: 'text/plain' });
                 return;
             }
-            const { path: task, version, change } = request.postDataJSON() as { path: string; version: string; change: TaskBody };
+            const { path: task, version, change } = read.value as { path: string; version: string; change: TaskBody };
             const current = files.get(task);
             if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
@@ -225,12 +226,12 @@ export async function mockBackend(
         // Tasks made as moried makes them: all of them in one commit, or none where one is taken,
         // or is under a task that is neither there nor made before it among them.
         if (path === '/api/v2/tasks' && request.method() === 'POST') {
-            const unread = unreadCreation(request.postDataJSON());
-            if (unread !== undefined) {
-                await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
+            const read = readBody(request.postDataJSON(), NEW_TASKS);
+            if ('unread' in read) {
+                await route.fulfill({ status: 422, body: read.unread, contentType: 'text/plain' });
                 return;
             }
-            const { tasks } = request.postDataJSON() as { tasks: { path: string; task: TaskBody }[] };
+            const { tasks } = read.value as { tasks: { path: string; task: TaskBody }[] };
             const taken = tasks.find((task) => files.has(task.path));
             if (taken !== undefined) {
                 await route.fulfill({ status: 409, body: `"${taken.path}" already exists.`, contentType: 'text/plain' });
@@ -263,7 +264,12 @@ export async function mockBackend(
         // A task deleted as moried deletes one: not while anything is in the directory named by
         // its UUID, where its subtasks are.
         if (path === '/api/v2/task-deletions' && request.method() === 'POST') {
-            const { path: task, version } = request.postDataJSON() as { path: string; version?: string | null };
+            const read = readBody(request.postDataJSON(), TASK_DELETION);
+            if ('unread' in read) {
+                await route.fulfill({ status: 422, body: read.unread, contentType: 'text/plain' });
+                return;
+            }
+            const { path: task, version } = read.value as { path: string; version?: string };
             const current = files.get(task);
             if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
@@ -343,11 +349,17 @@ export async function mockBackend(
                 return;
             }
             if (request.method() === 'PUT') {
-                const expected = request.postDataJSON().Save.expected_etag as string | null | undefined;
+                const read = readBody(request.postDataJSON(), NOTE_SAVE);
+                if ('unread' in read) {
+                    await route.fulfill({ status: 422, body: read.unread, contentType: 'text/plain' });
+                    return;
+                }
+                const save = (read.value as { Save: { content: string; expected_etag?: string } }).Save;
+                const expected = save.expected_etag;
                 const current = files.get(notePath);
                 // Made only where there is none for `absent`, and only over the version named for
                 // any other.
-                if (expected != null && (current === undefined ? expected !== 'absent' : !atVersion(expected, current))) {
+                if (expected !== undefined && (current === undefined ? expected !== 'absent' : !atVersion(expected, current))) {
                     await route.fulfill({ status: 412, json: {} });
                     return;
                 }
@@ -361,7 +373,7 @@ export async function mockBackend(
                     });
                     return;
                 }
-                const sent = request.postDataJSON().Save.content as string;
+                const sent = save.content;
                 // As moried saves a note: given its `created_at` when it is made, and keeping it.
                 const saved = held(notePath, sent, current);
                 if ('refused' in saved) {

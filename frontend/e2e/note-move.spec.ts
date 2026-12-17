@@ -144,7 +144,7 @@ test('takes along a note added under it since the page was listed', async ({ con
     await expect(page.getByRole('navigation', { name: 'Note breadcrumbs' }).getByRole('link', { name: 'Projects' })).toBeVisible();
     // Written as from another device.
     await page.evaluate(async (url) => {
-        await fetch(url, { method: 'PUT', body: JSON.stringify({ Save: { content: '# Later\n' } }) });
+        await fetch(url, { method: 'PUT', body: JSON.stringify({ Save: { content: '# Later\n', message: 'Elsewhere' } }) });
     }, `${API_URL}notes/projects/plan/later.md`);
 
     await page.getByRole('button', { name: 'Move', exact: true }).click();
