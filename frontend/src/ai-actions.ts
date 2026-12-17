@@ -1,6 +1,7 @@
 import axios from 'axios';
 import * as TOML from 'smol-toml';
 
+import { ReadWithoutVersion } from '@/api';
 import { useFilesStore } from '@/stores/files';
 
 export interface AiAction {
@@ -175,11 +176,11 @@ function renderAiActions(actions: AiAction[]): string {
 // after a typo or a dropped connection, holds no actions, and the file written from that would hold
 // only the one being added. A key that is not an action refuses the change rather than be dropped
 // from the file by it, and the write is checked against the version read, so a change made
-// meanwhile is not put back either.
+// meanwhile is not put back either: one read without a version is not written at all.
 export async function updateAiActions(edit: (actions: AiAction[]) => AiAction[]): Promise<AiAction[]> {
     const files = useFilesStore();
     let content = '';
-    let etag = 'absent';
+    let etag: string | undefined = 'absent';
     try {
         const version = await files.readVersion(AI_ACTIONS_PATH);
         if (typeof version.content !== 'string') {
@@ -216,6 +217,9 @@ export async function updateAiActions(edit: (actions: AiAction[]) => AiAction[])
         ids.add(id);
     }
 
+    if (etag === undefined) {
+        throw new ReadWithoutVersion(AI_ACTIONS_PATH);
+    }
     try {
         await files.writeChecked(AI_ACTIONS_PATH, renderAiActions(next), etag);
     }

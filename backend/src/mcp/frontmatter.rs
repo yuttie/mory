@@ -159,9 +159,15 @@ pub fn value(text: &str) -> Option<Value> {
     }
 }
 
-/// Why an edit was refused, in words a model can act on.
+/// Why an edit was refused, in words a model can act on, and the web app's reader too: its task
+/// changes are edited here as the tools' are, and it shows a refusal as it comes.
 #[derive(Debug)]
 pub struct EditError(pub String);
+
+/// What to do with a note this module will not edit: change it as text, as whoever is told can,
+/// in the web app or through the tools, or with any editor.
+const AS_TEXT: &str = "Change it as text instead: in the note's own view in the web app, with read_note \
+                       and update_note, or by hand.";
 
 impl std::fmt::Display for EditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -205,9 +211,8 @@ pub fn check_fences(text: &str) -> Result<(), EditError> {
         }
     };
     Err(refuse(format!(
-        "this note's frontmatter {fault}, which the web app reads but these tools do not, so \
-         nothing was written. Each fence must be a line that is exactly `---`: fix the note with \
-         update_note or by hand.",
+        "this note's frontmatter {fault}, which the web app reads but an edit in place does not, so \
+         nothing was written. Each fence must be a line that is exactly `---`. {AS_TEXT}",
     )))
 }
 
@@ -215,17 +220,17 @@ pub fn check_fences(text: &str) -> Result<(), EditError> {
 pub fn apply(text: &str, changes: &[Change]) -> Result<String, EditError> {
     check_fences(text)?;
     if text.starts_with("---\r\n") {
-        return Err(refuse("CRLF frontmatter cannot be edited safely here; use read_note and update_note."));
+        return Err(refuse(format!("CRLF frontmatter cannot be edited safely in place, so nothing was written. {AS_TEXT}")));
     }
     let mut note = Note::parse(text);
     // `parse` reads a fence it sees no close to as body, and the edit would then put a second
     // block above it, turning the note's own frontmatter into text. A closing `---\r` is one
     // such close, in a note whose lines end in CRLF after its opening fence.
     if !note.had_frontmatter && text.starts_with("---\n") {
-        return Err(refuse(
+        return Err(refuse(format!(
             "this note opens its frontmatter with `---` but has no closing `---` line the editor \
-             can find, so nothing was written. Use read_note and update_note instead.",
-        ));
+             can find, so nothing was written. {AS_TEXT}",
+        )));
     }
 
     let before: Value = if note.block.trim().is_empty() {
@@ -273,7 +278,7 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, EditError> {
         serde_yaml::from_str(&edited).map_err(|e| {
             refuse(format!(
                 "editing this note's frontmatter would have made it invalid YAML ({e}); \
-                 nothing was written. Use update_note to rewrite the file instead.",
+                 nothing was written. {AS_TEXT}",
             ))
         })?
     };
@@ -283,11 +288,10 @@ pub fn apply(text: &str, changes: &[Change]) -> Result<String, EditError> {
         _ => return Err(refuse("the edited frontmatter is not a mapping")),
     };
     if actual != expected {
-        return Err(refuse(
+        return Err(refuse(format!(
             "this note's frontmatter is shaped in a way the in-place editor cannot change \
-             safely, so nothing was written. Use read_note and update_note to rewrite the file \
-             yourself.",
-        ));
+             safely, so nothing was written. {AS_TEXT}",
+        )));
     }
 
     // `had_frontmatter` deliberately keeps its original value: `render` uses it to decide
@@ -657,7 +661,7 @@ fn check_block_list(line: &str, path: &[String]) -> Result<(), EditError> {
     }
     Err(refuse(format!(
         "`{}` is written in flow style in this note, which the in-place editor will not edit \
-         an item at a time. Use read_note and update_note instead.",
+         an item at a time. {AS_TEXT}",
         path.join("."),
     )))
 }
@@ -688,7 +692,7 @@ fn apply_one(
                 if value.starts_with('{') || value.starts_with('[') {
                     return Err(refuse(format!(
                         "`{part}` is written in flow style in this note, which the in-place \
-                         editor will not edit. Use read_note and update_note instead.",
+                         editor will not edit. {AS_TEXT}",
                     )));
                 }
                 if !value.is_empty() && value != "null" && value != "~" {
@@ -833,8 +837,7 @@ fn list_items(lines: &[String], at: usize, key: &str) -> Result<Vec<(usize, usiz
         let trimmed = line.trim();
         if indent < expected || (indent == expected && trimmed != "-" && !trimmed.starts_with("- ")) {
             return Err(refuse(format!(
-                "`{key}` in this note is not a list the in-place editor can change. Use \
-                 read_note and update_note instead.",
+                "`{key}` in this note is not a list the in-place editor can change. {AS_TEXT}",
             )));
         }
         let next = block_scalar_end(lines, i).unwrap_or(i + 1);

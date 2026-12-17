@@ -358,6 +358,25 @@ mod tests {
         assert!(serde_json::from_value::<TaskBody>(serde_json::json!({"importance": "urgent"})).is_err());
     }
 
+    /// A note the in-place editor will not change is refused with what to do instead, which the
+    /// web app shows its reader as it is: the way there, beside the tools' way for a model.
+    #[test]
+    fn a_note_edited_in_place_by_no_one_is_sent_to_its_text() {
+        let estimate = body(serde_json::json!({"estimate": "1h"}));
+        for note in [
+            "---\ntask: {status: {kind: todo}}\n---\n\n# Flow\n",
+            "---\r\ntask:\r\n    status:\r\n        kind: todo\r\n---\r\n\r\n# CRLF\r\n",
+            "--- \ntask:\n    status:\n        kind: todo\n---\n\n# Fence\n",
+            "\u{feff}---\ntask:\n    status:\n        kind: todo\n---\n\n# Marked\n",
+            "---\ntask:\n    status:\n        kind: todo\n\n# Unclosed\n",
+        ] {
+            let why = estimate.applied(note).unwrap_err();
+            assert!(why.contains("note's own view in the web app"), "{note:?}: {why}");
+            assert!(why.contains("update_note"), "{note:?}: {why}");
+            assert!(!why.contains("these tools"), "{note:?}: {why}");
+        }
+    }
+
     /// Many older notes write a time without an offset, which every reader takes and no tool
     /// writes. The editor sends a status whole when any field of it changes, so such a time comes
     /// back with an edit of the note it was read from: it is kept as written, not refused for a
@@ -436,9 +455,13 @@ mod tests {
         let retitled = body(serde_json::json!({"title": "Draft"}));
         assert!(matches!(edit(path, found(), &version, &made_of, &retitled), Err(Refusal::Stale)));
         assert!(matches!(edit(path, found(), "\"0\"", &made_of, &done), Err(Refusal::Stale)));
-        // Named as it stands, a change is made whatever it sets.
-        let current = format!("W/\"{}\"", blob(&now));
-        assert!(edit(path, found(), &current, &|_| None, &retitled).is_ok());
+        // Named as it stands, however it is spelt, a change is made whatever it sets: the version
+        // is read as at every other door, rather than found the note it was made of only by the
+        // blob it names.
+        let id = blob(&now).to_string();
+        for current in [format!("W/\"{id}\""), id.clone(), id.to_ascii_uppercase(), format!(" \"{id}\" ")] {
+            assert!(edit(path, found(), &current, &|_| None, &retitled).is_ok(), "{current:?}");
+        }
     }
 
     /// The web app names a version with every change, as the task tools must name one: a change
@@ -449,6 +472,12 @@ mod tests {
         let unnamed = change(serde_json::json!({"path": ".tasks/t.md", "change": {"estimate": "1h"}}));
         assert!(unnamed.unwrap_err().to_string().contains("`version`"));
         assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": null, "change": {"estimate": "1h"}})).is_err());
+        // A blank one names none, and is refused as one left out is, rather than read as a version
+        // the note has left.
+        for blank in ["", "  ", "\"\"", "W/\"\""] {
+            let blank = change(serde_json::json!({"path": ".tasks/t.md", "version": blank, "change": {"estimate": "1h"}}));
+            assert!(blank.unwrap_err().to_string().contains("names no version"));
+        }
         assert!(change(serde_json::json!({"path": ".tasks/t.md", "version": "\"0\"", "change": {"estimate": "1h"}})).is_ok());
     }
 

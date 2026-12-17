@@ -3937,21 +3937,94 @@ fn commit_save_checked_takes_the_weak_etag_a_compressing_proxy_passes_on() {
 }
 
 /// A browser revalidates a file with the tag it was given, which behind a proxy that gzipped the
-/// file is the weak one the proxy passed on: `If-None-Match` compares weakly.
+/// file is the weak one the proxy passed on: `If-None-Match` compares weakly, and reads each tag
+/// it lists as every door reads a version.
 #[test]
 fn holds_version_compares_if_none_match_weakly() {
     use axum::http::{header, HeaderMap, HeaderValue};
     let held = |value: &str| {
         let mut headers = HeaderMap::new();
         headers.insert(header::IF_NONE_MATCH, HeaderValue::from_str(value).unwrap());
-        crate::v2::holds_version(&headers, "\"0123\"")
+        crate::v2::holds_version(&headers, "\"0abc\"")
     };
-    assert!(held("\"0123\""));
-    assert!(held("W/\"0123\""));
-    assert!(held("\"4567\", W/\"0123\""));
+    assert!(held("\"0abc\""));
+    assert!(held("W/\"0abc\""));
+    assert!(held("\"4567\", W/\"0abc\""));
+    assert!(held("0ABC"));
     assert!(!held("W/\"4567\""));
-    assert!(!held("0123"));
-    assert!(!crate::v2::holds_version(&HeaderMap::new(), "\"0123\""));
+    assert!(!held("\"\", *"));
+    assert!(!crate::v2::holds_version(&HeaderMap::new(), "\"0abc\""));
+}
+
+/// The spellings of one version a door is given: as moried's ETags spell it, weakened by a proxy,
+/// bare as a model copies the ID, in capitals, and with white space around it.
+fn spellings_of(id: &str) -> Vec<String> {
+    let upper = id.to_ascii_uppercase();
+    vec![
+        format!("\"{id}\""),
+        format!("W/\"{id}\""),
+        id.to_owned(),
+        format!("W/{id}"),
+        format!("\"{upper}\""),
+        upper.clone(),
+        format!("W/\"{upper}\""),
+        format!(" \"{id}\"\n"),
+    ]
+}
+
+/// What a version names is a blob, by the hash of its content, so every door reads one alike: a
+/// save, a deletion of a note or of a task, and what a change names the note it was made of by.
+/// moried's ETags quote the ID and a proxy weakens them, and a model copies the ID bare or in
+/// capitals; spelt any of these ways, a version names its blob, where a save or a deletion refused
+/// some as stale and a change took them. A blank one names none: a save or a deletion is refused,
+/// rather than made unchecked as one naming no version is.
+#[test]
+fn every_door_reads_a_version_however_it_is_spelt() {
+    use crate::models::{commit_delete, commit_save_checked, commit_task_delete, content_named, same_version, version_named, Stale};
+    let fixture = write_fixture();
+    let id = |path: &str| crate::entry_blob(&fixture.repo, path).unwrap().0.to_string();
+    let quoted = |path: &str| format!("\"{}\"", id(path));
+
+    for given in spellings_of("ce013625030ba8dba906f756967f9e9ca394464a") {
+        assert_eq!(version_named(&given).as_deref(), Some("\"ce013625030ba8dba906f756967f9e9ca394464a\""), "{given:?}");
+    }
+    for blank in ["", " \n", "\"\"", "W/\"\""] {
+        assert_eq!(version_named(blank), None, "{blank:?}");
+        assert!(!same_version(blank, blank), "{blank:?}");
+    }
+
+    // The `k`th spelling of each version, as each save leaves another.
+    for k in 0..spellings_of("").len() {
+        let given = &spellings_of(&id("note.md"))[k];
+        let saved = format!("saved {k}\n");
+        assert!(commit_save_checked(&fixture.repo, "note.md", saved.as_bytes(), "Save", given).unwrap().is_some(), "{given:?}");
+        assert_eq!(content_named(&fixture.repo, &quoted("note.md")), Some(saved.into_bytes()));
+
+        let note = format!("delete-{k}.md");
+        add_new(&fixture, &note, format!("note {k}\n").as_bytes());
+        let given = &spellings_of(&id(&note))[k];
+        assert_eq!(content_named(&fixture.repo, given), Some(format!("note {k}\n").into_bytes()), "{given:?}");
+        assert!(commit_delete(&fixture.repo, &note, "Delete", Some(given)).unwrap().is_some(), "{given:?}");
+
+        let task = format!(".tasks/0000000{k}-0000-4000-8000-000000000000.md");
+        add_new(&fixture, &task, format!("# Task {k}\n").as_bytes());
+        let given = &spellings_of(&id(&task))[k];
+        assert!(commit_task_delete(&fixture.repo, &task, "Delete", Some(given)).unwrap().is_some(), "{given:?}");
+    }
+
+    // A blank version, `absent` and another blob's version name no version the file is at.
+    add_new(&fixture, ".tasks/00000009-0000-4000-8000-000000000000.md", b"# Task\n");
+    let before = head_of(&fixture);
+    for given in ["", "  ", "absent", &quoted("dir/other.md")] {
+        assert!(commit_save_checked(&fixture.repo, "note.md", b"stale\n", "Save", given).unwrap().is_none(), "{given:?}");
+        let refused = commit_delete(&fixture.repo, "note.md", "Delete", Some(given)).unwrap_err();
+        assert!(refused.downcast_ref::<Stale>().is_some(), "{given:?}: {refused:#}");
+        let refused = commit_task_delete(&fixture.repo, ".tasks/00000009-0000-4000-8000-000000000000.md", "Delete", Some(given)).unwrap_err();
+        assert!(refused.downcast_ref::<Stale>().is_some(), "{given:?}: {refused:#}");
+    }
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+    assert_eq!(content_named(&fixture.repo, ""), None);
+    assert_eq!(content_named(&fixture.repo, "absent"), None);
 }
 
 /// `absent` used to pass here: HEAD has nothing at `note.md/draft.md`, only a file above it.

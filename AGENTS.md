@@ -235,11 +235,21 @@ whole file, with what a model read some turns ago, so it asks for the `version` 
 with that -- the blob's ID -- and is refused, through the same checked save, where the note is no
 longer at it; `create_note` and `update_note` answer with the version they left. The web app's
 note view saves the same way, over the version it read (`files.writeNote`), and asks its reader
-only once moried has refused. A deletion names the version as well, where whoever asks has read
+only once moried has refused. Nothing the web app read without its version -- an answer that
+carried no ETag, which moried always sends but what stands between may drop -- is written
+unchecked, as a save naming no version would be, and a reader refused one is told why: the note
+view compares such a note with what is there before saving over the version that finds, as it
+does once refused, the settings refuse to save over such a file (`ReadWithoutVersion`), and the
+task editor names `absent` for such a task, which moried refuses. A deletion names the version as well, where whoever asks has read
 the file -- `delete_note` and `delete_task` given the `version` `read_note` gave, the task editor
 with the task it shows, the settings with the prompt they hold -- and `commit_delete` and
 `commit_task_delete` leave a file at another version (`models::Stale`, a 412); a deletion from a
-listing, as the Files view makes one, names none and removes what is there. `update_note` also refuses a file `read_note` does
+listing, as the Files view makes one, names none and removes what is there. Every door that reads
+a version, the tools', the web API's and `If-None-Match`, reads it one way
+(`models::version_named`): a version names its blob however it is spelt, quoted or bare, marked
+weak by a proxy or not, in either case. A blank one names none: a door that needs one refuses it as
+one left out, and a save or a deletion as a version the file is not at, rather than make it
+unchecked. `update_note` also refuses a file `read_note` does
 not return whole -- one longer than it returns (`MAX_NOTE_BYTES`), an image, or text not in UTF-8:
 a model cannot have read that one whole, so what it sent back would delete the rest. It and
 `create_note` also refuse a `.mory/calendars.yaml` holding a value moried or the web app leaves
@@ -283,7 +293,9 @@ listing reads after a byte-order mark, or behind a fence with white space after 
 (`frontmatter::check_fences`): an edit would put a second block above it and turn the note's own
 keys into text. YAML's `...` closes nothing, as the listing takes no such line for a fence. Neither
 spelling is taught to the editor, which would only spread it; the refusal says to fix the note
-with `update_note` or by hand.
+as text, as every refusal of this editor says what to do instead. The web app's task changes are
+edited here too and show a refusal as it comes, so each names the way there -- the note's own view
+-- beside `update_note` and a hand edit (`frontmatter::AS_TEXT`).
 
 A path under `.tasks/` must keep the UUIDv4 naming the web app derives the task tree from
 (`taskUuidOf` in `frontend/src/task-forest.ts`), which leaves a task named otherwise out of it,
@@ -399,16 +411,16 @@ neither undone nor in the way, and one to what the change sets is not undone uns
 of the note it read, and a board's or the Plan view's, of the version the listing gave a task when
 the view drew it (`TaskNode.version`), as they change what they list rather than a note they read,
 and the listing may be taken again before a change is sent. Every change names one:
-`POST /v2/task-changes` reads none without it, and the tools refuse one that names none, since a
-change made of whatever the note holds by the time it arrives would undo, unseen, what was changed
-there since its reader looked. A model names the version `read_note` gave, or the one `list_tasks`
-gives each task from the same listing for a change made of what it listed; a view drawn from a
-listing too old to carry one names one no note has, and its change is refused as made of a note
-that changed. A change the note already says all of writes nothing and says so, whatever version
-it names, so a call or a save made again after its answer was lost is not told the task changed
-since. Each answers with the version it left, the web app's (`task_changes::Written`) and the task
-tools' alike, for the next change of the task to name. A deletion still names the whole file, as
-does `update_note`.
+`POST /v2/task-changes` reads none without it or with a blank one, and the tools refuse one that
+names none, since a change made of whatever the note holds by the time it arrives would undo,
+unseen, what was changed there since its reader looked. A model names the version `read_note`
+gave, or the one `list_tasks` gives each task from the same listing for a change made of what it
+listed; a view drawn from a listing too old to carry one names one no note has, and its change is
+refused as made of a note that changed. A change the note already says all of writes nothing and
+says so, whatever version it names, so a call or a save made again after its answer was lost is
+not told the task changed since. Each answers with the version it left, the web app's
+(`task_changes::Written`) and the task tools' alike, for the next change of the task to name. A
+deletion still names the whole file, as does `update_note`.
 
 An event changed through the event tools names the version it was made of too, as the web app's
 editor names the version it read with every save, and is checked for the event rather than for the

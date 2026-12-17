@@ -315,7 +315,8 @@ export interface TaskWritten {
 // in place. `version` is the note the change was made of, which moried requires, and it answers
 // 412 where what the change sets has moved on since, or where it holds no such version, as for
 // `absent`. 404 says there is no note at `path`, and 409 why a change was refused. `commit` is
-// null for a task that already said all of it.
+// null for a task that already said all of it, which passes whatever version it names: a change
+// sent again, its answer lost, finds itself there.
 export async function changeTask(
     path: string,
     version: string,
@@ -345,13 +346,29 @@ export async function changePlans(changes: readonly PlanChange[]): Promise<Plans
 // A file's version as moried names it: its ETag, without the weak mark a proxy compressing the file
 // on its way puts on it, as nginx does whenever it gzips one. The browser's cache, revalidating a
 // file, can pass on moried's own tag instead, and one version must not read as two.
-export function versionOf(etag: string): string;
-export function versionOf(etag: string | undefined): string | undefined;
-export function versionOf(etag: string | undefined): string | undefined {
-    return etag?.replace(/^W\//, '');
+//
+// None where the answer carries no ETag, or a blank one. moried names one for every file it serves
+// and writes, but what stands between can drop it, and axios types a header as anything: a version
+// typed as always there let a file read without one be saved over unchecked.
+export function versionOf(etag: unknown): string | undefined {
+    const version = typeof etag === 'string' ? etag.replace(/^W\//, '') : '';
+    return version === '' ? undefined : version;
 }
 
-export async function getFile(path: string, etag?: string): Promise<{ content: string | null; etag: string }> {
+// A save refused before it was sent, of a file read without the version it was at. Sent without
+// one, moried would write it whatever the file holds now, and sent as `absent`, would make it again
+// where it was deleted since; so nothing is sent, and the reader is told why rather than that the
+// file changed elsewhere, which need not be so. A first save of a file there was none of is not
+// one: moried answers a read of no file with 404, which is read as `absent`.
+export class ReadWithoutVersion extends Error {
+    constructor(path: string) {
+        super(`${path} was read without the version it was at, so this save could not be checked against it and was not made.`);
+    }
+}
+
+// The file's text, `null` for a 304, and the version it is at, `undefined` where the answer named
+// none. There being no file rejects with 404.
+export async function getFile(path: string, etag?: string): Promise<{ content: string | null; etag: string | undefined }> {
     const response = await getAxios().get(`/v2/files/${encodePath(path)}`, {
         headers: etag ? { 'If-None-Match': etag } : {},
         // Axios otherwise parses a body that happens to be JSON, so a plan file of `{}`, which is
@@ -362,7 +379,7 @@ export async function getFile(path: string, etag?: string): Promise<{ content: s
     return { content: response.status === 304 ? null : response.data, etag: versionOf(response.headers.etag) };
 }
 
-// Resolves to the ETag of what it wrote, which moried sends.
+// Resolves to the ETag of what it wrote, which moried sends, or `undefined` where none came back.
 export async function saveFileChecked(path: string, content: string, expectedETag: string): Promise<string | undefined> {
     const response = await getAxios().put(`/notes/${encodePath(path)}`, { Save: { content, message: `Update ${path}`, expected_etag: expectedETag } });
     return versionOf(response.headers?.etag);
@@ -526,7 +543,7 @@ export interface TaskData {
     groups: { name: string, filter: string }[];
 }
 
-export async function getTaskData(eTag?: string): Promise<[string, TaskData | null]> {
+export async function getTaskData(eTag?: string): Promise<[string | undefined, TaskData | null]> {
     const headers: Record<string, string> = {};
     if (eTag) {
         headers['If-None-Match'] = eTag;

@@ -454,7 +454,7 @@ import type { DefinedError } from 'ajv';
 import AppBarContent from '@/components/AppBarContent.vue';
 import EditableViewer from '@/components/EditableViewer.vue';
 import NoteParentDialog from '@/components/NoteParentDialog.vue';
-import { refusalOf, renameNote } from '@/api';
+import { ReadWithoutVersion, refusalOf, renameNote } from '@/api';
 import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboard';
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
@@ -488,10 +488,11 @@ const upstreamState = ref('same');
 // The version of the note that `initialText` is: the one read, or the one last saved. A save
 // replaces that version and no other, and moried checks it as it writes, so what was saved
 // elsewhere meanwhile -- on another device, through MCP -- is never written over unasked.
-let baseVersion = 'absent';
+// `undefined` where moried named none, which nothing could check a save against.
+let baseVersion: string | undefined = 'absent';
 // The version upstream held when it was last compared, which a save the reader confirms replaces:
-// what they were told of, and nothing newer still.
-let upstreamVersion = 'absent';
+// what they were told of, and nothing newer still. `undefined` where it was read without one.
+let upstreamVersion: string | undefined = 'absent';
 const showUpstreamState = ref(false);
 const rendered = ref({ metadata: null as null | any, content: '' });
 const defaultLockScroll = useConfigValue('lock-scroll', false);
@@ -1295,8 +1296,10 @@ function saveIfNeeded() {
 }
 
 // Saves the text over the version `expected` names, or over no note for `absent`, and over nothing
-// else: moried refuses where the note is at another version, and the reader is then asked.
-function save(expected: string): void {
+// else: moried refuses where the note is at another version, and the reader is then asked. Without
+// a version nothing is sent, as moried would write it whatever the note holds now: the note there
+// is compared first, as for a save refused, and saved over only at the version that finds.
+function save(expected: string | undefined): void {
     isSaving.value = true;
     const path = notePath.value;
     const content = text.value;
@@ -1304,7 +1307,10 @@ function save(expected: string): void {
     // whatever this save then comes to is of a note the view no longer holds, and its text, version
     // and address are not that note's to take.
     const read = latestRead;
-    void files.writeNote(path, content, expected).then((written) => {
+    const writing = expected === undefined
+        ? Promise.reject(new ReadWithoutVersion(path))
+        : files.writeNote(path, content, expected);
+    void writing.then((written) => {
         if (read !== latestRead) {
             return;
         }
@@ -1315,9 +1321,9 @@ function save(expected: string): void {
             text.value = written.content;
         }
         initialText.value = written.content;
-        // moried says which version it left. One that did not would be a save that the next
-        // could not be checked against, so that one is refused and the reader asked.
-        baseVersion = written.version ?? '';
+        // moried says which version it left. Where it did not, the next save has nothing to be
+        // checked against, and compares the note first.
+        baseVersion = written.version;
         noteHasUpstream.value = true;
         if (Object.hasOwn(route.query, 'mode')) {
             const newQuery = { ...route.query };
@@ -1342,17 +1348,23 @@ function save(expected: string): void {
                 focusOrBlurEditor();
             });
         }
-        else if (failure.response?.status === 412) {
-            // Not at the version this text was read as: changed, deleted, or made meanwhile where
-            // there was none. Nothing was written, and whether to write over it is the reader's
-            // to say, knowing which.
+        else if (failure instanceof ReadWithoutVersion || failure.response?.status === 412) {
+            // Not at the version this text was read as -- changed, deleted, or made meanwhile where
+            // there was none -- or read without one. Nothing was written, and whether to write over
+            // it is the reader's to say, knowing which.
             const state = await checkUpstreamState();
             if (read !== latestRead) {
                 return;
             }
-            if (state === 'same' && upstreamVersion !== expected) {
-                // The same text all the same, as a note made elsewhere with what this one holds:
-                // nothing there to lose.
+            if (upstreamVersion === undefined) {
+                // Read again without its version too: still nothing a save could be checked
+                // against, so the reader is told so rather than that the note changed elsewhere.
+                error.value = true;
+                errorText.value = String(new ReadWithoutVersion(path));
+            }
+            else if (state === 'same' && upstreamVersion !== expected) {
+                // The same text all the same, as a note made elsewhere with what this one holds, or
+                // one read without its version and unchanged since: nothing there to lose.
                 save(upstreamVersion);
             }
             else {

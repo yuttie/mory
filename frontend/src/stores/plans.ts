@@ -46,7 +46,14 @@ export const usePlansStore = defineStore('plans', () => {
                     etags.delete(month);
                     throw error;
                 }
-                etags.set(month, version.etag);
+                // Only named to moried for it to say the month is unchanged: the plans are
+                // changed by asking moried, never written over a month read here.
+                if (version.etag === undefined) {
+                    etags.delete(month);
+                }
+                else {
+                    etags.set(month, version.etag);
+                }
             }
             delete errors.value[month];
             readCommits.set(month, commit);

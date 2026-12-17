@@ -30,7 +30,7 @@ async function elsewhere(page: Page, content: string | null): Promise<void> {
     await page.evaluate(async ([url, content]) => {
         await fetch(url as string, content === null
             ? { method: 'DELETE' }
-            : { method: 'PUT', body: JSON.stringify({ Save: { content } }) });
+            : { method: 'PUT', body: JSON.stringify({ Save: { content, message: 'Elsewhere' } }) });
     }, [URL, content]);
 }
 

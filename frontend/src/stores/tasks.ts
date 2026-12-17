@@ -235,10 +235,11 @@ export const useTasksStore = defineStore('tasks', () => {
         // the note can move on while it is -- completed through MCP, its dates set on another
         // device -- and moried makes the change of the note as it stands only where what it changes
         // is as it was read: a change elsewhere to anything else stays, and one to what it changes
-        // is not undone unannounced. A note read without a version is refused as one that changed,
-        // rather than changed unchecked. A task not read from a note is a new one, made only where
-        // there is none: a read that failed leaves the editor holding no task, and offering to
-        // create one over the note it could not read.
+        // is not undone unannounced. A note read without a version names one no note has, and is
+        // refused whatever happened since rather than changed unchecked, its reader told so, unless
+        // the note already says all the save changes, which writes nothing. A task not read from a
+        // note is a new one, made only where there is none: a read that failed leaves the editor
+        // holding no task, and offering to create one over the note it could not read.
         try {
             if (task.source === undefined) {
                 const created = await files.createTasks([{ path, task: changeOf(undefined, task) }]);
@@ -251,6 +252,16 @@ export const useTasksStore = defineStore('tasks', () => {
             }
         }
         catch (error) {
+            // Refused whatever happened since, so it says that rather than claim a change elsewhere
+            // that need not have been, as a view drawn without a version does (`refusedAsListed`).
+            if (axios.isAxiosError(error) && error.response?.status === 412 && task.source !== undefined && task.etag === undefined) {
+                throw new Error(
+                    'The task was opened without the version it was read at, so this save could not '
+                        + 'be checked against it and was not made. Copy anything you want to keep, '
+                        + 'then close it and open it again.',
+                    { cause: error },
+                );
+            }
             if (axios.isAxiosError(error) && error.response?.status === 412) {
                 throw new Error(
                     'What this changes was changed elsewhere too since the task was opened. Copy '
@@ -306,8 +317,9 @@ export const useTasksStore = defineStore('tasks', () => {
     // was drawn: `what` changed since (412), or the task left the path the view drew it at (404),
     // moved, renamed or deleted elsewhere. The listing is taken again, so the view shows it as it
     // is, and the reader is told; after a move, a change made again names the path the task is at
-    // now. A view drawn without a version is refused whatever happened since, so it says that
-    // rather than claim a change elsewhere that need not have been.
+    // now. A view drawn without a version is refused whatever happened since, short of the note
+    // already saying all the change does, so it says that rather than claim a change elsewhere
+    // that need not have been.
     async function refusedAsListed(error: unknown, what: string, version: string | undefined): Promise<unknown> {
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         if (status !== 412 && status !== 404) {
@@ -384,13 +396,24 @@ export const useTasksStore = defineStore('tasks', () => {
     // any move is done, as a move still under way may be about to change the task's path.
     //
     // With a `version`, as the editor has of the task it shows, only that version is deleted: one
-    // saved since holds a change its reader has not seen. A deletion from a list names none.
+    // saved since holds a change its reader has not seen. The editor names `absent` for a task read
+    // without one, which moried refuses whatever happened since. A deletion from a list names none.
     async function remove(path: string, version?: string): Promise<boolean> {
         await renaming;
         try {
             await files.removeTask(path, version);
         }
         catch (error) {
+            // Refused whatever happened since, so it says that rather than claim a change elsewhere
+            // that need not have been, as a save of such a task does.
+            if (axios.isAxiosError(error) && error.response?.status === 412 && version === 'absent') {
+                throw new Error(
+                    'The task was opened without the version it was read at, so this deletion could '
+                        + 'not be checked against it and was not made. Close it and open it again, and '
+                        + 'delete it then if it should still go.',
+                    { cause: error },
+                );
+            }
             if (axios.isAxiosError(error) && error.response?.status === 412) {
                 throw new Error('The task changed elsewhere since it was opened. Open it again, and delete it then if it should still go.', { cause: error });
             }
