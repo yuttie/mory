@@ -55,8 +55,8 @@ test('day entries share task context while effort controls remain independent of
         [`.tasks/${A}.md`]: note('Project', '    deadline: 2026-10-24\n    lead_time: 30d\n'),
         [`.tasks/${A}/${B}.md`]: note('Write report', '    available_from: 2026-10-04\n    due_by: 2026-10-04 10:00:00+09:00\n    deadline: 2026-10-24\n    lead_time: 30d\ntags: [work]\n'),
         [`.tasks/${A}/${C}.md`]: note('Finished', '').replace('kind: todo', 'kind: done'),
-        '.mory/plans/2026-09.yaml': ['01', '02', '03'].map((day) => `2026-09-${day}:\n    - task: ${B}\n      origin: planned\n      result: missed\n`).join(''),
-        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n      origin: planned\n    - task: ${B}\n      origin: planned\n`,
+        '.mory/plans/2026-09.yaml': ['01', '02', '03'].map((day) => `2026-09-${day}:\n    - task: ${B}\n      result: missed\n`).join(''),
+        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n    - task: ${B}\n`,
     });
     await page.goto('/tasks-next/_/descendants/schedule');
     const today = page.locator('.day.today');
@@ -91,7 +91,7 @@ test('unused day-entry space supports new tabs and keyboard navigation', async (
     await page.clock.setFixedTime(new Date('2026-10-04T03:00:00Z'));
     await mockBackend(context, {
         [`.tasks/${A}.md`]: note('Task link', ''),
-        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n      origin: planned\n`,
+        '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${A}\n`,
     });
     await page.goto('/tasks-next/_/descendants/schedule');
     const entry = page.locator('.day.today .planned-entry');

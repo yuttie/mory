@@ -6,13 +6,12 @@ import YAML from 'yaml';
 
 interface Entry {
     task: string;
-    origin: 'planned' | 'interruption';
     result?: 'worked' | 'missed';
 }
 type Month = Record<string, Entry[]>;
 
 export type Change =
-    | { kind: 'plan'; date: string; task: string; origin: Entry['origin']; position?: number }
+    | { kind: 'plan'; date: string; task: string; result?: Entry['result']; position?: number }
     | { kind: 'record'; date: string; task: string; result?: Entry['result'] }
     | { kind: 'unplan'; date: string; task: string }
     | { kind: 'move'; from: string; to: string; task: string; position?: number }
@@ -28,7 +27,7 @@ const monthOf = (path: string) => /^\.mory\/plans\/([0-9]{4}-(?:0[1-9]|1[0-2]))\
 function written(plan: Month): string {
     const ordered: Month = {};
     for (const date of Object.keys(plan).sort()) {
-        ordered[date] = plan[date].map(({ task, origin, result }) => ({ task, origin, ...(result !== undefined ? { result } : {}) }));
+        ordered[date] = plan[date].map(({ task, result }) => ({ task, ...(result !== undefined ? { result } : {}) }));
     }
     return YAML.stringify(ordered, { indent: 4 });
 }
@@ -39,6 +38,18 @@ function read(text: string | undefined): Month | Error {
     const value: unknown = text === undefined ? {} : YAML.parse(text) ?? {};
     if (value === null || typeof value !== 'object' || Object.values(value).some((entries) => !Array.isArray(entries))) {
         return new Error('invalid plan');
+    }
+    // An entry holds its task and its result alone, as `plans::Entry` takes one, so a month still
+    // holding the `origin` entries once kept is refused whole: written without it, as the rest of
+    // this would write it, the month would be migrated by a change moried refuses.
+    for (const entry of Object.values(value).flat() as unknown[]) {
+        if (entry === null || typeof entry !== 'object') {
+            return new Error('invalid plan entry');
+        }
+        const unknown = Object.keys(entry).find((key) => key !== 'task' && key !== 'result');
+        if (unknown !== undefined) {
+            return new Error(`unknown field \`${unknown}\`, expected \`task\` or \`result\``);
+        }
     }
     return value as Month;
 }
@@ -68,16 +79,15 @@ export function changePlans(
         if (change.kind === 'plan') {
             const entry = entryOf(change.date, change.task);
             if (entry !== undefined) {
-                if (change.origin === 'interruption') {
-                    entry.result = 'worked';
+                if (change.result !== undefined) {
+                    entry.result = change.result;
                 }
                 continue;
             }
             const entries = month(change.date)[change.date] ??= [];
             entries.splice(change.position ?? entries.length, 0, {
                 task: change.task,
-                origin: change.origin,
-                ...(change.origin === 'interruption' ? { result: 'worked' as const } : {}),
+                ...(change.result !== undefined ? { result: change.result } : {}),
             });
         }
         else if (change.kind === 'record') {
@@ -141,7 +151,7 @@ export function changePlans(
             for (const task of undone) {
                 const entries = today[change.today] ??= [];
                 if (!entries.some((entry) => entry.task === task)) {
-                    entries.push({ task, origin: 'planned' });
+                    entries.push({ task });
                 }
             }
         }
