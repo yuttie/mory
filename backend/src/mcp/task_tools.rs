@@ -803,9 +803,10 @@ pub struct SetTaskDatesArgs {
     pub path: String,
     /// The commit message.
     pub message: String,
-    /// The `version` read_note or list_tasks gave for the task: a task where a date or the alarms
-    /// this call sets or clears changed since, in the web app or by another tool, is left as it
-    /// is rather than losing that change. A change since to anything else is kept.
+    /// The `version` read_note or list_tasks gave for the task: a task where a date this call sets
+    /// or clears changed since, or any of its alarms where the call sets or clears some, in the
+    /// web app or by another tool, is left as it is rather than losing that change. A change since
+    /// to anything else is kept.
     #[schemars(required)]
     pub version: Option<String>,
     /// When work on it starts.

@@ -646,9 +646,9 @@ impl Mory {
                        on, and list_events under `task_dates`. \
                        `due_by_alarms` and `deadline_alarms` say when each rings, as offsets \
                        (`-1h`) or times on its day (`09:00`, `-1d 18:00`). It needs the \
-                       `version` read_note or list_tasks gave for the task: one where a date or \
-                       alarms this call sets or clears changed since is left as it is, and the \
-                       change refused.",
+                       `version` read_note or list_tasks gave for the task: one where a date this \
+                       call sets or clears changed since, or any of its alarms where the call \
+                       sets or clears some, is left as it is, and the change refused.",
         annotations(title = "Set a task's dates", read_only_hint = false,
                     destructive_hint = true, idempotent_hint = true, open_world_hint = false)
     )]
