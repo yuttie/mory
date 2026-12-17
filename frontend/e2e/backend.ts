@@ -2,6 +2,7 @@ import type { BrowserContext } from '@playwright/test';
 import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
+import { type TaskBody, changed as changedTask, composed as composedTask, unreadChange, unreadCreation } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
 // VITE_APP_API_URL of its own: `playwright.config.ts` hands this value to the dev
@@ -37,7 +38,12 @@ function mimeTypeOf(path: string): string {
 }
 
 export interface Repository {
+    // Every note written, whole: by a save of a file, and by a task made or changed, as the
+    // stand-in for moried left it.
     writes: { path: string; content: string }[];
+    // What the task views asked moried to change, and to make, each request's tasks together.
+    taskChanges: { path: string; change: TaskBody }[];
+    taskCreations: { path: string; task: TaskBody }[][];
     renames: { from: string; to: string }[];
     // The renames made together, as one commit: those of each move of a note or a task.
     moves: { from: string; to: string }[][];
@@ -64,7 +70,7 @@ export async function mockBackend(
     options: MockOptions = {},
 ): Promise<Repository> {
     const files = new Map(Object.entries(notes));
-    const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], deletes: [] };
+    const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], taskChanges: [], taskCreations: [], deletes: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
     const etagOf = (content: string) => `"${createHash('sha1').update(content).digest('hex')}"`;
@@ -199,6 +205,61 @@ export async function mockBackend(
                 commit += 1;
             }
             await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
+            return;
+        }
+        // A task changed as moried changes one: only what is named, of the version named.
+        if (path === '/api/v2/task-changes' && request.method() === 'POST') {
+            const unread = unreadChange(request.postDataJSON());
+            if (unread !== undefined) {
+                await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
+                return;
+            }
+            const { path: task, version, change } = request.postDataJSON() as { path: string; version?: string; change: TaskBody };
+            const current = files.get(task);
+            if (current === undefined) {
+                await route.fulfill({ status: 404, json: {} });
+                return;
+            }
+            if (version !== undefined && version !== etagOf(current)) {
+                await route.fulfill({ status: 412, json: {} });
+                return;
+            }
+            repository.taskChanges.push({ path: task, change });
+            const content = changedTask(current, change);
+            if (content === current) {
+                await route.fulfill({ json: { commit: null, task: { path: task, version: etagOf(current), content } } });
+                return;
+            }
+            files.set(task, content);
+            repository.writes.push({ path: task, content });
+            commit += 1;
+            await route.fulfill({ json: { commit: commitId(), task: { path: task, version: etagOf(content), content } } });
+            return;
+        }
+        // Tasks made as moried makes them: all of them in one commit, or none where one is taken.
+        if (path === '/api/v2/tasks' && request.method() === 'POST') {
+            const unread = unreadCreation(request.postDataJSON());
+            if (unread !== undefined) {
+                await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
+                return;
+            }
+            const { tasks } = request.postDataJSON() as { tasks: { path: string; task: TaskBody }[] };
+            const taken = tasks.find((task) => files.has(task.path));
+            if (taken !== undefined) {
+                await route.fulfill({ status: 409, body: `"${taken.path}" already exists.`, contentType: 'text/plain' });
+                return;
+            }
+            repository.taskCreations.push(tasks);
+            const written = tasks.map((task) => ({ path: task.path, content: composedTask(task.task, '2026-01-01 00:00:00+00:00') }));
+            for (const write of written) {
+                files.set(write.path, write.content);
+                repository.writes.push(write);
+            }
+            commit += 1;
+            await route.fulfill({ json: {
+                commit: commitId(),
+                tasks: written.map((write) => ({ ...write, version: etagOf(write.content) })),
+            } });
             return;
         }
         // A task deleted as moried deletes one: not while anything is in the directory named by

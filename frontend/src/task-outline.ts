@@ -21,7 +21,7 @@
 // renders them as notes, parents first, for the tasks store to write.
 
 import { childTaskPath } from '@/task-forest';
-import { type StatusKind, type Task, type UUID, STATUS_KINDS, STATUS_LABEL, hasFields, makeDefaultStatus, render } from '@/task';
+import { type StatusKind, type Task, type TaskChange, type UUID, STATUS_KINDS, STATUS_LABEL, changeOf, hasFields, makeDefaultStatus } from '@/task';
 import { estimateMinutes } from '@/estimate';
 import { type Importance, isWrittenTaskDate, leadTimeDays, readImportance, withOffset } from '@/urgency';
 
@@ -120,7 +120,8 @@ export interface TaskWrite {
     uuid: UUID;
     path: string;
     title: string;
-    markdown: string;
+    // What moried is asked to make at `path`.
+    task: TaskChange;
 }
 
 // The notes an outline becomes, each parent before its children, so that every task is written
@@ -132,7 +133,7 @@ export function writesOf(
 ): TaskWrite[] {
     const writes: TaskWrite[] = [];
     const visit = (task: OutlineTask, uuid: UUID, path: string): void => {
-        writes.push({ uuid, path, title: task.title, markdown: render(taskOf(task, uuid)) });
+        writes.push({ uuid, path, title: task.title, task: changeOf(undefined, taskOf(task, uuid)) });
         for (const child of task.children) {
             const id = newUuid();
             visit(child, id, childTaskPath(path, uuid, id));

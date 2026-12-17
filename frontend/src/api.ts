@@ -3,7 +3,7 @@ import { getAxios } from '@/axios';
 import { encodePath } from '@/encode-path';
 import YAML from 'yaml';
 import type { PlanChange, PlansChanged } from '@/plans';
-import type { Status } from '@/task';
+import type { Status, TaskChange } from '@/task';
 
 
 export type JsonValue =
@@ -298,6 +298,37 @@ export async function deleteTask(path: string): Promise<void> {
     await getAxios().post('/v2/task-deletions', { path });
 }
 
+// A task as moried wrote it: its path, the note there, and that note's version, which the next
+// change of it names.
+export interface TaskWritten {
+    path: string;
+    version: string;
+    content: string;
+}
+
+// Changes a task as moried changes one for `update_task` and `set_task_dates`: the fields named,
+// in place. `version` is the note the change was made of, and moried answers 412 where the note
+// has moved on; without one the change is of the note as it stands. 409 says why a change was
+// refused. `commit` is null for a task that already said all of it.
+export async function changeTask(
+    path: string,
+    version: string | undefined,
+    change: TaskChange,
+): Promise<{ commit: string | null; task: TaskWritten }> {
+    const response = await getAxios().post('/v2/task-changes', { path, ...(version === undefined ? {} : { version }), change });
+    return response.data;
+}
+
+// Makes tasks, all of them in one commit or none, each at the path given: a task after another
+// may be under it. 409 says why they were refused. Each is sent as its path and its task alone,
+// whatever else a caller holds of it, since moried refuses the whole request over any other key.
+export async function createTasks(
+    tasks: readonly { path: string; task: TaskChange }[],
+): Promise<{ commit: string; tasks: TaskWritten[] }> {
+    const response = await getAxios().post('/v2/tasks', { tasks: tasks.map(({ path, task }) => ({ path, task })) });
+    return response.data;
+}
+
 // Changes the day plans, each change made to what the one before left, in one commit or not at
 // all. moried answers 409 with why for a change it refuses, as it tells the plan tools.
 export async function changePlans(changes: readonly PlanChange[]): Promise<PlansChanged> {
@@ -332,13 +363,15 @@ export async function saveFileChecked(path: string, content: string, expectedETa
 }
 
 // Why moried refused a write, as it says it: a path already taken, or one that names no file.
-// Its 409 and 400 carry the reason as text, where the error's own message gives only the status.
+// Its 409 and 400 carry the reason as text, where the error's own message gives only the status,
+// and so does the 422 axum answers a body with that does not read as what the route takes: a field
+// it does not know, or a value of the wrong type.
 export function refusalOf(error: unknown): string | undefined {
     if (!axios.isAxiosError(error)) {
         return undefined;
     }
     const { status, data } = error.response ?? {};
-    if ((status === 400 || status === 409) && typeof data === 'string' && data !== '') {
+    if ((status === 400 || status === 409 || status === 422) && typeof data === 'string' && data !== '') {
         return data;
     }
     return undefined;

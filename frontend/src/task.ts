@@ -1,22 +1,8 @@
-import YAML from 'yaml';
 import { nowLocal } from '@/time';
 import { type Importance, readImportance } from '@/urgency';
 
-import { stringifyWithFlowAlarms } from '@/frontmatter';
 import { type TaskAlarms, alarmValueProblems } from '@/alarms';
 import type { UUID } from '@/api';
-import {
-    columnOf,
-    editFrontmatter,
-    hasKey,
-    indentBlock,
-    lineEnding,
-    parsesTo,
-    quoteIndentedText,
-    sameValue,
-    splice,
-    stringifyQuotingIndented,
-} from '@/frontmatter';
 
 export { UUID };
 
@@ -141,7 +127,7 @@ export function readStatus(metadata: unknown): StatusReading {
     return { status: status as unknown as Status };
 }
 
-// The keys the task editor has a field for and rewrites on a save, as a note names them.
+// The keys the task editor has a field for, as a note names them.
 // `start_at` is the older spelling of `available_from`, read where that is unset.
 export const EDITOR_KEYS = ['tags', 'importance', 'lead_time', 'estimate', 'available_from', 'start_at', 'due_by', 'deadline', 'alarms'] as const;
 export type EditorKey = typeof EDITOR_KEYS[number];
@@ -150,10 +136,11 @@ const ALARM_KEYS = new Set(['due_by', 'deadline']);
 
 // The keys of a note's frontmatter whose value the task editor does not read, each with the value
 // as written. Its field would show such a key as empty and the save would write that empty back,
-// so the editor shows the field empty, keeps the value as written (`render`), and refuses a save
-// that changes the field. `tags` is at the top level, the rest under `task:`. A numeric
-// `importance` is the older task model's, read as low, medium or high or as unrated, and dropped
-// on purpose, so it is not among them.
+// so the editor shows the field empty, keeps the value as written by asking moried for nothing of
+// it (`changeOf`), and refuses a save that changes the field. `tags` is at the top level, the rest
+// under `task:`. A numeric `importance` is the older task model's, read as low, medium or high or
+// as unrated, which its field shows, so it is not among them: it is replaced once that field is
+// changed.
 export function unreadEditorKeys(metadata: unknown): Partial<Record<EditorKey, string>> {
     const unread: Partial<Record<EditorKey, string>> = {};
     if (!isMapping(metadata)) {
@@ -198,8 +185,8 @@ export interface Task {
     uuid: UUID;
     title: string;
     tags: string[];
-    // Absent only for a note in the task tree that holds none yet (`readStatus`), which `render`
-    // refuses to write until one is chosen.
+    // Absent only for a note in the task tree that holds none yet (`readStatus`), which `changeOf`
+    // refuses to ask for until one is chosen.
     status?: Status;
     importance?: Importance;
     available_from?: string;
@@ -212,14 +199,14 @@ export interface Task {
     etag?: string;
     due_by?: string;
     deadline?: string;
-    // When `due_by` and `deadline` ring, where this task says so; `render` has to write it, or a
-    // save from the editor would delete it.
+    // When `due_by` and `deadline` ring, where this task says so: asked for with the date they are
+    // of (`changeOf`).
     alarms?: TaskAlarms;
-    // What the note holds between its frontmatter and its title, which the editor does not show:
-    // `render` writes the title first and then the note, so without this a save would drop it.
+    // What the note holds between its frontmatter and its title, which the editor does not show,
+    // and says a save keeps: moried changes the title and the note where they stand.
     beforeTitle?: string;
-    // The keys the note holds in a shape the editor does not read (`unreadEditorKeys`): `render`
-    // writes each as the source had it, whatever the task says.
+    // The keys the note holds in a shape the editor does not read (`unreadEditorKeys`), which
+    // `changeOf` asks nothing of, whatever the task says.
     unread?: Partial<Record<EditorKey, string>>;
     note: string;
 }
@@ -264,252 +251,115 @@ export function canTransition(from: StatusKind, to: StatusKind): boolean {
     return nextOptions(from).includes(to);
 }
 
-export function render(task: Task): string {
-    if (task.status === undefined) {
+// What moried may be asked to remove from a task (`TaskBody.clear` in
+// `backend/src/task_changes.rs`).
+export type ClearableKey =
+    | 'importance' | 'lead_time' | 'estimate'
+    | 'available_from' | 'due_by' | 'deadline'
+    | 'due_by_alarms' | 'deadline_alarms';
+
+// What a task is to hold, as moried is asked for it (`TaskBody`): all of a new task, or, of one
+// there already, only what is to change. moried decides what comes of it, in the note, as it does
+// for `update_task` and `set_task_dates`: it checks each value and edits the note in place, so
+// what is not named here keeps every byte.
+export interface TaskChange {
+    title?: string;
+    body?: string;
+    tags?: string[];
+    // Whole: what it is to be, rather than the fields to add to the one there.
+    status?: Status;
+    importance?: Importance;
+    lead_time?: string;
+    estimate?: string;
+    available_from?: string;
+    due_by?: string;
+    deadline?: string;
+    due_by_alarms?: string[];
+    deadline_alarms?: string[];
+    clear?: ClearableKey[];
+}
+
+// Whether two values are written alike, whatever order their keys are in.
+function alike(a: unknown, b: unknown): boolean {
+    const ordered = (value: unknown): unknown => value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => x < y ? -1 : x > y ? 1 : 0).map(([key, each]) => [key, ordered(each)]))
+        : value;
+    return JSON.stringify(ordered(a)) === JSON.stringify(ordered(b));
+}
+
+// What moried is asked for to make the task the editor holds, `after`, of the note it was read
+// from as `before`; or, with no `before`, to make it anew.
+//
+// Only what differs is named, so a save changes nothing the reader did not: a key the editor
+// does not read (`unread`) has an empty field that never differs, and what stands before the
+// title is not the editor's to send. A date's alarms go with the date: emptied, it takes them
+// along, but those of a date the note never gave are the note's, and stay.
+export function changeOf(before: Task | undefined, after: Task): TaskChange {
+    if (after.status === undefined) {
         throw new Error('A task is written with a status.');
     }
-    const metadata = {
-        created_at: task.created_at ?? nowLocal(),
-        task: {
-            status: task.status,
-            ...(task.importance ? { importance: task.importance } : {}),
-            ...(task.available_from ? { available_from: task.available_from } : {}),
-            ...(task.lead_time ? { lead_time: task.lead_time } : {}),
-            ...(task.estimate ? { estimate: task.estimate } : {}),
-            ...(task.due_by ? { due_by: task.due_by } : {}),
-            ...(task.deadline ? { deadline: task.deadline } : {}),
-            ...(task.alarms && Object.keys(task.alarms).length > 0 ? { alarms: task.alarms } : {}),
-        },
-        tags: task.tags,
-    };
-    let frontmatter = stringifyWithFlowAlarms(metadata, { indent: 4 });
-    // A note without frontmatter, or with an empty one, has nothing in it to keep, and is written
-    // the frontmatter above. A note in the task tree can be either before it is given a status.
-    if (task.source && /^---\r?\n/.test(task.source)) {
-        editFrontmatter(task.source, (source) => {
-            const doc = YAML.parseDocument(source);
-            // Nothing but comments, if anything: they are kept, above the frontmatter written.
-            if (doc.errors.length === 0 && doc.contents === null) {
-                if (source.trim() !== '') {
-                    const written = source.trimEnd() + '\n' + frontmatter;
-                    if (!parsesTo(written, YAML.parse(frontmatter))) {
-                        throw new Error('Saving the task would change other frontmatter.');
-                    }
-                    frontmatter = written;
-                }
-                return source;
-            }
-            if (doc.errors.length > 0 || !YAML.isMap(doc.contents)) {
-                throw new Error('The original frontmatter must be a valid mapping.');
-            }
-            const original = doc.toJS();
-            // A note without a `task:` block, or with an empty one, is given the whole block.
-            const blockless = original.task === undefined || original.task === null;
-            const originalTask = blockless ? {} : original.task;
-            if (typeof originalTask !== 'object' || Array.isArray(originalTask)) {
-                throw new Error('The original task must be a mapping.');
-            }
-            if (blockless) {
-                doc.set('task', doc.createNode({}));
-            }
-            const nextTask = { ...originalTask, ...metadata.task };
-            for (const key of ['urgency', 'progress', 'scheduled_dates', 'start_at', 'importance', 'available_from', 'lead_time', 'estimate', 'due_by', 'deadline', 'alarms']) {
-                if (!(key in metadata.task)) {
-                    delete nextTask[key];
-                }
-            }
-            // What the editor did not read it writes as it was, rather than as the empty field
-            // that stood in for it.
-            const unread = new Set(Object.keys(task.unread ?? {}));
-            for (const key of unread) {
-                if (key !== 'tags' && key in originalTask) {
-                    nextTask[key] = originalTask[key];
-                }
-            }
-            // The editor writes a date's alarms only with the date, so clearing one takes its
-            // alarms with it. Those of a date the note never gave it, or gave in a shape it does not
-            // read, ring at nothing yet and have no box there, but they are the note's: a save that
-            // leaves that date unset leaves them as written.
-            const alarms = originalTask.alarms;
-            if (!unread.has('alarms') && isMapping(alarms)) {
-                const kept = new Set<string>(['due_by', 'deadline'].filter((field) => alarms[field] !== undefined
-                    && (unread.has(field) || !originalTask[field]) && !(field in metadata.task)));
-                if (kept.size > 0) {
-                    const written: Record<string, unknown> = isMapping(nextTask.alarms) ? nextTask.alarms : {};
-                    // In the note's order, so that one kept as it was is written as it was.
-                    nextTask.alarms = Object.fromEntries(Object.keys({ ...alarms, ...written })
-                        .filter((field) => kept.has(field) || field in written)
-                        .map((field) => [field, kept.has(field) ? alarms[field] : written[field]]));
-                }
-            }
-            const createdAt = task.created_at ?? original.created_at ?? metadata.created_at;
-            const tags = unread.has('tags') ? original.tags : task.tags;
-            // Set only where it changes, so a value kept keeps its spelling: `[work]` stays flow.
-            if (!sameValue(original.created_at, createdAt)) {
-                doc.set('created_at', createdAt);
-            }
-            if (!sameValue(original.tags, tags)) {
-                doc.set('tags', tags);
-            }
-            // Editing known fields keeps other frontmatter and YAML comments available to the editor.
-            for (const key of Object.keys(originalTask)) {
-                if (!(key in nextTask)) {
-                    doc.deleteIn(['task', key]);
-                }
-            }
-            for (const [key, value] of Object.entries(nextTask)) {
-                if (!sameValue(originalTask[key], value)) {
-                    doc.setIn(['task', key], value);
-                }
-            }
-            quoteIndentedText(doc);
-            // The whole document is written again, so every flow collection takes one spacing: the
-            // one a new task is written with (`stringifyWithFlowAlarms`), so `[work]` stays `[work]`.
-            frontmatter = doc.toString({ indent: 4, lineWidth: 0, flowCollectionPadding: false });
-            const expected = { ...original, created_at: createdAt, tags, task: nextTask };
-            if (!parsesTo(frontmatter, expected)) {
-                throw new Error('Saving the task would change other frontmatter.');
-            }
-            return source;
-        });
+    const status = withoutBlanks(after.status);
+    if (before === undefined) {
+        return {
+            title: after.title,
+            ...(after.note.trim() !== '' ? { body: after.note } : {}),
+            ...(after.tags.length > 0 ? { tags: [...after.tags] } : {}),
+            status,
+            ...(after.importance ? { importance: after.importance } : {}),
+            ...(after.lead_time ? { lead_time: after.lead_time } : {}),
+            ...(after.estimate ? { estimate: after.estimate } : {}),
+            ...(after.available_from ? { available_from: after.available_from } : {}),
+            ...(after.due_by ? { due_by: after.due_by } : {}),
+            ...(after.deadline ? { deadline: after.deadline } : {}),
+            ...(after.alarms?.due_by ? { due_by_alarms: [...after.alarms.due_by] } : {}),
+            ...(after.alarms?.deadline ? { deadline_alarms: [...after.alarms.deadline] } : {}),
+        };
     }
-    return '---\n' + frontmatter + '---\n'
-        + (task.beforeTitle ? `\n${task.beforeTitle}\n` : '')
-        + (task.title ? `\n# ${task.title}\n` : '')
-        + `\n${task.note}`;
-}
-
-// A note with its task's status replaced, and every other byte left alone.
-//
-// `render` regenerates the whole file, which suits the editor: it holds every field it writes. A
-// status change from anywhere else holds only the status, and regenerating would cost the rest --
-// comments, the author's layout, and any key `render` does not know, such as an `events:` block.
-// So only the `status:` value is rewritten, as the MCP server does, and the result is parsed again
-// and refused unless it differs from the original in the status alone.
-//
-// The whole old mapping goes, not just `kind`: every member of the schema's union is closed, so a
-// `waiting_for` left behind under `kind: todo` would make the task invalid.
-export function replaceStatus(markdown: string, status: Status): string {
-    return editFrontmatter(markdown, (yaml) => replaceStatusInYaml(yaml, status));
-}
-
-function replaceStatusInYaml(source: string, status: Status): string {
-    const doc = YAML.parseDocument(source);
-    if (doc.errors.length > 0) {
-        throw new Error(`The frontmatter is not valid YAML: ${doc.errors[0].message}`);
+    const unread = new Set(Object.keys(after.unread ?? {}));
+    const change: TaskChange = {};
+    const clear: ClearableKey[] = [];
+    if (after.title !== before.title) {
+        change.title = after.title;
     }
-    const root = doc.contents;
-    const taskPair = YAML.isMap(root) ? root.items.find((pair) => hasKey(pair, 'task')) : undefined;
-    const task = taskPair?.value;
-    // A flow-style `task: {...}` would need the whole mapping rewritten; nothing writes one.
-    if (!taskPair?.key.range || !YAML.isMap(task) || task.flow || !task.range) {
-        throw new Error('The frontmatter has no block `task:` mapping to change the status in.');
+    if (after.note !== before.note) {
+        change.body = after.note;
     }
-
-    const eol = lineEnding(source);
-    const taskColumn = columnOf(source, task.range[0]);
-    // The author's indentation step, so the new lines sit the way theirs do.
-    const step = taskColumn - columnOf(source, taskPair.key.range[0]);
-    // Anything undefined is dropped here as `YAML.stringify` drops it, so the check below compares
-    // against what is actually written.
-    const value = JSON.parse(JSON.stringify(status)) as Status;
-    const before = doc.toJS();
-    // Already so: the note is left as it is, rather than given the same status spelt afresh -- and
-    // committed with nothing changed, which is what a write of the same text becomes.
-    if (sameValue(before.task.status, value)) {
-        return source;
+    if (!unread.has('tags') && !alike(after.tags, before.tags)) {
+        change.tags = [...after.tags];
     }
-    const block = stringifyQuotingIndented(value, { indent: step, lineWidth: 0 });
-
-    const pair = task.items.find((p) => hasKey(p, 'status'));
-    let edited: string;
-    if (pair === undefined) {
-        // First, where `render` puts it. The key that was first moves down a line and keeps its
-        // column.
-        const at = task.range[0];
-        const inserted = 'status:' + eol + indentBlock(block, taskColumn + step, eol) + eol + ' '.repeat(taskColumn);
-        edited = splice(source, at, at, inserted);
+    if (before.status === undefined || !alike(status, withoutBlanks(before.status))) {
+        change.status = status;
     }
-    else if (YAML.isMap(pair.value) && pair.value.range) {
-        const [from, to] = pair.value.range;
-        if (pair.value.flow) {
-            const flow = YAML.stringify(value, { collectionStyle: 'flow', lineWidth: 0 }).trimEnd();
-            edited = splice(source, from, to, flow);
+    for (const key of ['importance', 'lead_time', 'estimate', 'available_from', 'due_by', 'deadline'] as const) {
+        // `available_from` is read from the older `start_at` where a note has only that, which
+        // moried removes with it.
+        if (unread.has(key) || (key === 'available_from' && unread.has('start_at'))) {
+            continue;
+        }
+        const was = before[key] || undefined;
+        const is = after[key] || undefined;
+        if (is === was) {
+            continue;
+        }
+        if (is === undefined) {
+            clear.push(key);
         }
         else {
-            // The range starts at the first key's column and runs to the end of the last line.
-            const column = columnOf(source, from);
-            const tail = source.slice(from, to).endsWith('\n') ? eol : '';
-            edited = splice(source, from, to, indentBlock(block, column, eol).slice(column) + tail);
+            // One assignment for six keys of two types, each given its own.
+            (change as Record<string, string>)[key] = is;
         }
     }
-    else if (pair.key.range && YAML.isNode(pair.value) && pair.value.range) {
-        // Named without a mapping, as `status:` or `status: null`: rewritten as a block under the
-        // key.
-        const from = pair.key.range[0];
-        const to = pair.value.range[1];
-        const tail = source.slice(from, to).endsWith('\n') ? eol : '';
-        const replaced = 'status:' + eol + indentBlock(block, columnOf(source, from) + step, eol) + tail;
-        edited = splice(source, from, to, replaced);
+    if (!unread.has('alarms')) {
+        for (const date of ['due_by', 'deadline'] as const) {
+            const was = before.alarms?.[date];
+            const is = after.alarms?.[date];
+            if (is !== undefined && !alike(is, was)) {
+                change[`${date}_alarms`] = [...is];
+            }
+            else if (is === undefined && was !== undefined && before[date] && !unread.has(date)) {
+                clear.push(`${date}_alarms`);
+            }
+        }
     }
-    else {
-        throw new Error('The task\'s status is written in a form this edit does not handle.');
-    }
-
-    if (!parsesTo(edited, { ...before, task: { ...before.task, status: value } })) {
-        throw new Error('Changing the status in place would have changed more than the status.');
-    }
-    return edited;
-}
-
-// A note with its task's estimate replaced, and every other byte left alone, as `replaceStatus`
-// leaves a note: the Plan view changes an estimate where the task is planned, holding nothing else
-// of the note. `estimate` is written as given, so it is one `estimateMinutes` reads.
-export function replaceEstimate(markdown: string, estimate: string): string {
-    return editFrontmatter(markdown, (yaml) => replaceEstimateInYaml(yaml, estimate));
-}
-
-function replaceEstimateInYaml(source: string, estimate: string): string {
-    const doc = YAML.parseDocument(source);
-    if (doc.errors.length > 0) {
-        throw new Error(`The frontmatter is not valid YAML: ${doc.errors[0].message}`);
-    }
-    const root = doc.contents;
-    const taskPair = YAML.isMap(root) ? root.items.find((pair) => hasKey(pair, 'task')) : undefined;
-    const task = taskPair?.value;
-    if (!YAML.isMap(task) || task.flow || !task.range) {
-        throw new Error('The frontmatter has no block `task:` mapping to set the estimate in. Set it in the task\'s editor.');
-    }
-    const before = doc.toJS();
-    if (before.task.estimate === estimate) {
-        return source;
-    }
-    const eol = lineEnding(source);
-    const pair = task.items.find((p) => hasKey(p, 'estimate'));
-    let edited: string;
-    if (pair === undefined) {
-        // Where `render` writes it, after the keys it writes before it: in front of the first key
-        // that is not one of those, or of the last key where all are. In front of a key either
-        // way, which keeps its line and its column.
-        const earlier = ['status', 'importance', 'available_from', 'lead_time'];
-        const later = task.items.find((p) => !earlier.some((key) => hasKey(p, key))) ?? task.items.at(-1);
-        const at = (YAML.isScalar(later?.key) ? later.key.range?.[0] : undefined) ?? task.range[0];
-        edited = splice(source, at, at, `estimate: ${estimate}${eol}${' '.repeat(columnOf(source, at))}`);
-    }
-    else if (YAML.isScalar(pair.value) && pair.value.range && pair.value.range[0] < pair.value.range[1]) {
-        edited = splice(source, pair.value.range[0], pair.value.range[1], estimate);
-    }
-    else if (YAML.isScalar(pair.value) && pair.value.value === null && pair.value.range && pair.key.range) {
-        // Named and left empty, as a note written from a template leaves it: the value goes after
-        // the key, ahead of any comment on its line, which `#` begins only after a space.
-        const at = pair.value.range[0];
-        edited = splice(source, pair.key.range[0], at, `estimate: ${estimate}${source[at] === '#' ? ' ' : ''}`);
-    }
-    else {
-        throw new Error('The task\'s estimate is written in a form this edit does not handle. Set it in the task\'s editor.');
-    }
-    if (!parsesTo(edited, { ...before, task: { ...before.task, estimate } })) {
-        throw new Error('Setting the estimate in place would have changed more than the estimate. Set it in the task\'s editor.');
-    }
-    return edited;
+    return clear.length > 0 ? { ...change, clear } : change;
 }

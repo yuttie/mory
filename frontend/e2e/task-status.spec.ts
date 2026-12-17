@@ -87,10 +87,10 @@ const GAMMA = `.tasks/${uuid(3)}.md`;
 // so a drop lands where it is aimed rather than past the edge.
 test.use({ viewport: { width: 2800, height: 900 } });
 
-test('moves a task to the status it is dropped on, rewriting nothing but the status', async ({ context, page }) => {
-    const before = note('Alpha', ['kind: todo']);
+// moried changes the status in place, so the status is all it is asked for.
+test('moves a task to the status it is dropped on, asking for nothing but the status', async ({ context, page }) => {
     const repository = await openStatusView(context, page, {
-        [ALPHA]: before,
+        [ALPHA]: note('Alpha', ['kind: todo']),
         [BETA]: note('Beta', ['kind: in_progress']),
         [GAMMA]: note('Gamma', ['kind: in_progress']),
     });
@@ -109,8 +109,8 @@ test('moves a task to the status it is dropped on, rewriting nothing but the sta
 
     await expect(target).toContainText('Alpha');
     await expect(column(page, 'To do')).not.toContainText('Alpha');
-    await expect.poll(() => repository.writes).toEqual([
-        { path: ALPHA, content: before.replace('    kind: todo', '    kind: in_progress') },
+    await expect.poll(() => repository.taskChanges).toEqual([
+        { path: ALPHA, change: { status: { kind: 'in_progress' } } },
     ]);
 });
 
@@ -119,7 +119,7 @@ test('draws a dropped task in its new status before the write lands', async ({ c
     // The write held back, as a slow network would hold it.
     let land!: () => void;
     const landed = new Promise<void>((resolve) => { land = resolve; });
-    await page.route('**/api/notes/**', async (route) => {
+    await page.route('**/api/v2/task-changes', async (route) => {
         if (route.request().method() !== 'GET') {
             await landed;
         }
@@ -160,8 +160,8 @@ test('takes a task dropped in the space between two tasks of another status', as
     await expect(target).toHaveCSS('outline-style', 'solid');
     await page.mouse.up();
 
-    await expect.poll(() => repository.writes).toEqual([
-        { path: ALPHA, content: before.replace('    kind: todo', '    kind: in_progress') },
+    await expect.poll(() => repository.taskChanges).toEqual([
+        { path: ALPHA, change: { status: { kind: 'in_progress' } } },
     ]);
 });
 
@@ -231,11 +231,8 @@ test('shows every field of Waiting, and writes the ones filled in', async ({ con
 
     await expect(column(page, 'Waiting')).toContainText('Alpha');
     // The two dates were left empty, so they are left out rather than written empty.
-    await expect.poll(() => repository.writes).toEqual([
-        {
-            path: ALPHA,
-            content: before.replace('    kind: todo', '    kind: waiting\n    waiting_for: the figures\n    contact: Alice'),
-        },
+    await expect.poll(() => repository.taskChanges).toEqual([
+        { path: ALPHA, change: { status: { kind: 'waiting', waiting_for: 'the figures', contact: 'Alice' } } },
     ]);
 });
 
@@ -267,10 +264,14 @@ test('shows Done with the time it was dropped filled in', async ({ context, page
     await dialog.getByRole('button', { name: 'Move' }).click();
 
     await expect(column(page, 'Done')).toContainText('Alpha');
-    await expect.poll(() => repository.writes.length).toBe(1);
-    expect(repository.writes[0].content).toMatch(
-        /\n {4}kind: done\n {4}completed_at: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}\n {4}completion_note: Shipped\n {2}progress: 0\n/,
-    );
+    await expect.poll(() => repository.taskChanges).toEqual([{
+        path: ALPHA,
+        change: { status: {
+            kind: 'done',
+            completed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/),
+            completion_note: 'Shipped',
+        } },
+    }]);
 });
 
 test('keeps the tasks a dragged one passes over from answering the pointer', async ({ context, page }) => {
