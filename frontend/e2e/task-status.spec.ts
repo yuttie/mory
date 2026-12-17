@@ -204,7 +204,7 @@ test('leaves a task moved elsewhere since the board was drawn, and moves it once
 
     await startDrag(page, task(page, 'Alpha'));
     await dropOn(page, column(page, 'In progress'));
-    await expect(page.getByText('Could not move "Alpha" to In progress: The task was moved, renamed or deleted elsewhere since this was drawn')).toBeVisible();
+    await expect(page.getByText('Could not move "Alpha" to In progress: Its status was left as it is: the task was moved, renamed or deleted elsewhere since this was drawn')).toBeVisible();
     expect(repository.taskChanges).toEqual([]);
     await expect(column(page, 'To do')).toContainText('Alpha');
 
