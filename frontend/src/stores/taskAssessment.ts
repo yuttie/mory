@@ -101,16 +101,21 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
         const read = readTaskAssessmentPrompt(text);
         const next = read === DEFAULT_TASK_ASSESSMENT_PROMPT ? null : read;
         if (next === null) {
-            // A deletion names no version to the server, so the version is compared here, just
-            // before it.
-            if (await currentVersion() !== basedOn) {
-                throw conflict();
+            if (basedOn === 'absent') {
+                // No file was read, so none is deleted: one made since is a change to see first.
+                if (await currentVersion() !== 'absent') {
+                    throw conflict();
+                }
             }
-            if (basedOn !== 'absent') {
+            else {
                 try {
-                    await files.remove(TASK_ASSESSMENT_PROMPT_PATH);
+                    // Only the version read: moried checks as it deletes.
+                    await files.remove(TASK_ASSESSMENT_PROMPT_PATH, basedOn);
                 }
                 catch (err) {
+                    if (axios.isAxiosError(err) && err.response?.status === 412) {
+                        throw conflict(err);
+                    }
                     // Gone already, which is all this asked for.
                     if (!isMissing(err)) {
                         throw err;

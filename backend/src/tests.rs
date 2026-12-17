@@ -3744,7 +3744,7 @@ fn commit_rename_reports_a_missing_source_without_committing() {
 fn commit_delete_removes_only_the_named_path() {
     let fixture = write_fixture();
 
-    let commit = crate::models::commit_delete(&fixture.repo, "note.md", "Delete note.md")
+    let commit = crate::models::commit_delete(&fixture.repo, "note.md", "Delete note.md", None)
         .expect("the delete should succeed")
         .expect("the path exists, so it should not report not-found");
 
@@ -3752,12 +3752,42 @@ fn commit_delete_removes_only_the_named_path() {
     assert_eq!(fixture.blob_at(commit, "dir/other.md").as_deref(), Some("other\n"));
 }
 
+/// A deletion that names a version is of that version alone: a file saved since is left, with
+/// what the save put in it, and nothing is committed. Weak or strong, the tag names one blob.
+#[test]
+fn a_deletion_leaves_a_file_that_is_not_the_version_named() {
+    use crate::models::{commit_delete, commit_save, commit_task_delete, Stale};
+    let fixture = write_fixture();
+    let task = ".tasks/00000001-0000-4000-8000-000000000000.md";
+    commit_save(&fixture.repo, task, b"# Task\n", "Add").unwrap();
+    let version = |path: &str| format!("\"{}\"", crate::entry_blob(&fixture.repo, path).unwrap().0);
+    let (read_note, read_task) = (version("note.md"), version(task));
+
+    commit_save(&fixture.repo, "note.md", b"second\n", "Edit").unwrap();
+    commit_save(&fixture.repo, task, b"# Task, edited\n", "Edit").unwrap();
+    let before = head_of(&fixture);
+    let stale = commit_delete(&fixture.repo, "note.md", "Delete", Some(&read_note)).unwrap_err();
+    assert!(stale.downcast_ref::<Stale>().is_some(), "{stale:#}");
+    let stale = commit_task_delete(&fixture.repo, task, "Delete", Some(&read_task)).unwrap_err();
+    assert!(stale.downcast_ref::<Stale>().is_some(), "{stale:#}");
+    assert_eq!(head_of(&fixture), before, "HEAD must not move");
+
+    // A path that holds nothing is still that, whatever version is named.
+    assert_eq!(commit_delete(&fixture.repo, "absent.md", "Delete", Some(&read_note)).unwrap(), None);
+
+    let weak = format!("W/{}", version("note.md"));
+    let commit = commit_delete(&fixture.repo, "note.md", "Delete", Some(&weak)).unwrap().unwrap();
+    assert_eq!(fixture.blob_at(commit, "note.md"), None);
+    let commit = commit_task_delete(&fixture.repo, task, "Delete", Some(&version(task))).unwrap().unwrap();
+    assert_eq!(fixture.blob_at(commit, task), None);
+}
+
 #[test]
 fn commit_delete_reports_a_missing_path_without_committing() {
     let fixture = write_fixture();
     let before = head_of(&fixture);
 
-    let deleted = crate::models::commit_delete(&fixture.repo, "absent.md", "Delete")
+    let deleted = crate::models::commit_delete(&fixture.repo, "absent.md", "Delete", None)
         .expect("a missing path is not an error");
 
     assert!(deleted.is_none());
@@ -3798,7 +3828,7 @@ fn a_non_utf8_path_in_head_does_not_break_a_lookup() {
         .expect("git should accept a non-UTF-8 path");
     assert_eq!(outcomes, [crate::models::Uploaded::Written], "the name must be in HEAD to test anything");
 
-    let commit = crate::models::commit_delete(&fixture.repo, "note.md", "Delete note.md")
+    let commit = crate::models::commit_delete(&fixture.repo, "note.md", "Delete note.md", None)
         .expect("the non-UTF-8 sibling must not make this fail")
         .expect("note.md exists");
     assert_eq!(fixture.blob_at(commit, "note.md"), None);
@@ -4325,22 +4355,22 @@ fn commit_task_delete_refuses_a_task_with_subtasks() {
     crate::models::commit_save(&fixture.repo, &format!("{a}/{b}.md"), b"b\n", "Add").unwrap();
     let before = head_of(&fixture);
 
-    let refused = crate::models::commit_task_delete(&fixture.repo, &format!("{a}.md"), "Delete")
+    let refused = crate::models::commit_task_delete(&fixture.repo, &format!("{a}.md"), "Delete", None)
         .expect_err("a task with a subtask is not deleted");
     assert!(refused.downcast_ref::<crate::note_moves::Refused>().is_some_and(|why| why.0.starts_with("It has subtasks.")));
-    let not_a_task = crate::models::commit_task_delete(&fixture.repo, "note.md", "Delete")
+    let not_a_task = crate::models::commit_task_delete(&fixture.repo, "note.md", "Delete", None)
         .expect_err("a note is not a task");
     assert!(not_a_task.downcast_ref::<crate::note_moves::Refused>().is_some());
-    let absent = crate::models::commit_task_delete(&fixture.repo, ".tasks/00000009-0000-4000-8000-000000000000.md", "Delete");
+    let absent = crate::models::commit_task_delete(&fixture.repo, ".tasks/00000009-0000-4000-8000-000000000000.md", "Delete", None);
     assert_eq!(absent.unwrap(), None);
     assert_eq!(head_of(&fixture), before, "HEAD must not move");
 
     // The subtask first, and then the task has nothing under it.
-    let child = crate::models::commit_task_delete(&fixture.repo, &format!("{a}/{b}.md"), "Delete the subtask")
+    let child = crate::models::commit_task_delete(&fixture.repo, &format!("{a}/{b}.md"), "Delete the subtask", None)
         .unwrap()
         .expect("the subtask is deleted");
     assert_eq!(fixture.blob_at(child, &format!("{a}/{b}.md")), None);
-    let parent = crate::models::commit_task_delete(&fixture.repo, &format!("{a}.md"), "Delete the task")
+    let parent = crate::models::commit_task_delete(&fixture.repo, &format!("{a}.md"), "Delete the task", None)
         .unwrap()
         .expect("the task is deleted");
     assert_eq!(fixture.blob_at(parent, &format!("{a}.md")), None);

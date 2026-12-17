@@ -144,7 +144,7 @@ describe('saving the task assessment prompt', () => {
             return true;
         });
         await store.save(DEFAULT_TASK_ASSESSMENT_PROMPT, '"v1"');
-        expect(files.remove).toHaveBeenCalledWith('.mory/task-assessment.md');
+        expect(files.remove).toHaveBeenCalledWith('.mory/task-assessment.md', '"v1"');
         expect(files.writeChecked).not.toHaveBeenCalled();
         expect(store.custom).toBeNull();
         expect(store.version).toBe('absent');
@@ -155,7 +155,7 @@ describe('saving the task assessment prompt', () => {
         const store = useTaskAssessmentStore();
         await store.ready();
         await store.save('  \n', '"v1"');
-        expect(files.remove).toHaveBeenCalledWith('.mory/task-assessment.md');
+        expect(files.remove).toHaveBeenCalledWith('.mory/task-assessment.md', '"v1"');
     });
 
     it('writes nothing when nothing changes', async () => {
@@ -184,13 +184,15 @@ describe('saving the task assessment prompt', () => {
         expect(store.prompt).toBe('Theirs.');
     });
 
-    it('removes nothing that changed since it was read', async () => {
+    // moried checks as it deletes, so a change landing just before is not removed with the file.
+    it('removes only the version it read', async () => {
         serve('Mine.\n', '"v1"');
         const store = useTaskAssessmentStore();
         await store.ready();
         serve('Mine, edited.\n', '"v2"');
+        files.remove.mockRejectedValue(Object.assign(new Error('Precondition Failed'), { isAxiosError: true, response: { status: 412 } }));
         await expect(store.save(DEFAULT_TASK_ASSESSMENT_PROMPT, '"v1"')).rejects.toThrow('.mory/task-assessment.md changed since this prompt was read.');
-        expect(files.remove).not.toHaveBeenCalled();
+        expect(files.remove).toHaveBeenCalledWith('.mory/task-assessment.md', '"v1"');
         await vi.waitFor(() => expect(store.prompt).toBe('Mine, edited.'));
     });
 

@@ -366,8 +366,10 @@ export const useFilesStore = defineStore('files', () => {
         return renames;
     }
 
-    async function remove(path: string): Promise<boolean> {
-        const res = await api.deleteNote(path);
+    // Deletes a file: whatever is there, or only the version named, where moried refuses with 412
+    // one changed since.
+    async function remove(path: string, version?: string): Promise<boolean> {
+        const res = await api.deleteNote(path, version);
         const deleted = res.data === true;
         if (deleted) {
             await patchEntries((entries) => entries.filter((entry) => entry.path !== path));
@@ -394,8 +396,8 @@ export const useFilesStore = defineStore('files', () => {
 
     // Deletes a task, which moried refuses while anything is under it: its subtasks would be
     // left with nothing to say what they were part of.
-    async function removeTask(path: string): Promise<void> {
-        await api.deleteTask(path);
+    async function removeTask(path: string, version?: string): Promise<void> {
+        await api.deleteTask(path, version);
         await patchEntries((entries) => entries.filter((entry) => entry.path !== path));
     }
 

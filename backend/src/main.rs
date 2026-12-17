@@ -1382,15 +1382,24 @@ async fn put_notes_path(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct Deletion {
+    /// The version to delete, as an ETag spells one: a file at another is left, with 412. In the
+    /// query rather than an `If-Match` header, which the browser would have to be allowed to send.
+    version: Option<String>,
+}
+
 async fn delete_notes_path(
     extract::Path(path): extract::Path<String>,
+    extract::Query(deletion): extract::Query<Deletion>,
     extract::State(state): extract::State<AppState>,
 ) -> Response {
     tracing::debug!("delete_notes_path");
 
-    match state.delete_note(&path, &format!("Delete {}", &path)).await {
+    match state.delete_note(&path, &format!("Delete {}", &path), deletion.version.as_deref()).await {
         Ok(Some(_)) => Json(&true).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) if e.downcast_ref::<models::Stale>().is_some() => StatusCode::PRECONDITION_FAILED.into_response(),
         Err(e) => {
             tracing::error!("Failed to delete {}: {:?}", path, e);
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -3087,19 +3096,22 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     pub struct TaskDeletion {
         /// The task to delete.
         pub path: String,
+        /// The version to delete, as an ETag spells one: a task at another is left.
+        pub version: Option<String>,
     }
 
     /// Delete a task: what the task views ask for, and the same deletion the `delete_task` tool
-    /// makes. 409 says why one was refused, as while it has subtasks, and 404 that there is no
-    /// such file.
+    /// makes. 409 says why one was refused, as while it has subtasks, 404 that there is no such
+    /// file, and 412 that it is not at the version named.
     pub async fn post_task_deletions(
         extract::State(state): extract::State<AppState>,
         Json(body): Json<TaskDeletion>,
     ) -> Response {
         tracing::debug!("v2::post_task_deletions");
-        match state.delete_task(&body.path, &format!("Delete {}", body.path)).await {
+        match state.delete_task(&body.path, &format!("Delete {}", body.path), body.version.as_deref()).await {
             Ok(Some(commit)) => Json(serde_json::json!({ "commit": commit.to_string() })).into_response(),
             Ok(None) => StatusCode::NOT_FOUND.into_response(),
+            Err(e) if e.downcast_ref::<models::Stale>().is_some() => StatusCode::PRECONDITION_FAILED.into_response(),
             Err(e) if e.downcast_ref::<note_moves::Refused>().is_some() => {
                 tracing::info!("Refused to delete {}: {:#}", body.path, e);
                 (StatusCode::CONFLICT, e.to_string()).into_response()
@@ -4228,15 +4240,40 @@ mod models {
         commit_index(repo, &mut index, &head_commit, message)
     }
 
+    /// A deletion not made because the file is no longer the version it was asked to delete:
+    /// changed since it was read, in the web app, by a tool or on another device, so deleting it
+    /// would take with it a change whoever asked has not seen. The handlers answer it with 412.
+    #[derive(Debug)]
+    pub struct Stale;
+
+    impl std::fmt::Display for Stale {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("it has changed since it was read")
+        }
+    }
+
+    impl std::error::Error for Stale {}
+
+    /// Whether the file `entry` is the version `expected` names, as an ETag spells one. Anything
+    /// passes where no version is named: a deletion may be of a path alone, as from a listing.
+    fn at_version(entry: &IndexEntry, expected: Option<&str>) -> Result<(), Stale> {
+        match expected {
+            Some(expected) if !same_version(expected, &format!("\"{}\"", entry.id)) => Err(Stale),
+            _ => Ok(()),
+        }
+    }
+
     /// Delete the task at `path`, unless `task_moves::removal` refuses: the one deletion the web
-    /// app's task views and the `delete_task` tool both make. `None` when it is not in HEAD.
+    /// app's task views and the `delete_task` tool both make. `None` when it is not in HEAD, and
+    /// a `Stale` when it is not at the version `expected` names.
     ///
-    /// The check and the commit are of one index, under the lock the caller holds, so no subtask
-    /// can be put under the task in between.
+    /// The checks and the commit are of one index, under the lock the caller holds, so no subtask
+    /// can be put under the task in between, and no save can land.
     pub(crate) fn commit_task_delete(
         repo: &Repository,
         path: &str,
         message: &str,
+        expected: Option<&str>,
     ) -> Result<Option<Oid>> {
         let (mut index, head_commit) = head_index(repo)?;
         let files: std::collections::BTreeSet<String> = index
@@ -4246,22 +4283,28 @@ mod models {
         if !crate::task_moves::removal(&files, path)? {
             return Ok(None);
         }
+        if let Some(entry) = find_index_entry(&index, path) {
+            at_version(&entry, expected)?;
+        }
         index
             .remove(Path::new(path), 0)
             .with_context(|| format!("failed to unstage {}", path))?;
         Ok(Some(commit_index(repo, &mut index, &head_commit, message)?))
     }
 
-    /// Remove the blob at `path`. `None` when it is not in HEAD.
+    /// Remove the blob at `path`. `None` when it is not in HEAD, and a `Stale` when it is not at
+    /// the version `expected` names, checked under the lock the caller holds.
     pub(crate) fn commit_delete(
         repo: &Repository,
         path: &str,
         message: &str,
+        expected: Option<&str>,
     ) -> Result<Option<Oid>> {
         let (mut index, head_commit) = head_index(repo)?;
-        if find_index_entry(&index, path).is_none() {
+        let Some(entry) = find_index_entry(&index, path) else {
             return Ok(None);
-        }
+        };
+        at_version(&entry, expected)?;
         index
             .remove(Path::new(path), 0)
             .with_context(|| format!("failed to unstage {}", path))?;
@@ -4622,9 +4665,10 @@ mod models {
             Ok(commit_id)
         }
 
-        /// Delete a task as `commit_task_delete` does: only one with nothing under it.
-        pub async fn delete_task(&self, path: &str, message: &str) -> Result<Option<Oid>> {
-            let commit_id = commit_task_delete(&self.repo.lock().unwrap(), path, message)?;
+        /// Delete a task as `commit_task_delete` does: only one with nothing under it, and only
+        /// at the version `expected` names, where it names one.
+        pub async fn delete_task(&self, path: &str, message: &str, expected: Option<&str>) -> Result<Option<Oid>> {
+            let commit_id = commit_task_delete(&self.repo.lock().unwrap(), path, message, expected)?;
             if commit_id.is_some() {
                 self.nudge_cache().await;
             }
@@ -4636,9 +4680,9 @@ mod models {
             written_in(&self.repo.lock().unwrap(), commit, path)
         }
 
-        /// Remove the blob at `path`. `None` when it is not in HEAD.
-        pub async fn delete_note(&self, path: &str, message: &str) -> Result<Option<Oid>> {
-            let commit_id = commit_delete(&self.repo.lock().unwrap(), path, message)?;
+        /// Remove the blob at `path`, as `commit_delete` does. `None` when it is not in HEAD.
+        pub async fn delete_note(&self, path: &str, message: &str, expected: Option<&str>) -> Result<Option<Oid>> {
+            let commit_id = commit_delete(&self.repo.lock().unwrap(), path, message, expected)?;
             self.nudge_cache().await;
             Ok(commit_id)
         }

@@ -95,7 +95,17 @@ describe('the requests for a note', () => {
 
     it('deletes a note by its encoded path', async () => {
         await deleteNote(ODD_PATH);
-        expect(client.delete).toHaveBeenCalledWith(`/notes/${ENCODED_ODD_PATH}`);
+        expect(client.delete).toHaveBeenCalledWith(`/notes/${ENCODED_ODD_PATH}`, undefined);
+    });
+
+    // In the query: moried lists the headers a browser on another origin may send, and
+    // `If-Match` is not one.
+    it('names the version a deletion is of, where it has one', async () => {
+        await deleteNote('.mory/task-assessment.md', '"v1"');
+        expect(client.delete).toHaveBeenLastCalledWith('/notes/.mory/task-assessment.md', { params: { version: '"v1"' } });
+        client.post.mockResolvedValueOnce({ data: { commit: 'c' } });
+        await deleteTask('.tasks/a.md', '"v1"');
+        expect(client.post).toHaveBeenLastCalledWith('/v2/task-deletions', { path: '.tasks/a.md', version: '"v1"' });
     });
 
     it('asks whether a path exists by its encoded path', async () => {

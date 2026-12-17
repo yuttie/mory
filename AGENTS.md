@@ -235,7 +235,11 @@ whole file, with what a model read some turns ago, so it asks for the `version` 
 with that -- the blob's ID -- and is refused, through the same checked save, where the note is no
 longer at it; `create_note` and `update_note` answer with the version they left. The web app's
 note view saves the same way, over the version it read (`files.writeNote`), and asks its reader
-only once moried has refused. `update_note` also refuses a file `read_note` does
+only once moried has refused. A deletion names the version as well, where whoever asks has read
+the file -- `delete_note` and `delete_task` given the `version` `read_note` gave, the task editor
+with the task it shows, the settings with the prompt they hold -- and `commit_delete` and
+`commit_task_delete` leave a file at another version (`models::Stale`, a 412); a deletion from a
+listing, as the Files view makes one, names none and removes what is there. `update_note` also refuses a file `read_note` does
 not return whole -- one longer than it returns (`MAX_NOTE_BYTES`), an image, or text not in UTF-8:
 a model cannot have read that one whole, so what it sent back would delete the rest. It and
 `create_note` also refuse a `.mory/calendars.yaml` holding a value moried or the web app leaves
@@ -372,6 +376,9 @@ the alarms and every field of a status included, and is the one tool that makes 
 `create_note` refuses a path under `.tasks/`, since a note there is a task and nothing it writes
 is checked as one. `update_note` still replaces a task whole, as the way to mend one the task
 tools refuse to edit, and the web app's note view still opens one as text for the same reason.
+A body replaces what was under the title when the model read it, whole, as `update_note`
+replaces a note, so `update_task` takes one only with the `version` `read_note` gave, and
+refuses it for a note changed since.
 
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask

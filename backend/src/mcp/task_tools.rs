@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, note_to_edit, safe_path, write_note, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_note, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -24,6 +24,11 @@ pub struct UpdateTaskArgs {
     pub path: String,
     /// The commit message. Say what changed and why.
     pub message: String,
+    /// The `version` read_note gave for the task. Required with `body`, which replaces what you
+    /// read: a task changed since, in the web app or by another tool, is then left as it is
+    /// rather than losing that change. Optional otherwise, and checked the same way if given.
+    #[serde(default)]
+    pub version: Option<String>,
 
     /// `backlog`, `todo`, `in_progress`, `waiting`, `blocked`, `on_hold`, `done` or `canceled`.
     /// Changing it replaces the whole status, so the fields the new one needs must come with it.
@@ -72,9 +77,10 @@ pub struct UpdateTaskArgs {
     /// nothing else of the note.
     #[serde(default)]
     pub title: Option<String>,
-    /// New Markdown for everything under the title, replacing all of it: read the note first and
-    /// send back what should stay. Empty to leave the title alone. The frontmatter, the title
-    /// and anything above the title are kept.
+    /// New Markdown for everything under the title, replacing all of it: read the note first,
+    /// send back what should stay, and pass the `version` read_note gave. Empty removes
+    /// everything under the title. The frontmatter, the title and anything above the title are
+    /// kept.
     #[serde(default)]
     pub body: Option<String>,
     /// The task's tags, all of them: the list replaces the one it has. Empty to remove them all.
@@ -349,6 +355,9 @@ pub async fn update_task(
             "No note at {path:?}. Use list_tasks or search_notes to find one.",
         )));
     };
+    if let Err(message) = check_version(&args, &note.1) {
+        return Ok(tool_error(message));
+    }
     let edited = match changed(&note.0, &args, None, StatusGiven::Merged) {
         Ok(edited) => edited,
         Err(message) => return Ok(tool_error(message)),
@@ -362,6 +371,29 @@ pub async fn update_task(
         return Ok(tool_error(format!("{path:?} already says all of that, so nothing was committed.")));
     }
     write_note(state, &path, &edited, &args.message, &note.1).await
+}
+
+/// Refuses a change not made of `read`, the version of the note the tool read, where `args` names
+/// another, or names none with a `body`. A body replaces what was under the title, whole, as
+/// update_note replaces a note: made of an older read, it would take back whatever was written
+/// there since, unseen. The rest of a change names each field it sets, so it needs no version.
+fn check_version(args: &UpdateTaskArgs, read: &str) -> Result<(), String> {
+    match version_tag(args.version.as_deref()) {
+        Some(version) if !crate::models::same_version(&version, read) => Err(format!(
+            "{:?} is not at that version: it has changed since it was read, or the version is not \
+             one read_note gave for it. Nothing was written. Read it again with read_note, and \
+             make the change of what it holds now with the version that gives.",
+            args.path,
+        )),
+        None if args.body.is_some() => Err(
+            "`body` replaces everything under the title, so it needs the `version` read_note \
+             gave with the text it was made from: one changed since is then left rather than \
+             losing that change. Read the task with read_note and pass its `version`. Nothing \
+             was written."
+                .to_owned(),
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// Whether `args` names anything to change.
@@ -491,6 +523,9 @@ pub async fn complete_task(
 pub struct DeleteTaskArgs {
     /// The task's exact repository path.
     pub path: String,
+    /// The `version` read_note gave for the task, if you read it: one changed since is then
+    /// left, rather than deleted with a change you have not seen.
+    pub version: Option<String>,
     /// The commit message. Say why it went.
     pub message: String,
 }
@@ -505,13 +540,18 @@ pub async fn delete_task(
         Ok(path) => path,
         Err(message) => return Ok(tool_error(message)),
     };
-    match state.delete_task(&path, &args.message).await {
+    match state.delete_task(&path, &args.message, version_tag(args.version.as_deref()).as_deref()).await {
         Ok(Some(commit)) => json_result(&WriteOutput {
             path,
             commit: commit.to_string(),
             message: args.message,
         }),
         Ok(None) => Ok(tool_error(format!("No file at {path:?}, so nothing was deleted."))),
+        Err(e) if e.downcast_ref::<crate::models::Stale>().is_some() => Ok(tool_error(format!(
+            "{path:?} is not at that version: it has changed since it was read, or the version \
+             is not one read_note gave for it. Nothing was deleted. Read it again with read_note, \
+             and delete it with the version that gives if it should still go.",
+        ))),
         Err(e) if e.downcast_ref::<crate::note_moves::Refused>().is_some() => {
             Ok(tool_error(format!("{path:?} was not deleted. {e}")))
         },
@@ -626,6 +666,7 @@ fn empty_update() -> UpdateTaskArgs {
     UpdateTaskArgs {
         path: String::new(),
         message: String::new(),
+        version: None,
         status: None,
         waiting_for: None,
         expected_by: None,
@@ -1145,6 +1186,28 @@ mod tests {
         // Blank, one asks nothing of a status it does not belong to.
         assert!(change(UpdateTaskArgs { status: Some("done".into()), contact: Some(String::new()), ..empty_update() }).is_ok());
         assert!(change(UpdateTaskArgs { status: Some("waiting".into()), contact: Some("the vendor".into()), ..empty_update() }).is_ok());
+    }
+
+    /// `body` replaces what was under the title when the note was read, as update_note replaces
+    /// a whole note, so it is made only of the version read: what the web app wrote there since
+    /// would otherwise go, unseen, with the rest of the old body.
+    #[test]
+    fn a_body_is_replaced_only_at_the_version_read() {
+        let args = |json: serde_json::Value| -> UpdateTaskArgs {
+            let mut args = json;
+            args["path"] = ".tasks/00000001-0000-4000-8000-000000000000.md".into();
+            args["message"] = "m".into();
+            serde_json::from_value(args).expect("update_task takes these")
+        };
+        let read = "\"0123\"";
+        assert!(check_version(&args(serde_json::json!({"body": "New."})), read).unwrap_err().contains("`version`"));
+        for version in ["0123", "\"0123\""] {
+            assert!(check_version(&args(serde_json::json!({"body": "New.", "version": version})), read).is_ok(), "{version}");
+        }
+        assert!(check_version(&args(serde_json::json!({"body": "New.", "version": "4567"})), read).unwrap_err().contains("changed since"));
+        // Optional for the rest, and held to where it is given.
+        assert!(check_version(&args(serde_json::json!({"title": "New"})), read).is_ok());
+        assert!(check_version(&args(serde_json::json!({"title": "New", "version": "4567"})), read).is_err());
     }
 
     #[test]
