@@ -20,7 +20,7 @@ const apiMocks = vi.hoisted(() => ({
         await apiMocks.addNote(path, content);
         return `"written-${apiMocks.addNote.mock.calls.length}"`;
     }),
-    renameNote: vi.fn(async () => ({ data: null })),
+    renameNote: vi.fn(async (): Promise<[string, string][]> => []),
     deleteNote: vi.fn(async () => ({ data: true })),
     uploadFiles: vi.fn(async () => ({ data: [] })),
     searchNotes: vi.fn(async () => ({ data: [] })),

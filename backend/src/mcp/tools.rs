@@ -1574,69 +1574,61 @@ pub async fn delete_note(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RenameNoteArgs {
-    /// The note's current repository path.
-    pub from: String,
-    /// Where it should be. A task keeps the UUID its file name ends with, so renaming one means
+    /// The repository path of the file to rename.
+    pub path: String,
+    /// Its new name, with its extension, in the directory it is in: a name alone, without a
+    /// slash (`scheme.md`). A task keeps the UUID its file name ends with, so renaming one means
     /// changing only the readable prefix before it.
-    pub to: String,
-    /// The commit message. Omit for "Rename <from> to <to>", which is what the web app writes.
+    pub name: String,
+    /// The commit message. Omit for "Rename <from> to <to>" with the files that went with it
+    /// listed below, which is what the web app writes.
     #[serde(default)]
     pub message: Option<String>,
 }
 
+/// The web app's Rename, through the function it calls: one plan, one commit, whichever asks.
 pub async fn rename_note(
     state: &AppState,
     args: RenameNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
     // The source is only checked for safety -- renaming a badly-named task into a conforming
-    // name is the other way to repair a broken tree -- but it is still checked, because renaming
-    // *out of* a read-only path removes it just as surely as deleting it. The destination is
-    // where content lands, so it gets the full rules: after a move into the task tree is refused,
-    // which a model told the naming there would only meet on its next call.
-    let (from, to) = match (safe_path(&args.from), safe_path(&args.to)) {
-        (Ok(from), Ok(to)) => (from, to),
-        (Err(message), _) | (_, Err(message)) => return Ok(tool_error(message)),
-    };
-    if let Err(refused) = crate::task_moves::entering(&from, &to) {
-        return Ok(tool_error(refused.0));
-    }
-    let to = match writable_path(&to) {
-        Ok(to) => to,
+    // name is the other way to mend the tree -- but it is still checked, because renaming a
+    // read-only file away removes it just as surely as deleting it. What a new name may be, in
+    // `.tasks/` and as the calendar settings too, is decided where the web app's Rename has it
+    // decided (`note_moves::rename`, `commit_rename_in_place`); only what is read-only is MCP's.
+    let from = match safe_path(&args.path) {
+        Ok(from) => from,
         Err(message) => return Ok(tool_error(message)),
     };
+    let to = match crate::note_moves::renamed(&from, &args.name) {
+        Ok(to) => to,
+        Err(refused) => return Ok(tool_error(refused.0)),
+    };
+    if let Err(message) = safe_path(&to) {
+        return Ok(tool_error(message));
+    }
     if from == to {
-        return Ok(tool_error("The source and destination are the same path."));
-    }
-    if let Err(refused) = crate::task_moves::keeping(&from, &to) {
-        return Ok(tool_error(refused.0));
-    }
-    if crate::find_entry_blob(state, &to).await.is_some() {
-        return Ok(tool_error(format!("{to:?} already exists.")));
-    }
-    // Moved there, a file is the calendar settings as surely as one update_note writes there.
-    if to == crate::v2::CALENDARS_PATH {
-        if let Some(text) = note_text(state, &from).await? {
-            if let Err(message) = check_settings(&to, &text) {
-                return Ok(tool_error(message));
-            }
-        }
+        return Ok(tool_error(format!("{from:?} is named so already.")));
     }
 
-    let message = args
-        .message
-        .unwrap_or_else(|| format!("Rename {from} to {to}"));
-    match state.rename_note(&from, &to, &message).await {
-        Ok(Some(commit)) => json_result(&WriteOutput {
-            path: to,
-            commit: commit.to_string(),
-            message,
-        }),
+    match state.rename_in_place(&from, &args.name, args.message.as_deref(), false).await {
+        Ok(Some(crate::models::NoteMoved { renames, commit: Some(commit), message })) => {
+            json_result(&MoveNoteOutput {
+                path: to,
+                renames: renames.into_iter().map(|(from, to)| MovedFile { from, to }).collect(),
+                commit: commit.to_string(),
+                message: message.unwrap_or_default(),
+            })
+        },
+        Ok(Some(_)) => Ok(tool_error(format!("{from:?} is named so already."))),
         Ok(None) => Ok(tool_error(format!("No file at {from:?}, so nothing was renamed."))),
         Err(e) if e.downcast_ref::<crate::creation::Refused>().is_some()
-            || e.downcast_ref::<crate::note_moves::Refused>().is_some() =>
+            || e.downcast_ref::<crate::note_moves::Refused>().is_some()
+            || e.downcast_ref::<crate::models::PathConflict>().is_some()
+            || e.downcast_ref::<crate::models::BadPath>().is_some() =>
         {
             tracing::info!("MCP rename_note refused {} -> {}: {:#}", from, to, e);
-            Ok(tool_error(e.to_string()))
+            Ok(tool_error(format!("{from:?} was not renamed: {e}")))
         },
         Err(e) => {
             tracing::error!("MCP rename_note failed for {} -> {}: {:?}", from, to, e);
@@ -1645,12 +1637,34 @@ pub async fn rename_note(
     }
 }
 
+// A key either move tool does not take is refused: `folder` given to move_task, or a destination
+// under another name, would otherwise be read as none, which is the top.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MoveNoteArgs {
-    /// The repository path of the note, or the task, to move.
+    /// The repository path of the note to move.
     pub path: String,
-    /// The repository path of the note, or the task, to put it under. Omit, or give null, to
-    /// put it at the top level.
+    /// The repository path of the note to put it under (`ideas.md` puts it in `ideas/`). Omit
+    /// it, and `folder`, to put the note at the top level.
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// The folder to put it in instead, as a repository path (`archive/2026`): one no note
+    /// covers, or one nothing is in yet, which the move makes. Not with `parent`.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// The commit message. Omit for "Move <from> to <to>" with the files that went with it listed
+    /// below, which is what the web app writes.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveTaskArgs {
+    /// The repository path of the task to move.
+    pub path: String,
+    /// The repository path of the task to put it under. Omit, or give null, to put it at the
+    /// top of the task tree.
     #[serde(default)]
     pub parent: Option<String>,
     /// The commit message. Omit for "Move <from> to <to>" with the files that went with it listed
@@ -1680,35 +1694,59 @@ pub async fn move_note(
     state: &AppState,
     args: MoveNoteArgs,
 ) -> Result<CallToolResult, ErrorData> {
-    move_in_tree(state, crate::models::Tree::Notes, args).await
+    let folder = match (&args.parent, args.folder.as_deref()) {
+        (Some(_), Some(_)) => {
+            return Ok(tool_error("Give the note to put it under, or the folder to put it in, not both."));
+        },
+        // Not `safe_path`, which takes no folder: `note_moves::plan` holds a folder to the note
+        // tree's, as it does the web app's Move, and the commit to a path Git takes.
+        (_, folder) => folder,
+    };
+    let to = Place { parent: args.parent, folder: folder.map(str::to_owned) };
+    move_in_tree(state, crate::models::Tree::Notes, args.path, to, args.message).await
 }
 
 /// The task tree's move, as `move_note` is the note tree's.
 pub async fn move_task(
     state: &AppState,
-    args: MoveNoteArgs,
+    args: MoveTaskArgs,
 ) -> Result<CallToolResult, ErrorData> {
-    move_in_tree(state, crate::models::Tree::Tasks, args).await
+    let to = Place { parent: args.parent, folder: None };
+    move_in_tree(state, crate::models::Tree::Tasks, args.path, to, args.message).await
+}
+
+/// Where a move tool was asked to put a file: under `parent`, into `folder`, or at the top for
+/// neither.
+struct Place {
+    parent: Option<String>,
+    folder: Option<String>,
 }
 
 async fn move_in_tree(
     state: &AppState,
     tree: crate::models::Tree,
-    args: MoveNoteArgs,
+    path: String,
+    to: Place,
+    message: Option<String>,
 ) -> Result<CallToolResult, ErrorData> {
-    let path = match safe_path(&args.path) {
+    use crate::note_moves::Destination;
+    let path = match safe_path(&path) {
         Ok(path) => path,
         Err(message) => return Ok(tool_error(message)),
     };
-    let parent = match args.parent.as_deref().map(safe_path).transpose() {
+    let parent = match to.parent.as_deref().map(safe_path).transpose() {
         Ok(parent) => parent,
         Err(message) => return Ok(tool_error(message)),
+    };
+    let destination = match (&parent, &to.folder) {
+        (Some(parent), _) => Destination::Under(parent),
+        (None, folder) => Destination::Into(folder.as_deref().unwrap_or("")),
     };
     let top = match tree {
         crate::models::Tree::Notes => "a top-level note",
         crate::models::Tree::Tasks => "at the top of the task tree",
     };
-    match state.move_in_tree(tree, &path, parent.as_deref(), args.message.as_deref(), false).await {
+    match state.move_in_tree(tree, &path, destination, message.as_deref(), false).await {
         Ok(Some(crate::models::NoteMoved { renames, commit: Some(commit), message })) => {
             json_result(&MoveNoteOutput {
                 path: renames.first().map(|(_, to)| to.clone()).unwrap_or(path),
@@ -1717,9 +1755,12 @@ async fn move_in_tree(
                 message: message.unwrap_or_default(),
             })
         },
-        Ok(Some(_)) => Ok(tool_error(match parent {
-            Some(parent) => format!("{path:?} is already under {parent:?}, so nothing was moved."),
-            None => format!("{path:?} is already {top}, so nothing was moved."),
+        Ok(Some(_)) => Ok(tool_error(match destination {
+            Destination::Under(parent) => format!("{path:?} is already under {parent:?}, so nothing was moved."),
+            Destination::Into(folder) if !folder.trim().trim_matches('/').is_empty() => {
+                format!("{path:?} is already in {:?}, so nothing was moved.", folder.trim())
+            },
+            Destination::Into(_) => format!("{path:?} is already {top}, so nothing was moved."),
         })),
         Ok(None) => Ok(tool_error(format!("No file at {path:?}, so nothing was moved."))),
         Err(e) if e.downcast_ref::<crate::note_moves::Refused>().is_some()
@@ -1729,7 +1770,7 @@ async fn move_in_tree(
             Ok(tool_error(format!("{path:?} was not moved: {e}")))
         },
         Err(e) => {
-            tracing::error!("MCP move failed for {} under {:?}: {:?}", path, parent, e);
+            tracing::error!("MCP move failed for {} to {:?}: {:?}", path, destination, e);
             Ok(tool_error(format!("{path:?} could not be moved: {e:#}")))
         },
     }
@@ -2261,6 +2302,18 @@ mod tests {
         assert_eq!(read, serde_json::json!({ "available_from": "2026-10-12" }));
         let read = canonical_task(&block("available_from: 2026-10-10\nstart_at: 2026-10-12\n"));
         assert_eq!(read, serde_json::json!({ "available_from": "2026-10-10" }));
+    }
+
+    /// A move with no destination goes to the top, so a destination in a key the tool does not
+    /// take, as `folder` is to move_task, must be refused rather than read as none.
+    #[test]
+    fn a_move_refuses_a_destination_it_does_not_take() {
+        let task = serde_json::json!({ "path": ".tasks/a.md", "folder": "archive" });
+        assert!(serde_json::from_value::<MoveTaskArgs>(task).unwrap_err().to_string().contains("folder"));
+        let note = serde_json::json!({ "path": "a.md", "to": "archive/a.md" });
+        assert!(serde_json::from_value::<MoveNoteArgs>(note).is_err());
+        let note = serde_json::json!({ "path": "a.md", "folder": "archive", "message": "m" });
+        assert!(serde_json::from_value::<MoveNoteArgs>(note).is_ok());
     }
 
     /// update_note takes the whole file back, and read_note gives no more than the limit of one.

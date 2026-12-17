@@ -31,7 +31,7 @@ async function holdMove(page: Page): Promise<() => void> {
 async function moveUnder(page: Page, title: string): Promise<void> {
     await page.getByRole('button', { name: 'Move', exact: true }).click();
     const dialog = page.getByRole('dialog').filter({ hasText: 'Move Note' });
-    await dialog.getByRole('listbox', { name: 'Parent notes' }).getByText(title, { exact: true }).click();
+    await dialog.getByRole('listbox', { name: 'Places' }).getByText(title, { exact: true }).click();
     await dialog.getByRole('button', { name: 'Move Here' }).click();
 }
 
@@ -91,6 +91,26 @@ test('offers no other move or rename while a move is under way', async ({ contex
     await expect(page.getByRole('button', { name: 'Move', exact: true })).not.toHaveClass(/v-icon-btn--disabled/);
     await expect(page.getByRole('button', { name: 'Rename' })).not.toHaveClass(/v-icon-btn--disabled/);
     expect(repository.moves).toHaveLength(1);
+});
+
+// A rename gives the note another name where it stands, and the notes under it the name with it,
+// in the one change, so they stay under it.
+test('renames a note where it stands, with the notes under it', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/projects/plan.md');
+    await page.getByRole('button', { name: 'Rename' }).click();
+    const field = page.getByLabel('New name');
+    await field.fill('scheme.md');
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Rename' })).toBeEnabled();
+    await field.press('Enter');
+
+    await expect(page).toHaveURL(/\/note\/projects\/scheme\.md$/);
+    expect(repository.renames).toEqual([
+        { from: 'projects/plan.md', to: 'projects/scheme.md' },
+        { from: 'projects/plan/step.md', to: 'projects/scheme/step.md' },
+    ]);
+    await expect(page.getByRole('heading', { name: 'Plan', level: 1 })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Note breadcrumbs' }).getByRole('link', { name: 'Projects' })).toBeVisible();
 });
 
 test('moves the note and the files under it as one change', async ({ context, page }) => {

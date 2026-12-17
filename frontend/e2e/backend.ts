@@ -3,6 +3,7 @@ import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
 import { CREATED_AT, held } from './creation';
+import { move, rename } from './moves';
 import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike, unreadChange, unreadCreation } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
@@ -155,72 +156,30 @@ export async function mockBackend(
             }
             return;
         }
-        // A note moved under another, or to the top level, with the files in its directory, all
-        // of it or none. A stand-in for what moried lays out, which its own tests hold: the note
-        // keeps its name, and a file already at a path one of them would take refuses the move.
-        if (path === '/api/v2/note-moves' && request.method() === 'POST') {
-            const { path: note, parent, dry_run: dryRun } = request.postDataJSON() as { path: string; parent: string | null; dry_run?: boolean };
-            if (!files.has(note)) {
-                await route.fulfill({ status: 404, json: {} });
+        // A note moved under another, into a folder, or to the top level, with the files in its
+        // directory; a file given another name where it stands, a note with its children; and a
+        // task moved under another, or to the top, with its subtasks. Each all of it or none, as
+        // moried lays it out and refuses it (`moves.ts`).
+        const moving = path === '/api/v2/note-moves' ? 'notes' : path === '/api/v2/task-moves' ? 'tasks' : path === '/api/v2/renames' ? 'rename' : null;
+        if (moving !== null && request.method() === 'POST') {
+            const body = request.postDataJSON();
+            const answer = moving === 'rename' ? rename(files, body) : move(files, moving, body);
+            if ('status' in answer) {
+                await route.fulfill({ status: answer.status, body: answer.body, contentType: 'text/plain' });
                 return;
             }
-            const withoutExtension = (name: string) => name.replace(/\.[^./]+$/, '');
-            const to = (parent === null ? '' : `${withoutExtension(parent)}/`) + note.slice(note.lastIndexOf('/') + 1);
-            const renames = to === note ? [] : [
-                { from: note, to },
-                ...Array.from(files.keys())
-                    .filter((name) => name.startsWith(`${withoutExtension(note)}/`))
-                    .map((name) => ({ from: name, to: withoutExtension(to) + name.slice(withoutExtension(note).length) })),
-            ];
-            const taken = renames.find((rename) => files.has(rename.to));
-            if (taken !== undefined) {
-                await route.fulfill({ status: 409, body: `${taken.to} already exists`, contentType: 'text/plain' });
-                return;
-            }
-            if (dryRun !== true && renames.length > 0) {
-                for (const rename of renames) {
-                    files.set(rename.to, files.get(rename.from) as string);
-                    files.delete(rename.from);
-                }
+            const { renames } = answer;
+            if (body.dry_run !== true && renames.length > 0) {
+                const moved = renames.map(({ from }) => files.get(from) as string);
+                renames.forEach(({ from }) => files.delete(from));
+                renames.forEach(({ to }, i) => files.set(to, moved[i]));
                 repository.renames.push(...renames);
-                repository.moves.push(renames);
+                if (moving !== 'rename') {
+                    repository.moves.push(renames);
+                }
                 commit += 1;
             }
-            await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
-            return;
-        }
-        // A task moved under another, or to the top, with the files in its directory, all of it or
-        // none: a stand-in for what moried lays out, as the note's above is. A task's directory is
-        // the one beside its file named by its UUID, whatever readable name the file carries.
-        if (path === '/api/v2/task-moves' && request.method() === 'POST') {
-            const { path: task, parent, dry_run: dryRun } = request.postDataJSON() as { path: string; parent: string | null; dry_run?: boolean };
-            if (!files.has(task)) {
-                await route.fulfill({ status: 404, json: {} });
-                return;
-            }
-            const directoryOf = (name: string) => `${name.slice(0, name.lastIndexOf('/'))}/${name.replace(/\.[^./]+$/, '').slice(-36)}`;
-            const to = (parent === null ? '.tasks' : directoryOf(parent)) + task.slice(task.lastIndexOf('/'));
-            const renames = to === task ? [] : [
-                { from: task, to },
-                ...Array.from(files.keys())
-                    .filter((name) => name.startsWith(`${directoryOf(task)}/`))
-                    .map((name) => ({ from: name, to: directoryOf(to) + name.slice(directoryOf(task).length) })),
-            ];
-            const taken = renames.find((rename) => files.has(rename.to));
-            if (taken !== undefined) {
-                await route.fulfill({ status: 409, body: `${taken.to} already exists`, contentType: 'text/plain' });
-                return;
-            }
-            if (dryRun !== true && renames.length > 0) {
-                for (const rename of renames) {
-                    files.set(rename.to, files.get(rename.from) as string);
-                    files.delete(rename.from);
-                }
-                repository.renames.push(...renames);
-                repository.moves.push(renames);
-                commit += 1;
-            }
-            await route.fulfill({ json: { renames, commit: dryRun === true || renames.length === 0 ? null : commitId() } });
+            await route.fulfill({ json: { renames, commit: body.dry_run === true || renames.length === 0 ? null : commitId() } });
             return;
         }
         // A task changed as moried changes one: only what is named, of the note as it stands where
@@ -359,22 +318,6 @@ export async function mockBackend(
         }
         if (path.startsWith('/api/notes/')) {
             const notePath = path.slice('/api/notes/'.length);
-            if (request.method() === 'PUT' && 'Rename' in request.postDataJSON()) {
-                const from = request.postDataJSON().Rename.from as string;
-                const moved = files.get(from);
-                // As moried answers a rename of a path HEAD does not hold, rather than create the
-                // file empty: a rename from where a file no longer is would pass unnoticed.
-                if (moved === undefined) {
-                    await route.fulfill({ status: 404, json: {} });
-                    return;
-                }
-                files.set(notePath, moved);
-                files.delete(from);
-                repository.renames.push({ from, to: notePath });
-                commit += 1;
-                await route.fulfill({ json: null });
-                return;
-            }
             // As moried answers: `true` once deleted, and 404 for a path HEAD does not hold.
             if (request.method() === 'DELETE') {
                 const current = files.get(notePath);

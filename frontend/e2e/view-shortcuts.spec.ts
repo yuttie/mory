@@ -85,7 +85,7 @@ test('keeps Ctrl+S from the browser under a dialog over a note', async ({ contex
     await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible();
     await expect(page.getByRole('progressbar')).toBeHidden();
     await page.getByRole('button', { name: 'Rename', exact: true }).click();
-    await expect(page.getByRole('textbox', { name: 'New path' })).toBeFocused();
+    await expect(page.getByRole('textbox', { name: 'New name' })).toBeFocused();
 
     const taken = (key: string) => page.evaluate((key) => {
         const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true });

@@ -197,6 +197,7 @@ async fn main() -> Result<()> {
         .route("/files/*path", get(v2::get_files_path).head(v2::head_files_path))
         .route("/entries", get(v2::get_entries))
         .route("/note-moves", post(v2::post_note_moves))
+        .route("/renames", post(v2::post_renames))
         .route("/task-moves", post(v2::post_task_moves))
         .route("/plan-changes", post(v2::post_plan_changes))
         .route("/task-deletions", post(v2::post_task_deletions))
@@ -1323,27 +1324,17 @@ async fn put_notes_path(
     tracing::debug!("put_notes_path");
     tracing::debug!("{:?}", note_save);
 
-    let sent = match &note_save {
-        NoteSave::Save { content, .. } => Some(content.clone()),
-        NoteSave::Rename { .. } => None,
-    };
-    let written = match note_save {
-        NoteSave::Save { content, message, expected_etag } => {
-            if let Some(expected) = expected_etag {
-                match state.save_note_checked(&path, content.as_bytes(), &message, &expected).await {
-                    Ok(Some(commit)) => Ok(Some(commit)),
-                    Ok(None) => return StatusCode::PRECONDITION_FAILED.into_response(),
-                    Err(error) => Err(error),
-                }
-            }
-            else {
-                state.save_note(&path, content.as_bytes(), &message).await.map(Some)
-            }
-        },
-        NoteSave::Rename { from } => {
-            let message = format!("Rename {} to {}", &from, &path);
-            state.rename_note(&from, &path, &message).await
-        },
+    // A rename is `POST /v2/renames`, which gives a file another name where it stands.
+    let NoteSave::Save { content: sent, message, expected_etag } = note_save;
+    let written = if let Some(expected) = expected_etag {
+        match state.save_note_checked(&path, sent.as_bytes(), &message, &expected).await {
+            Ok(Some(commit)) => Ok(Some(commit)),
+            Ok(None) => return StatusCode::PRECONDITION_FAILED.into_response(),
+            Err(error) => Err(error),
+        }
+    }
+    else {
+        state.save_note(&path, sent.as_bytes(), &message).await.map(Some)
     };
 
     match written {
@@ -1351,18 +1342,15 @@ async fn put_notes_path(
         // where moried wrote other than it was sent, as it does a note's `created_at`. Both are
         // read from the commit the save made: reading the note back would find whatever has
         // landed since, and take that for its own.
-        Ok(Some(commit)) => match sent {
-            Some(sent) => match state.written(commit, &path) {
-                Ok((blob, content)) => {
-                    let content = String::from_utf8(content).ok().filter(|content| *content != sent);
-                    v2::attach_oid(Json(&NoteSaved { content }).into_response(), blob)
-                },
-                Err(e) => {
-                    tracing::error!("Failed to read back {}: {:?}", path, e);
-                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
-                },
+        Ok(Some(commit)) => match state.written(commit, &path) {
+            Ok((blob, content)) => {
+                let content = String::from_utf8(content).ok().filter(|content| *content != sent);
+                v2::attach_oid(Json(&NoteSaved { content }).into_response(), blob)
             },
-            None => Json(&true).into_response(),
+            Err(e) => {
+                tracing::error!("Failed to read back {}: {:?}", path, e);
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            },
         },
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(e) if e.downcast_ref::<creation::Refused>().is_some() => {
@@ -1377,7 +1365,7 @@ async fn put_notes_path(
             tracing::info!("Refused to write {}: {:#}", path, e);
             (StatusCode::BAD_REQUEST, e.to_string()).into_response()
         },
-        // A save or a rename that would change the task tree as only the task tools do.
+        // A save that would change the task tree as only the task tools do.
         Err(e) if e.downcast_ref::<note_moves::Refused>().is_some() => {
             tracing::info!("Refused to write {}: {:#}", path, e);
             (StatusCode::CONFLICT, e.to_string()).into_response()
@@ -2966,12 +2954,28 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     pub struct NoteMove {
         /// The note to move.
         pub path: String,
-        /// The note to put it under, or nothing for the top level.
+        /// The note to put it under. Nothing, and no `folder`, for the top level.
         #[serde(default)]
         pub parent: Option<String>,
+        /// The folder to put it in instead, whether a note covers it or not and whether anything
+        /// is in it yet: a note's alone, as a task's place is named by its parent.
+        #[serde(default)]
+        pub folder: Option<String>,
         /// Only say what the move would rename, or why it would be refused.
         #[serde(default)]
         pub dry_run: bool,
+    }
+
+    impl NoteMove {
+        /// Where the move puts the note: under `parent`, into `folder`, or at the top level for
+        /// neither. Both is refused, as it says two places.
+        fn destination(&self) -> Result<note_moves::Destination<'_>, &'static str> {
+            match (&self.parent, &self.folder) {
+                (Some(_), Some(_)) => Err("Give the note to put it under, or the folder to put it in, not both."),
+                (Some(parent), None) => Ok(note_moves::Destination::Under(parent)),
+                (None, folder) => Ok(note_moves::Destination::Into(folder.as_deref().unwrap_or(""))),
+            }
+        }
     }
 
     #[derive(Debug, Serialize)]
@@ -2988,19 +2992,47 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         pub commit: Option<String>,
     }
 
-    /// Move a note under another, or to the top level, with the files under it, in one commit:
-    /// what the Move dialog asks for, and the same move the `move_note` tool makes. 404 when the
-    /// note is not there, and 409 with the reason for a move that is refused; nothing is renamed
-    /// either way.
+    /// Move a note under another, into a folder, or to the top level, with the files under it,
+    /// in one commit: what the Move dialog asks for, and the same move the `move_note` tool
+    /// makes. 404 when the note is not there, and 409 with the reason for a move that is refused;
+    /// nothing is renamed either way.
     pub async fn post_note_moves(
         extract::State(state): extract::State<AppState>,
         Json(body): Json<NoteMove>,
     ) -> Response {
         tracing::debug!("v2::post_note_moves");
+        let destination = match body.destination() {
+            Ok(destination) => destination,
+            Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        };
         let moved = state
-            .move_in_tree(models::Tree::Notes, &body.path, body.parent.as_deref(), None, body.dry_run)
+            .move_in_tree(models::Tree::Notes, &body.path, destination, None, body.dry_run)
             .await;
         moved_response(&body.path, moved)
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Rename {
+        /// The file to rename.
+        pub path: String,
+        /// Its new name, in the directory it is in: a name alone, without a slash.
+        pub name: String,
+        /// Only say what the rename would rename, or why it would be refused.
+        #[serde(default)]
+        pub dry_run: bool,
+    }
+
+    /// Give a file another name where it stands, with the files under it, in one commit: what
+    /// the note view's Rename asks for, and the same rename the `rename_note` tool makes.
+    /// Answers as `post_note_moves` does.
+    pub async fn post_renames(
+        extract::State(state): extract::State<AppState>,
+        Json(body): Json<Rename>,
+    ) -> Response {
+        tracing::debug!("v2::post_renames");
+        let renamed = state.rename_in_place(&body.path, &body.name, None, body.dry_run).await;
+        moved_response(&body.path, renamed)
     }
 
     /// Move a task under another, or to the top of the task tree, with its subtasks, in one
@@ -3011,8 +3043,12 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         Json(body): Json<NoteMove>,
     ) -> Response {
         tracing::debug!("v2::post_task_moves");
+        let destination = match body.destination() {
+            Ok(destination) => destination,
+            Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+        };
         let moved = state
-            .move_in_tree(models::Tree::Tasks, &body.path, body.parent.as_deref(), None, body.dry_run)
+            .move_in_tree(models::Tree::Tasks, &body.path, destination, None, body.dry_run)
             .await;
         moved_response(&body.path, moved)
     }
@@ -3184,7 +3220,8 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
             }).into_response(),
             Ok(None) => StatusCode::NOT_FOUND.into_response(),
             Err(e) if e.downcast_ref::<models::PathConflict>().is_some()
-                || e.downcast_ref::<note_moves::Refused>().is_some() =>
+                || e.downcast_ref::<note_moves::Refused>().is_some()
+                || e.downcast_ref::<creation::Refused>().is_some() =>
             {
                 tracing::info!("Refused to move {}: {:#}", path, e);
                 (StatusCode::CONFLICT, e.to_string()).into_response()
@@ -3979,36 +4016,6 @@ mod models {
         commit_save(repo, path, content, message).map(Some)
     }
 
-    /// Move the blob at `from` to `to`, keeping its mode: the one rename the web app's note view
-    /// and the `rename_note` tool both make. `None` when `from` is not in HEAD, and a
-    /// `PathConflict` when anything but `from` itself is at `to` or above it.
-    ///
-    /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
-    /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
-    /// (`creation::moved`), and a `note_moves::Refused` for a file brought into the task tree, or
-    /// a task taken from what is under it (`task_moves::renaming`). Checked against HEAD under
-    /// the lock the caller holds, as the commit is.
-    pub(crate) fn commit_rename(
-        repo: &Repository,
-        from: &str,
-        to: &str,
-        message: &str,
-    ) -> Result<Option<Oid>> {
-        check_path(to.as_bytes())?;
-        let (index, _) = head_index(repo)?;
-        if let Some(entry) = find_index_entry(&index, from) {
-            let files: std::collections::BTreeSet<String> = index
-                .iter()
-                .filter_map(|entry| String::from_utf8(entry.path).ok())
-                .collect();
-            crate::task_moves::renaming(&files, from, to)?;
-            if let Ok(blob) = repo.find_blob(entry.id) {
-                crate::creation::moved(from, to, blob.content())?;
-            }
-        }
-        commit_renames(repo, &[(from.to_owned(), to.to_owned())], message)
-    }
-
     /// Move each blob in one commit, all of them or none: a note moved with the notes under it is
     /// one change, and a commit a file would leave it half made for whatever reads in between,
     /// or for good where a later rename is refused.
@@ -4017,6 +4024,10 @@ mod models {
     /// go where an earlier one was. `None` when one names a file that is not there by its turn,
     /// and a `PathConflict` when anything is at a file's new path or above it; nothing is
     /// committed either way, nor for a list that is empty.
+    ///
+    /// The bare form of what a move and a rename make through `make_renames`, from the renames
+    /// their plans lay out: kept for the tests, which hold `stage_renames` to this with any list.
+    #[cfg(test)]
     pub(crate) fn commit_renames(
         repo: &Repository,
         renames: &[(String, String)],
@@ -4070,48 +4081,128 @@ mod models {
         Tasks,
     }
 
-    /// Move the note at `path` under the note at `parent`, or to the top level, with the files
-    /// under it, as `note_moves::plan` lays the move out over what HEAD holds, in one commit.
+    /// Move the note at `path` where `destination` says, under a note or into a folder, with the
+    /// files under it, as `note_moves::plan` lays the move out over what HEAD holds, in one
+    /// commit.
     ///
     /// Planned and committed under the one lock on the repository, so it is the files there as it
     /// is made that move, whatever listing the one asking held. `None` when there is no file at
     /// `path`; a `note_moves::Refused` or a `PathConflict` for a move that is not made. With
     /// `dry_run` the renames are tried against HEAD and nothing is committed, for the Move dialog
-    /// to say why a parent cannot be chosen before it is.
+    /// to say why a place cannot be chosen before it is.
     pub(crate) fn commit_note_move(
         repo: &Repository,
         path: &str,
-        parent: Option<&str>,
+        destination: crate::note_moves::Destination,
         message: Option<&str>,
         dry_run: bool,
     ) -> Result<Option<NoteMoved>> {
-        commit_move(repo, Tree::Notes, path, parent, message, dry_run)
+        commit_move(repo, Tree::Notes, path, destination, message, dry_run)
     }
 
     /// A move in either tree, as `commit_note_move` makes a note's: a task's is laid out by
-    /// `task_moves::plan`, and made the same way.
+    /// `task_moves::plan`, and made the same way. A task goes under a task, or to the top of the
+    /// task tree for the top level, and into no folder: its place is named by its parent's UUID.
     pub(crate) fn commit_move(
         repo: &Repository,
         tree: Tree,
         path: &str,
-        parent: Option<&str>,
+        destination: crate::note_moves::Destination,
         message: Option<&str>,
         dry_run: bool,
     ) -> Result<Option<NoteMoved>> {
-        let (mut index, head_commit) = head_index(repo)?;
+        use crate::note_moves::{Destination, Refused};
+        let (index, head_commit) = head_index(repo)?;
         // A path that is not UTF-8 is no note's, and is in nobody's way: the renames are checked
         // against the index itself.
         let files: std::collections::BTreeSet<String> = index
             .iter()
             .filter_map(|entry| String::from_utf8(entry.path).ok())
             .collect();
-        let planned = match tree {
-            Tree::Notes => crate::note_moves::plan(&files, path, parent)?,
-            Tree::Tasks => crate::task_moves::plan(&files, path, parent)?,
+        let planned = match (tree, destination) {
+            (Tree::Notes, destination) => crate::note_moves::plan(&files, path, destination)?,
+            (Tree::Tasks, Destination::Under(parent)) => crate::task_moves::plan(&files, path, Some(parent))?,
+            (Tree::Tasks, Destination::Into(folder)) if folder.trim_matches('/').is_empty() => {
+                crate::task_moves::plan(&files, path, None)?
+            },
+            (Tree::Tasks, Destination::Into(folder)) => {
+                return Err(Refused(format!(
+                    "A task goes under another task, or to the top of the task tree, and into no \
+                     folder such as {folder}: its place is named by its parent's UUID.",
+                )).into());
+            },
         };
         let Some(renames) = planned else {
             return Ok(None);
         };
+        make_renames(repo, index, &head_commit, renames, message, "Move", dry_run)
+    }
+
+    /// Give the file at `path` the name `name` where it stands, with the files under it, as
+    /// `note_moves::rename` lays the renames out over what HEAD holds, in one commit: the one
+    /// rename the note view and the `rename_note` tool both make. Answers as `commit_move` does.
+    ///
+    /// A rename writes nothing, so a file arrives as it was, and one that would arrive as what it
+    /// was not is refused: a `creation::Refused` for a note made of a file carrying a time
+    /// (`creation::moved`), and a `note_moves::Refused` for calendar settings holding a value
+    /// moried or the web app leaves out (`calendar_config::unread`), which `create_note` and
+    /// `update_note` refuse to write there too.
+    pub(crate) fn commit_rename_in_place(
+        repo: &Repository,
+        path: &str,
+        name: &str,
+        message: Option<&str>,
+        dry_run: bool,
+    ) -> Result<Option<NoteMoved>> {
+        let (index, head_commit) = head_index(repo)?;
+        let files: std::collections::BTreeSet<String> = index
+            .iter()
+            .filter_map(|entry| String::from_utf8(entry.path).ok())
+            .collect();
+        let Some(renames) = crate::note_moves::rename(&files, path, name)? else {
+            return Ok(None);
+        };
+        if let (Some((from, to)), Some(entry)) = (renames.first(), find_index_entry(&index, path)) {
+            if let Ok(blob) = repo.find_blob(entry.id) {
+                crate::creation::moved(from, to, blob.content())?;
+                if to == crate::v2::CALENDARS_PATH {
+                    unread_settings(to, blob.content())?;
+                }
+            }
+        }
+        make_renames(repo, index, &head_commit, renames, message, "Rename", dry_run)
+    }
+
+    /// Why calendar settings holding `content` are not put at `path` by a rename, if they are not:
+    /// a value moried or the web app leaves out would look set there and do nothing.
+    fn unread_settings(path: &str, content: &[u8]) -> std::result::Result<(), crate::note_moves::Refused> {
+        use crate::note_moves::Refused;
+        let text = std::str::from_utf8(content).map_err(|_| Refused(format!("{path} would not be read: it is not UTF-8 text.")))?;
+        let unread = crate::calendar_config::unread(text).map_err(|reason| Refused(format!("{path} would not be read: {reason}.")))?;
+        if unread.is_empty() {
+            return Ok(());
+        }
+        let lines: Vec<_> = unread.iter().map(|unread| format!("- {}: {}", unread.at, unread.message)).collect();
+        Err(Refused(format!(
+            "As {path}, the file would hold values moried or the web app does not read, so it was \
+             not renamed:\n{}\nA subscription has a text id and url, a text name and color if any, \
+             and enabled true or false; alarms follow the alarm grammar; colours and names are text.",
+            lines.join("\n"),
+        )))
+    }
+
+    /// Make `renames` onto `head_commit` in one commit, as `commit_move` and
+    /// `commit_rename_in_place` lay them out, with `message` or one that names them after `verb`:
+    /// tried, and nothing committed, for `dry_run`, and nothing for none.
+    fn make_renames(
+        repo: &Repository,
+        mut index: Index,
+        head_commit: &git2::Commit,
+        renames: Vec<(String, String)>,
+        message: Option<&str>,
+        verb: &str,
+        dry_run: bool,
+    ) -> Result<Option<NoteMoved>> {
         if renames.is_empty() {
             return Ok(Some(NoteMoved { renames, commit: None, message: None }));
         }
@@ -4121,8 +4212,8 @@ mod models {
         if dry_run {
             return Ok(Some(NoteMoved { renames, commit: None, message: None }));
         }
-        let message = message.map_or_else(|| crate::note_moves::message(&renames), str::to_owned);
-        let commit = commit_index(repo, &mut index, &head_commit, &message)?;
+        let message = message.map_or_else(|| crate::note_moves::message(verb, &renames), str::to_owned);
+        let commit = commit_index(repo, &mut index, head_commit, &message)?;
         Ok(Some(NoteMoved { renames, commit: Some(commit), message: Some(message) }))
     }
 
@@ -4654,16 +4745,20 @@ mod models {
             Ok(committed)
         }
 
-        /// Move the blob at `from` to `to`. `None` when `from` is not in HEAD.
-        pub async fn rename_note(
+        /// Give a file another name where it stands, with what is under it, as
+        /// `commit_rename_in_place` does: the one rename the web app and the MCP tools both make.
+        pub async fn rename_in_place(
             &self,
-            from: &str,
-            to: &str,
-            message: &str,
-        ) -> Result<Option<Oid>> {
-            let commit_id = commit_rename(&self.repo.lock().unwrap(), from, to, message)?;
-            self.nudge_cache().await;
-            Ok(commit_id)
+            path: &str,
+            name: &str,
+            message: Option<&str>,
+            dry_run: bool,
+        ) -> Result<Option<NoteMoved>> {
+            let renamed = commit_rename_in_place(&self.repo.lock().unwrap(), path, name, message, dry_run)?;
+            if renamed.as_ref().is_some_and(|renamed| renamed.commit.is_some()) {
+                self.nudge_cache().await;
+            }
+            Ok(renamed)
         }
 
         /// Move a note in the note tree, or a task in the task tree, as `commit_move` does: the
@@ -4672,11 +4767,11 @@ mod models {
             &self,
             tree: Tree,
             path: &str,
-            parent: Option<&str>,
+            destination: crate::note_moves::Destination<'_>,
             message: Option<&str>,
             dry_run: bool,
         ) -> Result<Option<NoteMoved>> {
-            let moved = commit_move(&self.repo.lock().unwrap(), tree, path, parent, message, dry_run)?;
+            let moved = commit_move(&self.repo.lock().unwrap(), tree, path, destination, message, dry_run)?;
             if moved.as_ref().is_some_and(|moved| moved.commit.is_some()) {
                 self.nudge_cache().await;
             }
@@ -4800,9 +4895,6 @@ mod models {
             message: String,
             #[serde(default)]
             expected_etag: Option<String>,
-        },
-        Rename {
-            from: String,
         },
     }
 
