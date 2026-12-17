@@ -582,8 +582,8 @@ describe('save over a note', () => {
         expect(apiMocks.changeTask).toHaveBeenCalledWith(path, 'absent', expect.any(Object));
     });
 
-    // moried refuses it whatever happened since, so the reader is told that rather than of a
-    // change elsewhere that need not have been.
+    // moried refuses it whatever happened since, short of the note already saying all of it, so
+    // the reader is told that rather than of a change elsewhere that need not have been.
     it('says why a save of a note read without an ETag was refused', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce(preconditionFailed());
@@ -718,8 +718,9 @@ describe('setStatus', () => {
 
     // moried requires a version, and the view names the one it drew: a task drawn from a listing
     // too old to carry one is named so that moried refuses the change as one of a task changed
-    // since, rather than making it unchecked. Refused whether or not anything changed, which the
-    // reader is told as it is, and the listing is taken again to carry one.
+    // since, rather than making it unchecked. Refused whether or not anything changed, short of
+    // the note already saying it, which the reader is told as it is, and the listing is taken again
+    // to carry one.
     it('names a version for a task drawn without one, which moried refuses', async () => {
         const { store } = await storeWith(sample);
         const path = `.tasks/${uuid(3)}.md`;

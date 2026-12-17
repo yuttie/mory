@@ -236,10 +236,10 @@ export const useTasksStore = defineStore('tasks', () => {
         // device -- and moried makes the change of the note as it stands only where what it changes
         // is as it was read: a change elsewhere to anything else stays, and one to what it changes
         // is not undone unannounced. A note read without a version names one no note has, and is
-        // refused whatever happened since rather than changed unchecked, its reader told so. A task
-        // not read from a note is a new one, made only where there is none: a read that failed
-        // leaves the editor holding no task, and offering to create one over the note it could not
-        // read.
+        // refused whatever happened since rather than changed unchecked, its reader told so, unless
+        // the note already says all the save changes, which writes nothing. A task not read from a
+        // note is a new one, made only where there is none: a read that failed leaves the editor
+        // holding no task, and offering to create one over the note it could not read.
         try {
             if (task.source === undefined) {
                 const created = await files.createTasks([{ path, task: changeOf(undefined, task) }]);
@@ -317,8 +317,9 @@ export const useTasksStore = defineStore('tasks', () => {
     // was drawn: `what` changed since (412), or the task left the path the view drew it at (404),
     // moved, renamed or deleted elsewhere. The listing is taken again, so the view shows it as it
     // is, and the reader is told; after a move, a change made again names the path the task is at
-    // now. A view drawn without a version is refused whatever happened since, so it says that
-    // rather than claim a change elsewhere that need not have been.
+    // now. A view drawn without a version is refused whatever happened since, short of the note
+    // already saying all the change does, so it says that rather than claim a change elsewhere
+    // that need not have been.
     async function refusedAsListed(error: unknown, what: string, version: string | undefined): Promise<unknown> {
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         if (status !== 412 && status !== 404) {
