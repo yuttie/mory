@@ -5,7 +5,8 @@ import { MORIED_SCALARS } from '../src/frontmatter';
 // `backend/src/mcp/task_tools.rs`, behind `POST /v2/tasks` and `POST /v2/task-changes`), for the
 // mocked backend to answer with. moried's own tests hold the real one, which edits a note in place
 // and checks every value; this follows it far enough for a test to see what a view asked for and
-// what the note then holds, and refuses no value: only a request moried could not read at all.
+// what the note then holds, and refuses no value: a request moried could not read at all is
+// refused before it comes here, read as `bodies.ts` reads one.
 
 export interface TaskBody {
     title?: string;
@@ -26,48 +27,6 @@ export interface TaskBody {
 const MEASURES = ['importance', 'lead_time', 'estimate'] as const;
 const DATES = ['available_from', 'due_by', 'deadline'] as const;
 const ALARMS = ['due_by', 'deadline'] as const;
-
-// The keys moried reads in each part of a request, every one of which it declares with
-// `deny_unknown_fields`: a key besides these refuses the whole request, as axum answers a body
-// that does not deserialize, with 422.
-const BODY_KEYS = ['title', 'body', 'tags', 'status', ...MEASURES, ...DATES, 'due_by_alarms', 'deadline_alarms', 'clear'];
-const STATUS_KEYS = [
-    'kind', 'waiting_for', 'expected_by', 'contact', 'follow_up_at', 'blocked_by', 'hold_reason',
-    'review_at', 'completed_at', 'completion_note', 'canceled_at', 'cancel_reason',
-];
-
-function unknownKey(value: unknown, known: readonly string[], where: string): string | undefined {
-    const key = Object.keys(value as object).find((each) => !known.includes(each));
-    return key === undefined ? undefined : `${where}: unknown field \`${key}\``;
-}
-
-function unknownInBody(body: TaskBody, where: string): string | undefined {
-    return unknownKey(body, BODY_KEYS, where)
-        ?? (body.status === undefined ? undefined : unknownKey(body.status, STATUS_KEYS, `${where}.status`));
-}
-
-// What moried would refuse to deserialize in the body of `POST /v2/task-changes` (`TaskChange` in
-// `backend/src/main.rs`), or `undefined` for one it reads.
-export function unreadChange(request: object): string | undefined {
-    // A change names the version it was made of: moried reads none of a change without one.
-    const { version } = request as { version?: unknown };
-    if (version === undefined) {
-        return 'request: missing field `version`';
-    }
-    if (typeof version !== 'string') {
-        return 'request.version: invalid type, expected a string';
-    }
-    return unknownKey(request, ['path', 'version', 'change'], 'request')
-        ?? unknownInBody((request as { change: TaskBody }).change, 'change');
-}
-
-// The same of `POST /v2/tasks` (`NewTasks` and `NewTask`).
-export function unreadCreation(request: object): string | undefined {
-    const tasks = (request as { tasks: { task: TaskBody }[] }).tasks;
-    return unknownKey(request, ['tasks'], 'request')
-        ?? tasks.map((task, index) => unknownKey(task, ['path', 'task'], `tasks[${index}]`)
-            ?? unknownInBody(task.task, `tasks[${index}].task`)).find((why) => why !== undefined);
-}
 
 // A note cut into its frontmatter, without the fences, and what follows them.
 function parts(text: string): { frontmatter: string | null; rest: string } {

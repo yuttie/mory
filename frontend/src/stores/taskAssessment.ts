@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import axios from 'axios';
 
+import { ReadWithoutVersion } from '@/api';
 import { useFilesStore } from '@/stores/files';
 import { DEFAULT_TASK_ASSESSMENT_PROMPT, TASK_ASSESSMENT_PROMPT_PATH, readTaskAssessmentPrompt } from '@/task-assessment';
 
@@ -14,8 +15,9 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
     const custom = ref<string | null>(null);
     const prompt = computed(() => custom.value ?? DEFAULT_TASK_ASSESSMENT_PROMPT);
     // The version of the file `custom` was read from, `absent` for none: named to the server so an
-    // unchanged file is not fetched again, and what a save replaces.
-    const version = ref('absent');
+    // unchanged file is not fetched again, and what a save replaces. `undefined` where it was read
+    // without one, which a save is refused over rather than sent unchecked.
+    const version = ref<string | undefined>('absent');
     const error = ref('');
     // Until a read succeeds, `prompt` is only the default standing in for whatever the file says.
     let hasRead = false;
@@ -96,8 +98,9 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
     ///
     /// Throws a `TaskAssessmentPromptConflict`, writing nothing, if the file is no longer at
     /// `basedOn` -- changed by hand, through MCP, on another machine -- rather than replacing a
-    /// change its author has not seen.
-    async function save(text: string, basedOn: string): Promise<void> {
+    /// change its author has not seen, and a `ReadWithoutVersion` where `basedOn` is `undefined`,
+    /// the file read without the version it was at, since nothing could check that.
+    async function save(text: string, basedOn: string | undefined): Promise<void> {
         const read = readTaskAssessmentPrompt(text);
         const next = read === DEFAULT_TASK_ASSESSMENT_PROMPT ? null : read;
         if (next === null) {
@@ -108,6 +111,10 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
                 }
             }
             else {
+                // Without one, moried would delete whatever is there.
+                if (basedOn === undefined) {
+                    throw new ReadWithoutVersion(TASK_ASSESSMENT_PROMPT_PATH);
+                }
                 try {
                     // Only the version read: moried checks as it deletes.
                     await files.remove(TASK_ASSESSMENT_PROMPT_PATH, basedOn);
@@ -125,6 +132,9 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
             version.value = 'absent';
         }
         else if (basedOn !== version.value || next !== custom.value) {
+            if (basedOn === undefined) {
+                throw new ReadWithoutVersion(TASK_ASSESSMENT_PROMPT_PATH);
+            }
             try {
                 await files.writeChecked(TASK_ASSESSMENT_PROMPT_PATH, `${next}\n`, basedOn);
             }
@@ -140,7 +150,7 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
         hasRead = true;
         await load();
     }
-    async function currentVersion(): Promise<string> {
+    async function currentVersion(): Promise<string | undefined> {
         try {
             return (await files.readVersion(TASK_ASSESSMENT_PROMPT_PATH)).etag;
         }

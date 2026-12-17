@@ -14,7 +14,7 @@ const apiMocks = vi.hoisted(() => ({
         async () => ({ data: null })),
     // Through `getNote` and `addNote`, which the tests set up and look at: the version is all
     // these add, and only the tests of the check look at that.
-    getFile: vi.fn(async (path: string): Promise<{ content: string | null; etag: string }> =>
+    getFile: vi.fn(async (path: string): Promise<{ content: string | null; etag: string | undefined }> =>
         ({ content: (await apiMocks.getNote(path)).data, etag: '"as-read"' })),
     saveFileChecked: vi.fn(async (path: string, content: string, _expected: string): Promise<string | undefined> => {
         await apiMocks.addNote(path, content);
@@ -28,7 +28,11 @@ const apiMocks = vi.hoisted(() => ({
     getImportedEvents: vi.fn<(start: string, end: string) => Promise<ImportedEventsResponse>>(),
 }));
 
-vi.mock('@/api', () => apiMocks);
+// The refusal of a save over a file read without its version is the store's own to throw, as is.
+vi.mock('@/api', async (importOriginal) => ({
+    ReadWithoutVersion: (await importOriginal<typeof import('@/api')>()).ReadWithoutVersion,
+    ...apiMocks,
+}));
 
 async function load() {
     vi.resetModules();
@@ -618,6 +622,20 @@ describe('a configuration changed since it was read', () => {
         }));
 
         await expect(store.saveTaskDateColors({ deadline: '#b71c1c' })).rejects.toThrow('changed since');
+        expect(store.taskDateColors).toEqual({});
+    });
+
+    // Read without the version it was at, the file has nothing to be checked against: sent without
+    // one, moried would write it whatever it holds now, and the reader would be told nothing.
+    it('is not written over where it was read without its version', async () => {
+        apiMocks.getFile.mockImplementationOnce(async (path: string) => ({ content: (await apiMocks.getNote(path)).data, etag: undefined }));
+        const store = await storeWith(YAML_FILE);
+        await store.loadConfiguration();
+
+        const error = await store.saveTaskDateColors({ deadline: '#b71c1c' }).catch((refusal: Error) => refusal);
+
+        expect(String(error)).toContain('.mory/calendars.yaml was read without the version it was at');
+        expect(apiMocks.saveFileChecked).not.toHaveBeenCalled();
         expect(store.taskDateColors).toEqual({});
     });
 });

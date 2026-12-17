@@ -3,8 +3,9 @@ import YAML from 'yaml';
 import { createHash } from 'node:crypto';
 import { changePlans, Refused, type Change } from './plan-changes';
 import { CREATED_AT, held } from './creation';
-import { move, rename } from './moves';
-import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike, unreadChange, unreadCreation } from './task-changes';
+import { inTaskTree, move, rename, taskDirectoryOf } from './moves';
+import { NEW_TASKS, NOTE_SAVE, TASK_CHANGE, TASK_DELETION, readBody, versionNamed } from './bodies';
+import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike } from './task-changes';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
 // VITE_APP_API_URL of its own: `playwright.config.ts` hands this value to the dev
@@ -79,17 +80,24 @@ export async function mockBackend(
     const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], taskChanges: [], taskCreations: [], deletes: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
-    // Every version handed out, by the ID it names, with what it named, as moried reads a version
-    // named from the blobs the repository keeps.
+    // Every version handed out, by its ETag, with what it named, as moried reads a version named
+    // from the blobs the repository keeps.
     const versions = new Map<string, string>();
     const etagOf = (content: string) => {
-        const id = createHash('sha1').update(content).digest('hex');
-        versions.set(id, content);
-        return `"${id}"`;
+        const etag = `"${createHash('sha1').update(content).digest('hex')}"`;
+        versions.set(etag, content);
+        return etag;
     };
-    // What a change's version names, read as moried reads one (`content_at_version`): the ID, weak
-    // or strong, quoted or not, in either case.
-    const contentAt = (version: string) => versions.get(version.replace(/^W\//, '').replace(/^"+|"+$/g, '').toLowerCase());
+    // What a change's version names (`content_at_version`).
+    const contentAt = (version: string) => {
+        const named = versionNamed(version);
+        return named === undefined ? undefined : versions.get(named);
+    };
+    // Whether a version a deletion or a save names is the one a file is at, as moried compares the
+    // two (`models::same_version`). A query without one names none; a blank one names no version
+    // the file is at.
+    const atVersion = (version: string | null | undefined, current: string) =>
+        version == null || versionNamed(version) === etagOf(current);
 
     await signIn(context);
     await context.route(`${API_URL}**`, async (route) => {
@@ -150,7 +158,9 @@ export async function mockBackend(
             }
             else {
                 const etag = etagOf(content);
-                await route.fulfill(request.headers()['if-none-match'] === etag
+                // Any tag the header lists, read as every version is (`v2::holds_version`).
+                const holds = (request.headers()['if-none-match'] ?? '').split(',').some((tag) => versionNamed(tag) === etag);
+                await route.fulfill(holds
                     ? { status: 304, headers: { etag, 'access-control-expose-headers': 'ETag' } }
                     : { body: content, headers: { etag, 'access-control-expose-headers': 'ETag' }, contentType: 'text/plain' });
             }
@@ -185,12 +195,23 @@ export async function mockBackend(
         // A task changed as moried changes one: only what is named, of the note as it stands where
         // what it names is as it was in the version named.
         if (path === '/api/v2/task-changes' && request.method() === 'POST') {
-            const unread = unreadChange(request.postDataJSON());
-            if (unread !== undefined) {
-                await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
+            const read = readBody(request.postDataJSON(), TASK_CHANGE);
+            if ('unread' in read) {
+                await route.fulfill({ status: 422, body: read.unread, contentType: 'text/plain' });
                 return;
             }
-            const { path: task, version, change } = request.postDataJSON() as { path: string; version: string; change: TaskBody };
+            const { path: task, version, change } = read.value as { path: string; version: string; change: TaskBody };
+            // Held to the task tree before the note is looked for, as moried holds it
+            // (`task_tools::task_path`): a `task:` block outside it makes no task, and a file in it
+            // that is not a note holds none.
+            if (!inTaskTree(task)) {
+                await route.fulfill({ status: 409, body: `${JSON.stringify(task)} is not in the task tree, so a \`task:\` block there would not make it a task.`, contentType: 'text/plain' });
+                return;
+            }
+            if (mimeTypeOf(task) !== 'text/markdown') {
+                await route.fulfill({ status: 409, body: `${JSON.stringify(task)} is ${mimeTypeOf(task)}, not a note, so it holds no task to change.`, contentType: 'text/plain' });
+                return;
+            }
             const current = files.get(task);
             if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
@@ -220,12 +241,12 @@ export async function mockBackend(
         // Tasks made as moried makes them: all of them in one commit, or none where one is taken,
         // or is under a task that is neither there nor made before it among them.
         if (path === '/api/v2/tasks' && request.method() === 'POST') {
-            const unread = unreadCreation(request.postDataJSON());
-            if (unread !== undefined) {
-                await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
+            const read = readBody(request.postDataJSON(), NEW_TASKS);
+            if ('unread' in read) {
+                await route.fulfill({ status: 422, body: read.unread, contentType: 'text/plain' });
                 return;
             }
-            const { tasks } = request.postDataJSON() as { tasks: { path: string; task: TaskBody }[] };
+            const { tasks } = read.value as { tasks: { path: string; task: TaskBody }[] };
             const taken = tasks.find((task) => files.has(task.path));
             if (taken !== undefined) {
                 await route.fulfill({ status: 409, body: `"${taken.path}" already exists.`, contentType: 'text/plain' });
@@ -258,20 +279,38 @@ export async function mockBackend(
         // A task deleted as moried deletes one: not while anything is in the directory named by
         // its UUID, where its subtasks are.
         if (path === '/api/v2/task-deletions' && request.method() === 'POST') {
-            const { path: task, version } = request.postDataJSON() as { path: string; version?: string };
+            const read = readBody(request.postDataJSON(), TASK_DELETION);
+            if ('unread' in read) {
+                await route.fulfill({ status: 422, body: read.unread, contentType: 'text/plain' });
+                return;
+            }
+            const { path: task, version } = read.value as { path: string; version?: string };
             const current = files.get(task);
             if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
                 return;
             }
-            // Only the version named, where one is: a task saved since is left.
-            if (version !== undefined && version !== etagOf(current)) {
-                await route.fulfill({ status: 412, json: {} });
+            // In moried's order (`commit_task_delete`): a file outside the tree is no task, and one
+            // with anything under it is refused whatever version it is at.
+            const directory = taskDirectoryOf(task);
+            if (directory === null) {
+                await route.fulfill({ status: 409, body: `${task} is not in the task tree: a task's file is under .tasks/ and its name ends with a UUIDv4.`, contentType: 'text/plain' });
                 return;
             }
-            const directory = `${task.slice(0, task.lastIndexOf('/'))}/${task.replace(/\.[^./]+$/, '').slice(-36)}/`;
-            if ([...files.keys()].some((name) => name.startsWith(directory))) {
-                await route.fulfill({ status: 409, body: 'It has subtasks. Delete them, or move them elsewhere, first.', contentType: 'text/plain' });
+            const under = [...files.keys()].filter((name) => name.startsWith(`${directory}/`));
+            if (under.length > 0) {
+                await route.fulfill({
+                    status: 409,
+                    body: under.some(inTaskTree)
+                        ? 'It has subtasks. Delete them, or move them elsewhere, first.'
+                        : `It has files under it, in ${directory}/. Delete them, or move them elsewhere, first.`,
+                    contentType: 'text/plain',
+                });
+                return;
+            }
+            // Only the version named, where one is: a task saved since is left.
+            if (!atVersion(version, current)) {
+                await route.fulfill({ status: 412, json: {} });
                 return;
             }
             files.delete(task);
@@ -327,7 +366,7 @@ export async function mockBackend(
                 }
                 // Only the version the query names, where it names one.
                 const version = new URL(request.url()).searchParams.get('version');
-                if (version !== null && version !== etagOf(current)) {
+                if (!atVersion(version, current)) {
                     await route.fulfill({ status: 412, json: {} });
                     return;
                 }
@@ -338,9 +377,17 @@ export async function mockBackend(
                 return;
             }
             if (request.method() === 'PUT') {
-                const expected = request.postDataJSON().Save.expected_etag;
+                const read = readBody(request.postDataJSON(), NOTE_SAVE);
+                if ('unread' in read) {
+                    await route.fulfill({ status: 422, body: read.unread, contentType: 'text/plain' });
+                    return;
+                }
+                const save = (read.value as { Save: { content: string; expected_etag?: string } }).Save;
+                const expected = save.expected_etag;
                 const current = files.get(notePath);
-                if (expected !== undefined && expected !== (current === undefined ? 'absent' : etagOf(current))) {
+                // Made only where there is none for `absent`, and only over the version named for
+                // any other.
+                if (expected !== undefined && (current === undefined ? expected !== 'absent' : !atVersion(expected, current))) {
                     await route.fulfill({ status: 412, json: {} });
                     return;
                 }
@@ -354,7 +401,7 @@ export async function mockBackend(
                     });
                     return;
                 }
-                const sent = request.postDataJSON().Save.content as string;
+                const sent = save.content;
                 // As moried saves a note: given its `created_at` when it is made, and keeping it.
                 const saved = held(notePath, sent, current);
                 if ('refused' in saved) {

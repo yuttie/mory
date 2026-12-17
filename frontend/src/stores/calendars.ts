@@ -29,7 +29,7 @@ import type {
     ImportedOccurrence,
     ImportedSeries,
 } from '@/api';
-import { getImportedEvents } from '@/api';
+import { ReadWithoutVersion, getImportedEvents } from '@/api';
 import type { ConfiguredCategory, EventCategories, TaskDateColors } from '@/events';
 import { categoryMapOf } from '@/events';
 import { useFilesStore } from '@/stores/files';
@@ -197,8 +197,9 @@ export const useCalendarsStore = defineStore('calendars', () => {
     let unreadable: unknown = null;
 
     // The version of the file the store holds, for a write to be checked against: `absent` when
-    // there was none, `null` when it is not known.
-    let version: string | null = null;
+    // there was none, `null` when it is not known, and `undefined` when the file was read without
+    // one, which no write is sent over unchecked.
+    let version: string | null | undefined = null;
 
     async function readConfiguration(): Promise<CalendarSubscription[]> {
         try {
@@ -322,6 +323,9 @@ export const useCalendarsStore = defineStore('calendars', () => {
                 + 'replace everything in it with this change. Fix the file, or open the settings '
                 + 'again once it can be read.',
             );
+        }
+        if (version === undefined) {
+            throw new ReadWithoutVersion(CALENDARS_PATH);
         }
         if (change.subscriptions !== undefined && heldCalendars !== undefined) {
             throw new Error(
