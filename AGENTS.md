@@ -235,7 +235,12 @@ whole file, with what a model read some turns ago, so it asks for the `version` 
 with that -- the blob's ID -- and is refused, through the same checked save, where the note is no
 longer at it; `create_note` and `update_note` answer with the version they left. The web app's
 note view saves the same way, over the version it read (`files.writeNote`), and asks its reader
-only once moried has refused. A deletion names the version as well, where whoever asks has read
+only once moried has refused. Nothing the web app read without its version -- an answer that
+carried no ETag, which moried always sends but what stands between may drop -- is written
+unchecked, as a save naming no version would be, and a reader refused one is told why: the note
+view compares such a note with what is there before saving over the version that finds, as it
+does once refused, the settings refuse to save over such a file (`ReadWithoutVersion`), and the
+task editor names `absent` for such a task, which moried refuses. A deletion names the version as well, where whoever asks has read
 the file -- `delete_note` and `delete_task` given the `version` `read_note` gave, the task editor
 with the task it shows, the settings with the prompt they hold -- and `commit_delete` and
 `commit_task_delete` leave a file at another version (`models::Stale`, a 412); a deletion from a
