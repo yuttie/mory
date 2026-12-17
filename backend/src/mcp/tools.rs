@@ -1471,8 +1471,9 @@ pub async fn update_note(
 
     // Only over the version the caller read. This replaces the whole file, so over any other it
     // would take back whatever had been saved since -- in the web app, by another tool -- without
-    // either side being told. The version is the blob's ID, as an ETag spells one.
-    let expected = version_tag(Some(&args.version)).unwrap_or_default();
+    // either side being told. The version is the blob's ID, however it is spelt, and never the
+    // `absent` a save of a new file names.
+    let expected = crate::models::version_named(&args.version).unwrap_or_default();
     match state.save_note_checked(&path, args.content.as_bytes(), &args.message, &expected).await {
         Ok(Some(commit)) => NoteWritten::of(state, path, commit, args.message, &args.content),
         Ok(None) => Ok(tool_error(format!(
@@ -1500,18 +1501,6 @@ pub struct DeleteNoteArgs {
     pub message: String,
 }
 
-/// A `version` as a tool is given one, spelt as the ETag the checked writes compare: the blob's
-/// ID in quotes, in the lower case Git writes it in, whether or not it came with them, and with
-/// no weak mark, which names the same blob (`models::same_version`). Spelt otherwise, the version
-/// a note is at would be refused as one it has changed since.
-pub fn version_tag(version: Option<&str>) -> Option<String> {
-    version.map(|version| {
-        let id = version.trim();
-        let id = id.strip_prefix("W/").unwrap_or(id).trim_matches('"');
-        format!("\"{}\"", id.to_ascii_lowercase())
-    })
-}
-
 pub async fn delete_note(
     state: &AppState,
     args: DeleteNoteArgs,
@@ -1523,7 +1512,9 @@ pub async fn delete_note(
         Err(message) => return Ok(tool_error(message)),
     };
 
-    match state.delete_note(&path, &args.message, version_tag(args.version.as_deref()).as_deref()).await {
+    // As given: the deletion reads it as every door does, and a blank one names no version the
+    // note is at, rather than none, which would delete it unchecked.
+    match state.delete_note(&path, &args.message, args.version.as_deref()).await {
         Ok(Some(commit)) => json_result(&WriteOutput {
             path,
             commit: commit.to_string(),
@@ -1773,25 +1764,6 @@ mod tests {
         }
     }
 
-    /// A version names a blob by its ID, so it is the same version however it is given: in
-    /// quotes or not, marked weak as a proxy marks an ETag it compressed, or in capitals, which a
-    /// hexadecimal ID reads alike.
-    #[test]
-    fn a_version_names_its_blob_however_it_is_spelt() {
-        let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
-        for given in [
-            blob.to_owned(),
-            format!("\"{blob}\""),
-            format!(" {blob}\n"),
-            format!("W/\"{blob}\""),
-            format!("W/{blob}"),
-            blob.to_ascii_uppercase(),
-        ] {
-            assert_eq!(version_tag(Some(&given)), Some(format!("\"{blob}\"")), "{given:?}");
-        }
-        assert_eq!(version_tag(None), None);
-    }
-
     /// A write answers with the version of what it wrote, and with the text only where that is
     /// not the text it was sent.
     #[test]
@@ -1826,7 +1798,7 @@ mod tests {
             "message": "Done",
             "version": "ce013625030ba8dba906f756967f9e9ca394464a",
         }));
-        assert_eq!(version_tag(answer["version"].as_str()).as_deref(), Some("\"ce013625030ba8dba906f756967f9e9ca394464a\""));
+        assert_eq!(answer["version"].as_str().and_then(crate::models::version_named).as_deref(), Some("\"ce013625030ba8dba906f756967f9e9ca394464a\""));
     }
 
     fn yaml(text: &str) -> serde_yaml::Value {
@@ -2027,7 +1999,7 @@ mod tests {
         let summaries = task_summaries(&entries, &args, &crate::urgency::Settings::default(), now, chrono_tz::Asia::Tokyo);
         let summary = serde_json::to_value(&summaries[0].1).unwrap();
         assert_eq!(summary["version"], blob);
-        assert_eq!(super::version_tag(summary["version"].as_str()).as_deref(), Some(entries[0].version.as_str()));
+        assert_eq!(summary["version"].as_str().and_then(crate::models::version_named).as_deref(), Some(entries[0].version.as_str()));
     }
 
     #[test]
@@ -2045,7 +2017,7 @@ mod tests {
         let events = events_in_window(&entries, day("2026-11-01"), day("2026-11-07"), &view);
         let event = serde_json::to_value(&events[0]).unwrap();
         assert_eq!(event["version"], blob);
-        assert_eq!(super::version_tag(event["version"].as_str()).as_deref(), Some(entries[0].version.as_str()));
+        assert_eq!(event["version"].as_str().and_then(crate::models::version_named).as_deref(), Some(entries[0].version.as_str()));
     }
 
     const TASK_A: &str = ".tasks/6f1c2c1e-2b1a-4d6e-9f3a-1b2c3d4e5f60.md";
@@ -2306,7 +2278,7 @@ mod tests {
         let read = serde_json::to_value(read_of("long.md", blob, long.as_bytes()).unwrap()).unwrap();
         assert_eq!(read["truncated_at_bytes"], MAX_NOTE_BYTES);
         assert_eq!(read["version"], blob.to_string());
-        assert_eq!(version_tag(read["version"].as_str()).as_deref(), Some("\"ce013625030ba8dba906f756967f9e9ca394464a\""));
+        assert_eq!(read["version"].as_str().and_then(crate::models::version_named).as_deref(), Some("\"ce013625030ba8dba906f756967f9e9ca394464a\""));
         let whole = serde_json::to_value(read_of("short.md", blob, b"# Short\n").unwrap()).unwrap();
         assert_eq!(whole, serde_json::json!({ "path": "short.md", "content": "# Short\n", "version": blob.to_string() }));
         assert!(read_of("photo.png", blob, b"short enough").unwrap_err().contains("image/png"));

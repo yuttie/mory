@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_yaml::{Mapping, Value};
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_note};
+use super::tools::{alarm_list, note_to_edit, safe_path, write_note};
 use super::tool_error;
 use crate::models::AppState;
 use crate::note_events;
@@ -873,7 +873,7 @@ fn check_version(
     made_of: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<(), String> {
     // A blank one names no version, rather than one the note has changed since.
-    let Some(version) = version_tag(version).filter(|version| version != "\"\"") else {
+    let Some(version) = version.and_then(crate::models::version_named) else {
         return Err(format!(
             "{path:?} was not changed: name the `version` read_note or list_events gave for it, so \
              that a change made there since, in the web app or by another tool, is not undone \
@@ -934,7 +934,7 @@ fn says_already(text: &str, read: Option<&str>, args: &EventArgs, asks: Asks, zo
 
 /// The note at the version a call names, where the repository holds one.
 fn text_at(version: Option<&str>, made_of: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<String> {
-    made_of(&version_tag(version)?).and_then(|bytes| String::from_utf8(bytes).ok())
+    made_of(version?).and_then(|bytes| String::from_utf8(bytes).ok())
 }
 
 async fn apply_event(

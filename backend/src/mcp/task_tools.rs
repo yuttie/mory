@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 use super::frontmatter::{self, Change};
-use super::tools::{alarm_list, note_to_edit, safe_path, version_tag, write_note, WriteOutput};
+use super::tools::{alarm_list, note_to_edit, safe_path, write_note, WriteOutput};
 use super::{json_result, tool_error};
 use crate::models::{AppState, ListEntry};
 use crate::note_time::now_local;
@@ -418,7 +418,7 @@ fn check_version(
     made_of: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<(), String> {
     // A blank one names no version, rather than one the note has changed since.
-    let Some(version) = version_tag(version).filter(|version| version != "\"\"") else {
+    let Some(version) = version.and_then(crate::models::version_named) else {
         return Err(format!(
             "{path:?} was not changed: name the `version` read_note or list_tasks gave for it, so \
              that a change made there since, in the web app or by another tool, is not undone \
@@ -643,7 +643,9 @@ pub async fn delete_task(
         Ok(path) => path,
         Err(message) => return Ok(tool_error(message)),
     };
-    match state.delete_task(&path, &args.message, version_tag(args.version.as_deref()).as_deref()).await {
+    // As given: the deletion reads it as every door does, and a blank one names no version the
+    // task is at, rather than none, which would delete it unchecked.
+    match state.delete_task(&path, &args.message, args.version.as_deref()).await {
         Ok(Some(commit)) => json_result(&WriteOutput {
             path,
             commit: commit.to_string(),

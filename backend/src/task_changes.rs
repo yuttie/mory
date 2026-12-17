@@ -455,9 +455,13 @@ mod tests {
         let retitled = body(serde_json::json!({"title": "Draft"}));
         assert!(matches!(edit(path, found(), &version, &made_of, &retitled), Err(Refusal::Stale)));
         assert!(matches!(edit(path, found(), "\"0\"", &made_of, &done), Err(Refusal::Stale)));
-        // Named as it stands, a change is made whatever it sets.
-        let current = format!("W/\"{}\"", blob(&now));
-        assert!(edit(path, found(), &current, &|_| None, &retitled).is_ok());
+        // Named as it stands, however it is spelt, a change is made whatever it sets: the version
+        // is read as at every other door, rather than found the note it was made of only by the
+        // blob it names.
+        let id = blob(&now).to_string();
+        for current in [format!("W/\"{id}\""), id.clone(), id.to_ascii_uppercase(), format!(" \"{id}\" ")] {
+            assert!(edit(path, found(), &current, &|_| None, &retitled).is_ok(), "{current:?}");
+        }
     }
 
     /// The web app names a version with every change, as the task tools must name one: a change

@@ -1379,8 +1379,9 @@ async fn put_notes_path(
 
 #[derive(Debug, Deserialize)]
 struct Deletion {
-    /// The version to delete, as an ETag spells one: a file at another is left, with 412. In the
-    /// query rather than an `If-Match` header, which the browser would have to be allowed to send.
+    /// The version to delete, however it is spelt (`models::version_named`): a file at another is
+    /// left, with 412. In the query rather than an `If-Match` header, which the browser would have
+    /// to be allowed to send.
     version: Option<String>,
 }
 
@@ -3140,7 +3141,8 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
     pub struct TaskDeletion {
         /// The task to delete.
         pub path: String,
-        /// The version to delete, as an ETag spells one: a task at another is left.
+        /// The version to delete, however it is spelt (`models::version_named`): a task at another
+        /// is left.
         pub version: Option<String>,
     }
 
@@ -3973,15 +3975,33 @@ mod models {
         Ok((blob.id(), blob.content().to_vec()))
     }
 
-    /// Whether two entity tags name the same version, either or both marked weak: RFC 9110's weak
-    /// comparison. A proxy that compresses a response on its way marks its ETag weak, as nginx does
-    /// whenever it gzips one, and what moried's tags name, a blob or a commit by the hash of its
-    /// content, is the same either way.
+    /// The version `version` names, spelt as moried's ETags spell one: the ID in quotes, in the
+    /// lower case Git writes it in. `None` for a blank one, which names none.
+    ///
+    /// What a version names is a blob or a commit, by the hash of its content, so every door reads
+    /// one through this, and a version names its blob however it is spelt: marked weak or not, as
+    /// a proxy that compresses a response on its way marks its ETag, as nginx does whenever it
+    /// gzips one, and quoted or bare, in either case, as a model copies the ID it was given. A
+    /// word such as `absent` names no blob, and is read where a door gives it a meaning of its own.
+    pub(crate) fn version_named(version: &str) -> Option<String> {
+        let id = version.trim();
+        let id = id.strip_prefix("W/").unwrap_or(id).trim_matches('"').trim();
+        (!id.is_empty()).then(|| format!("\"{}\"", id.to_ascii_lowercase()))
+    }
+
+    /// What the blob `version` names holds, however it is spelt (`version_named`): the
+    /// repository keeps one once a commit has written it. `None` for a version naming no blob.
+    pub(crate) fn content_named(repo: &Repository, version: &str) -> Option<Vec<u8>> {
+        let id = version_named(version)?;
+        let oid = Oid::from_str(id.trim_matches('"')).ok()?;
+        Some(repo.find_blob(oid).ok()?.content().to_vec())
+    }
+
+    /// Whether two versions name the same blob or commit, however each is spelt (`version_named`):
+    /// RFC 9110's weak comparison of entity tags, and an ID given bare or in capitals too. A blank
+    /// one names none, so matches nothing, not even another blank one.
     pub(crate) fn same_version(a: &str, b: &str) -> bool {
-        fn opaque(tag: &str) -> &str {
-            tag.strip_prefix("W/").unwrap_or(tag)
-        }
-        opaque(a) == opaque(b)
+        version_named(a).is_some_and(|a| version_named(b) == Some(a))
     }
 
     /// Check the file version and commit under the caller's repository lock.
@@ -4004,8 +4024,9 @@ mod models {
             .ok()
             .filter(|entry| entry.kind() != Some(git2::ObjectType::Tree))
             .map(|entry| entry.id());
-        // Weak or strong, the tag names the blob read, whose ID is the hash of its content, so the
-        // version is still known exactly.
+        // However it is spelt, the version names the blob read, whose ID is the hash of its
+        // content, so it is still known exactly. `absent`, spelt so and no other way, is what a
+        // save of a new file names.
         let matches = match current {
             Some(oid) => same_version(expected, &format!("\"{oid}\"")),
             None => expected == "absent",
@@ -4380,8 +4401,10 @@ mod models {
 
     impl std::error::Error for Stale {}
 
-    /// Whether the file `entry` is the version `expected` names, as an ETag spells one. Anything
-    /// passes where no version is named: a deletion may be of a path alone, as from a listing.
+    /// Whether the file `entry` is the version `expected` names, however it is spelt
+    /// (`version_named`). Anything passes where no version is named: a deletion may be of a path
+    /// alone, as from a listing. A blank one is not the same as none, and names no version a file
+    /// is at: read as none, a request whose version came out blank would delete unchecked.
     fn at_version(entry: &IndexEntry, expected: Option<&str>) -> Result<(), Stale> {
         match expected {
             Some(expected) if !same_version(expected, &format!("\"{}\"", entry.id)) => Err(Stale),
@@ -4725,14 +4748,9 @@ mod models {
             Ok(commit_id)
         }
 
-        /// What a file held at `version`, as an ETag names one: the blob of that ID, which the
-        /// repository keeps once a commit has written it. `None` for a version naming no blob here.
+        /// What a file held at `version`, however it is spelt (`content_named`).
         pub fn content_at_version(&self, version: &str) -> Option<Vec<u8>> {
-            let id = version.strip_prefix("W/").unwrap_or(version).trim_matches('"');
-            let oid = Oid::from_str(id).ok()?;
-            let repo = self.repo.lock().unwrap();
-            let blob = repo.find_blob(oid).ok()?;
-            Some(blob.content().to_vec())
+            content_named(&self.repo.lock().unwrap(), version)
         }
 
         /// Refuse a stale plan edit while holding the same repository lock as its commit.
