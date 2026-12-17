@@ -79,6 +79,7 @@ mod schedule;
 mod search;
 mod task_moves;
 mod tasks;
+mod uploads;
 
 #[cfg(test)]
 mod tests;
@@ -1530,8 +1531,8 @@ async fn post_files(
         uuids.push(uuid);
     }
 
-    let outcomes = match state.save_files(&files).await {
-        Ok(outcomes) => outcomes,
+    let outcomes = match state.save_files(&files, None).await {
+        Ok((_, outcomes)) => outcomes,
         Err(e) => {
             tracing::error!("Failed to commit the upload: {:?}", e);
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -4110,7 +4111,8 @@ mod models {
         Written,
         /// HEAD already held the same content there, so there was nothing to write.
         Unchanged,
-        /// Something else was there, or above it, and would have been replaced or removed: what.
+        /// Why it was not written, and what to do instead: something else was there, or above it,
+        /// and would have been replaced or removed, or the path names no file.
         Refused(String),
     }
 
@@ -4123,8 +4125,9 @@ mod models {
             }
         }
 
-        /// Why it was not written, for the upload menu to say: a red mark alone cannot tell a
-        /// name already taken, which renaming the file mends, from a failure.
+        /// Why it was not written and what to do instead, for the upload menu and `upload_file`
+        /// to say as it is: a red mark alone cannot tell a name already taken, which renaming the
+        /// file mends, from a failure, and the way out is not the same for every refusal.
         pub fn reason(&self) -> Option<&str> {
             match self {
                 Uploaded::Refused(reason) => Some(reason),
@@ -4146,6 +4149,7 @@ mod models {
     pub(crate) fn commit_files(
         repo: &Repository,
         files: &[(Vec<u8>, Vec<u8>)],
+        message: Option<&str>,
     ) -> Result<(Option<Oid>, Vec<Uploaded>)> {
         let (mut index, head_commit) = head_index(repo)?;
         let mut outcomes = Vec::with_capacity(files.len());
@@ -4154,7 +4158,7 @@ mod models {
                 .context("failed to hash the blob")?;
             // One bad name refuses its own file, not the whole upload.
             if let Err(bad) = check_path(path) {
-                outcomes.push(Uploaded::Refused(bad.to_string()));
+                outcomes.push(Uploaded::Refused(format!("{bad}. Upload it under another name.")));
                 continue;
             }
             let outcome = match path_taken(&index, path) {
@@ -4166,7 +4170,18 @@ mod models {
                     Uploaded::Written
                 },
                 Some(Taken::File(existing)) if existing == blob_oid => Uploaded::Unchanged,
-                Some(taken) => Uploaded::Refused(conflict(path, &taken).to_string()),
+                Some(taken) => {
+                    // Replacing the file there is a way out only where one is there: a file above
+                    // the path is no file in the way to delete.
+                    let instead = match &taken {
+                        Taken::File(_) => "A file is uploaded only where there is none: upload it \
+                                           under another name, or delete the one there first if it \
+                                           is meant to be replaced.",
+                        Taken::Directory => "Upload it under another name.",
+                        Taken::FileAbove(_) => "Upload it under another path.",
+                    };
+                    Uploaded::Refused(format!("{}. {instead}", conflict(path, &taken)))
+                },
             };
             outcomes.push(outcome);
         }
@@ -4174,8 +4189,9 @@ mod models {
         if written == 0 {
             return Ok((None, outcomes));
         }
-        let message = format!("Upload {written} files");
-        Ok((Some(commit_index(repo, &mut index, &head_commit, &message)?), outcomes))
+        let counted = format!("Upload {written} files");
+        let message = message.unwrap_or(&counted);
+        Ok((Some(commit_index(repo, &mut index, &head_commit, message)?), outcomes))
     }
 
     impl AppState {
@@ -4443,16 +4459,19 @@ mod models {
             Ok(commit_id)
         }
 
-        /// Commit several blobs at once, as an upload of many files is, as `commit_files` does.
+        /// Commit several blobs at once, as an upload of many files is, as `commit_files` does,
+        /// under `message` or, without one, a message counting them. The commit is `None` when
+        /// nothing was written.
         pub async fn save_files(
             &self,
             files: &[(Vec<u8>, Vec<u8>)],
-        ) -> Result<Vec<Uploaded>> {
-            let (commit_id, outcomes) = commit_files(&self.repo.lock().unwrap(), files)?;
+            message: Option<&str>,
+        ) -> Result<(Option<Oid>, Vec<Uploaded>)> {
+            let (commit_id, outcomes) = commit_files(&self.repo.lock().unwrap(), files, message)?;
             if commit_id.is_some() {
                 self.nudge_cache().await;
             }
-            Ok(outcomes)
+            Ok((commit_id, outcomes))
         }
 
         pub async fn check_cache_state(

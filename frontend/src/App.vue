@@ -1077,9 +1077,11 @@ function uploadFiles(files: File[]) {
             const entry = uploadList.value.find(e => e.uuid === uuid);
             if (entry) {
                 entry.status = result;
-                // A file is refused only where its name is taken, so renaming it is the way out.
+                // moried says why a file was refused and what to do instead, which is not the same
+                // for every refusal: renaming the file mends a name already taken, but not a path
+                // that names no file.
                 entry.statusMessage = result === 'error'
-                    ? `${reason ?? 'It was refused'}. Rename the file and upload it again.`
+                    ? reason ?? 'It was refused. Rename the file and upload it again.'
                     : 'Successfully uploaded';
             }
         }
