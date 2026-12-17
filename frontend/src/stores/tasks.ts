@@ -235,10 +235,11 @@ export const useTasksStore = defineStore('tasks', () => {
         // the note can move on while it is -- completed through MCP, its dates set on another
         // device -- and moried makes the change of the note as it stands only where what it changes
         // is as it was read: a change elsewhere to anything else stays, and one to what it changes
-        // is not undone unannounced. A note read without a version is refused as one that changed,
-        // rather than changed unchecked. A task not read from a note is a new one, made only where
-        // there is none: a read that failed leaves the editor holding no task, and offering to
-        // create one over the note it could not read.
+        // is not undone unannounced. A note read without a version names one no note has, and is
+        // refused whatever happened since rather than changed unchecked, its reader told so. A task
+        // not read from a note is a new one, made only where there is none: a read that failed
+        // leaves the editor holding no task, and offering to create one over the note it could not
+        // read.
         try {
             if (task.source === undefined) {
                 const created = await files.createTasks([{ path, task: changeOf(undefined, task) }]);
@@ -251,6 +252,16 @@ export const useTasksStore = defineStore('tasks', () => {
             }
         }
         catch (error) {
+            // Refused whatever happened since, so it says that rather than claim a change elsewhere
+            // that need not have been, as a view drawn without a version does (`refusedAsListed`).
+            if (axios.isAxiosError(error) && error.response?.status === 412 && task.source !== undefined && task.etag === undefined) {
+                throw new Error(
+                    'The task was opened without the version it was read at, so this save could not '
+                        + 'be checked against it and was not made. Copy anything you want to keep, '
+                        + 'then close it and open it again.',
+                    { cause: error },
+                );
+            }
             if (axios.isAxiosError(error) && error.response?.status === 412) {
                 throw new Error(
                     'What this changes was changed elsewhere too since the task was opened. Copy '

@@ -582,6 +582,18 @@ describe('save over a note', () => {
         expect(apiMocks.changeTask).toHaveBeenCalledWith(path, 'absent', expect.any(Object));
     });
 
+    // moried refuses it whatever happened since, so the reader is told that rather than of a
+    // change elsewhere that need not have been.
+    it('says why a save of a note read without an ETag was refused', async () => {
+        const { store } = await storeWith(sample);
+        apiMocks.changeTask.mockRejectedValueOnce(preconditionFailed());
+
+        const error = await store.save({ ...read(uuid(3)), etag: undefined }, `.tasks/${uuid(3)}.md`).catch((refusal: Error) => refusal);
+
+        expect(String(error)).toContain('opened without the version it was read at');
+        expect(String(error)).not.toContain('changed elsewhere');
+    });
+
     // The editor stays open after a save, so the note may move on while it is: completed through
     // MCP, its dates set on another device. Changing it as the form reads would undo that
     // unannounced.
