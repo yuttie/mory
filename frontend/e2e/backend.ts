@@ -224,13 +224,13 @@ export async function mockBackend(
                 await route.fulfill({ status: 422, body: unread, contentType: 'text/plain' });
                 return;
             }
-            const { path: task, version, change } = request.postDataJSON() as { path: string; version?: string; change: TaskBody };
+            const { path: task, version, change } = request.postDataJSON() as { path: string; version: string; change: TaskBody };
             const current = files.get(task);
             if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
                 return;
             }
-            const madeOf = version === undefined || version === etagOf(current) ? current : versions.get(version);
+            const madeOf = version === etagOf(current) ? current : versions.get(version);
             if (madeOf === undefined || !readsAlike(madeOf, current, change)) {
                 await route.fulfill({ status: 412, json: {} });
                 return;
