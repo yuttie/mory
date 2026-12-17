@@ -1483,9 +1483,15 @@ pub struct DeleteNoteArgs {
 }
 
 /// A `version` as a tool is given one, spelt as the ETag the checked writes compare: the blob's
-/// ID in quotes, whether or not it came with them.
+/// ID in quotes, in the lower case Git writes it in, whether or not it came with them, and with
+/// no weak mark, which names the same blob (`models::same_version`). Spelt otherwise, the version
+/// a note is at would be refused as one it has changed since.
 pub fn version_tag(version: Option<&str>) -> Option<String> {
-    version.map(|version| format!("\"{}\"", version.trim().trim_matches('"')))
+    version.map(|version| {
+        let id = version.trim();
+        let id = id.strip_prefix("W/").unwrap_or(id).trim_matches('"');
+        format!("\"{}\"", id.to_ascii_lowercase())
+    })
 }
 
 pub async fn delete_note(
@@ -1706,6 +1712,25 @@ mod tests {
         for task in [".tasks/00000001-0000-4000-8000-000000000000.md", ".tasks/00000001-0000-4000-8000-000000000000/report-00000002-0000-4000-8000-000000000000.md"] {
             assert!(made_by_another_tool(task).is_some_and(|why| why.contains("create_task")), "{task}");
         }
+    }
+
+    /// A version names a blob by its ID, so it is the same version however it is given: in
+    /// quotes or not, marked weak as a proxy marks an ETag it compressed, or in capitals, which a
+    /// hexadecimal ID reads alike.
+    #[test]
+    fn a_version_names_its_blob_however_it_is_spelt() {
+        let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
+        for given in [
+            blob.to_owned(),
+            format!("\"{blob}\""),
+            format!(" {blob}\n"),
+            format!("W/\"{blob}\""),
+            format!("W/{blob}"),
+            blob.to_ascii_uppercase(),
+        ] {
+            assert_eq!(version_tag(Some(&given)), Some(format!("\"{blob}\"")), "{given:?}");
+        }
+        assert_eq!(version_tag(None), None);
     }
 
     /// A write answers with the version of what it wrote, and with the text only where that is
