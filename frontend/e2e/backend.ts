@@ -237,7 +237,8 @@ export async function mockBackend(
             await route.fulfill({ json: { commit: commitId(), task: { path: task, version: etagOf(content), content } } });
             return;
         }
-        // Tasks made as moried makes them: all of them in one commit, or none where one is taken.
+        // Tasks made as moried makes them: all of them in one commit, or none where one is taken,
+        // or is under a task that is neither there nor made before it among them.
         if (path === '/api/v2/tasks' && request.method() === 'POST') {
             const unread = unreadCreation(request.postDataJSON());
             if (unread !== undefined) {
@@ -248,6 +249,17 @@ export async function mockBackend(
             const taken = tasks.find((task) => files.has(task.path));
             if (taken !== undefined) {
                 await route.fulfill({ status: 409, body: `"${taken.path}" already exists.`, contentType: 'text/plain' });
+                return;
+            }
+            const directoryOf = (name: string) => `${name.slice(0, name.lastIndexOf('/'))}/${name.replace(/\.[^./]+$/, '').slice(-36)}`;
+            const there = [...files.keys()];
+            const orphan = tasks.find((task) => {
+                const directory = task.path.slice(0, task.path.lastIndexOf('/'));
+                there.push(task.path);
+                return directory !== '.tasks' && !there.some((name) => name !== task.path && directoryOf(name) === directory);
+            });
+            if (orphan !== undefined) {
+                await route.fulfill({ status: 409, body: `"${orphan.path}" would be a subtask of a task that is not there.`, contentType: 'text/plain' });
                 return;
             }
             repository.taskCreations.push(tasks);
@@ -366,6 +378,16 @@ export async function mockBackend(
                 const current = files.get(notePath);
                 if (expected !== undefined && expected !== (current === undefined ? 'absent' : etagOf(current))) {
                     await route.fulfill({ status: 412, json: {} });
+                    return;
+                }
+                // As moried refuses to make a file in the task tree by a save, which writes whatever
+                // it is sent (`task_moves::saving`): a task is made through `/v2/tasks`.
+                if (current === undefined && notePath.startsWith('.tasks/')) {
+                    await route.fulfill({
+                        status: 409,
+                        body: `"${notePath}" was not made: a file in .tasks/ is read as part of the task tree, and a task is made as one, which checks what it holds: with New task in the web app, or create_task. Make the task so, and copy into it what this was to hold.`,
+                        contentType: 'text/plain',
+                    });
                     return;
                 }
                 const sent = request.postDataJSON().Save.content as string;

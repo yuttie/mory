@@ -348,8 +348,15 @@ impl Mory {
                        scope.\n\nA task keeps the UUIDv4 its file name ends with, since the \
                        day plans name it by that UUID and its subtasks live in the directory it \
                        names: renaming one means changing only the readable prefix in front of \
-                       it. Fails rather than overwriting an existing file, and refuses to move \
-                       onto `.mory/calendars.yaml` a file update_note would refuse to write there.",
+                       it. A task with anything in that directory is renamed only so, where it \
+                       stands, since moving it alone would leave what is there behind: move it \
+                       with move_task, which takes them along, and to take it out of `.tasks/`, \
+                       move or delete what is under it first. Nothing is moved into `.tasks/` \
+                       from outside it, since a file there is a task, which create_task makes \
+                       and checks; within `.tasks/`, a file named outside the convention is \
+                       renamed into it to mend it. Fails rather than overwriting an existing \
+                       file, and refuses to move onto `.mory/calendars.yaml` a file update_note \
+                       would refuse to write there.",
         annotations(title = "Rename a note", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]
