@@ -585,6 +585,15 @@ describe('save over a note', () => {
         await expect(store.save(read(uuid(3)), `.tasks/${uuid(3)}.md`)).rejects.toThrow('changed elsewhere');
     });
 
+    // The editor saves to the path it read the task from, which a move, a rename or a deletion
+    // elsewhere empties.
+    it('says a task gone from where it was read was not saved', async () => {
+        const { store } = await storeWith(sample);
+        apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } });
+
+        await expect(store.save(read(uuid(3)), `.tasks/${uuid(3)}.md`)).rejects.toThrow('moved, renamed or deleted elsewhere since it was opened, so it was not saved');
+    });
+
     it('says why moried refused a change', async () => {
         const { store } = await storeWith(sample);
         apiMocks.changeTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: 'estimate must be hours and minutes, such as 3h, 90m or 1h 30m.' } });
