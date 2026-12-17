@@ -5,14 +5,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum Origin { Planned, Interruption }
-impl Origin {
-    fn text(&self) -> &'static str {
-        match self { Self::Planned => "planned", Self::Interruption => "interruption" }
-    }
-}
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
 pub enum Outcome { Worked, Missed }
 impl Outcome {
     fn text(&self) -> &'static str {
@@ -23,7 +15,6 @@ impl Outcome {
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     pub task: String,
-    pub origin: Origin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Outcome>,
 }
@@ -86,8 +77,8 @@ pub fn read(text: &str, month: &str) -> Result<Month, String> {
 /// key's column instead, and rewrite every line. `fixtures/plans/written.json` holds this, and
 /// holds `readPlan` in `frontend/src/plans.ts` to reading it.
 ///
-/// Written by hand because every value is one `read` accepts -- a date, a UUID, or one of the two
-/// enums -- and each of those is a plain scalar that needs no quoting.
+/// Written by hand because every value is one `read` accepts -- a date, a UUID, or a result -- and
+/// each of those is a plain scalar that needs no quoting.
 pub fn write(plan: &Month) -> String {
     if plan.is_empty() {
         return "{}\n".to_owned();
@@ -101,7 +92,6 @@ pub fn write(plan: &Month) -> String {
         text.push_str(&format!("{day}:\n"));
         for entry in entries {
             text.push_str(&format!("    - task: {}\n", entry.task));
-            text.push_str(&format!("      origin: {}\n", entry.origin.text()));
             if let Some(result) = &entry.result {
                 text.push_str(&format!("      result: {}\n", result.text()));
             }
@@ -110,11 +100,10 @@ pub fn write(plan: &Month) -> String {
     text
 }
 
-pub fn put(plan: &mut Month, day: &str, task: &str, origin: Origin) {
+pub fn put(plan: &mut Month, day: &str, task: &str, result: Option<Outcome>) {
     let entries = plan.entry(day.into()).or_default();
     if !entries.iter().any(|entry| entry.task == task) {
-        let result = (origin == Origin::Interruption).then_some(Outcome::Worked);
-        entries.push(Entry { task: task.into(), origin, result });
+        entries.push(Entry { task: task.into(), result });
     }
 }
 
@@ -137,17 +126,19 @@ pub fn path_of(month: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
-    /// Put a task on a day, at `position` among its entries or after them all. A task already
-    /// there stays where it is, as what it is; an interruption still records that it was worked
-    /// on, since that is what one says.
+    /// Put a task on a day, at `position` among its entries or after them all, with `result`
+    /// recorded on it where one is given. A task already there stays where it is, and takes the
+    /// result all the same, so work is logged on a day in one change whether or not it was
+    /// planned there: what was planned and what came up are told apart by nothing a plan keeps.
     Plan {
         date: String,
         task: String,
-        origin: Origin,
+        #[serde(default)]
+        result: Option<Outcome>,
         #[serde(default)]
         position: Option<usize>,
     },
-    /// Record how a planned entry went, or with no result, that nothing is recorded yet.
+    /// Record how an entry went, or with no result, that nothing is recorded yet.
     Record {
         date: String,
         task: String,
@@ -214,16 +205,16 @@ pub fn apply(months: &mut Months, change: &Change, status_of: &dyn Fn(&str) -> O
         date(day)?;
     }
     match change {
-        Change::Plan { date: day, task, origin, position } => {
+        Change::Plan { date: day, task, result, position } => {
             let uuid = task_uuid(task)?;
             let plan = month_of_day(months, day)?;
             if let Some(entry) = entry_of(plan, day, &uuid) {
-                if *origin == Origin::Interruption {
-                    entry.result = Some(Outcome::Worked);
+                if result.is_some() {
+                    entry.result = result.clone();
                 }
                 return Ok(());
             }
-            put(plan, day, &uuid, origin.clone());
+            put(plan, day, &uuid, result.clone());
             if let (Some(position), Some(entries)) = (position, plan.get_mut(day)) {
                 if let Some(entry) = entries.pop() {
                     entries.insert((*position).min(entries.len()), entry);
@@ -235,11 +226,6 @@ pub fn apply(months: &mut Months, change: &Change, status_of: &dyn Fn(&str) -> O
             let Some(entry) = entry_of(month_of_day(months, day)?, day, &uuid) else {
                 return Err("This task is not planned on that date.".into());
             };
-            // An interruption is work that came up and was done, so the web app offers Missed
-            // only for a planned entry.
-            if entry.origin == Origin::Interruption && *result == Some(Outcome::Missed) {
-                return Err("An interruption was worked on by definition; `missed` is for a planned entry. Take it off the day if it did not happen.".into());
-            }
             entry.result = result.clone();
         },
         Change::Unplan { date: day, task } => {
@@ -289,7 +275,7 @@ pub fn apply(months: &mut Months, change: &Change, status_of: &dyn Fn(&str) -> O
             }
             let plan = month_of_day(months, today)?;
             for task in undone {
-                put(plan, today, &task, Origin::Planned);
+                put(plan, today, &task, None);
             }
         },
     }
@@ -333,11 +319,11 @@ mod tests {
     #[test]
     fn plans_preserve_order_history_and_unknown_references() {
         let mut plan = Month::new();
-        put(&mut plan, "2026-10-05", UUID, Origin::Planned);
-        put(&mut plan, "2026-10-05", UUID, Origin::Interruption);
+        put(&mut plan, "2026-10-05", UUID, None);
+        put(&mut plan, "2026-10-05", UUID, Some(Outcome::Worked));
         assert_eq!(plan["2026-10-05"].len(), 1);
         assert_eq!(plan["2026-10-05"][0].result, None);
-        put(&mut plan, "2026-10-06", UUID, Origin::Interruption);
+        put(&mut plan, "2026-10-06", UUID, Some(Outcome::Worked));
         assert_eq!(plan["2026-10-06"][0].result, Some(Outcome::Worked));
         let text = write(&plan);
         assert_eq!(read(&text, "2026-10").unwrap(), plan);
@@ -351,7 +337,7 @@ mod tests {
     }
 
     fn planned(task: &str) -> Entry {
-        Entry { task: task.into(), origin: Origin::Planned, result: None }
+        Entry { task: task.into(), result: None }
     }
 
     /// The tasks a day holds after `changes`, each made to what the one before left.
@@ -364,7 +350,7 @@ mod tests {
     }
 
     fn plan(date: &str, task: &str, position: Option<usize>) -> Change {
-        Change::Plan { date: date.into(), task: task.into(), origin: Origin::Planned, position }
+        Change::Plan { date: date.into(), task: task.into(), result: None, position }
     }
 
     #[test]
@@ -378,8 +364,11 @@ mod tests {
 
     #[test]
     fn a_change_is_read_as_the_web_app_sends_it() {
-        let change: Change = serde_json::from_str(&format!(r#"{{"kind":"plan","date":"2026-10-05","task":"{UUID}","origin":"interruption"}}"#)).unwrap();
-        assert_eq!(change, Change::Plan { date: "2026-10-05".into(), task: UUID.into(), origin: Origin::Interruption, position: None });
+        let change: Change = serde_json::from_str(&format!(r#"{{"kind":"plan","date":"2026-10-05","task":"{UUID}","result":"worked"}}"#)).unwrap();
+        assert_eq!(change, Change::Plan { date: "2026-10-05".into(), task: UUID.into(), result: Some(Outcome::Worked), position: None });
+        // A plan keeps no origin, so a change naming one is refused rather than taken for a plan
+        // without it.
+        assert!(serde_json::from_str::<Change>(&format!(r#"{{"kind":"plan","date":"2026-10-05","task":"{UUID}","origin":"planned"}}"#)).is_err());
         let change: Change = serde_json::from_str(&format!(r#"{{"kind":"move","from":"2026-10-05","to":"2026-11-01","task":"{UUID}","position":0}}"#)).unwrap();
         assert_eq!(change, Change::Move { from: "2026-10-05".into(), to: "2026-11-01".into(), task: UUID.into(), position: Some(0) });
         assert!(serde_json::from_str::<Change>(r#"{"kind":"collect","today":"2026-10-05","extra":1}"#).is_err());
@@ -403,17 +392,23 @@ mod tests {
     }
 
     #[test]
-    fn an_interruption_records_work_on_a_task_already_planned() {
+    fn work_is_logged_on_a_task_whether_or_not_it_was_planned() {
         let day = "2026-10-05";
-        let interruption = Change::Plan { date: day.into(), task: UUID.into(), origin: Origin::Interruption, position: None };
+        let logged = Change::Plan { date: day.into(), task: UUID.into(), result: Some(Outcome::Worked), position: None };
         let mut months = Months::new();
-        after(&mut months, &[plan(day, UUID, None), interruption.clone()]).unwrap();
-        assert_eq!(months["2026-10"].as_ref().unwrap()[day], [Entry { result: Some(Outcome::Worked), ..planned(UUID) }]);
+        after(&mut months, &[plan(day, UUID, None), plan(day, OTHER, None), logged.clone()]).unwrap();
+        let worked = Entry { result: Some(Outcome::Worked), ..planned(UUID) };
+        assert_eq!(months["2026-10"].as_ref().unwrap()[day], [worked.clone(), planned(OTHER)]);
+        // Planned again without a result, it keeps the one it has.
+        after(&mut months, &[plan(day, UUID, None)]).unwrap();
+        assert_eq!(months["2026-10"].as_ref().unwrap()[day][0], worked);
         let mut months = Months::new();
-        after(&mut months, &[interruption]).unwrap();
-        assert_eq!(months["2026-10"].as_ref().unwrap()[day], [Entry { task: UUID.into(), origin: Origin::Interruption, result: Some(Outcome::Worked) }]);
+        after(&mut months, &[logged]).unwrap();
+        assert_eq!(months["2026-10"].as_ref().unwrap()[day], [worked]);
+        // Logged work is an entry like any other, so it can be recorded missed after all.
         let missed = Change::Record { date: day.into(), task: UUID.into(), result: Some(Outcome::Missed) };
-        assert!(after(&mut months, &[missed]).unwrap_err().contains("planned entry"));
+        after(&mut months, &[missed]).unwrap();
+        assert_eq!(months["2026-10"].as_ref().unwrap()[day][0].result, Some(Outcome::Missed));
     }
 
     #[test]
@@ -520,7 +515,7 @@ mod tests {
         for day in ["2026-02-30", "2026-8-9", "../../foo", "2026-13-01", "+12026-10-05", "-0001-10-05", "+2026-10-05"] {
             assert!(date(day).is_err());
         }
-        for entries in [format!("- task: {UUID}\n  origin: planned\n  extra: x"), format!("- task: {UUID}\n  origin: planned\n  result: null"), format!("- task: {UUID}\n  origin: planned\n- task: {UUID}\n  origin: planned"), "- task: bad\n  origin: planned".into()] {
+        for entries in [format!("- task: {UUID}\n  extra: x"), format!("- task: {UUID}\n  result: null"), format!("- task: {UUID}\n- task: {UUID}"), "- task: bad".into(), format!("- task: {UUID}\n  origin: planned")] {
             let text = format!("2026-10-05:\n{}", entries.lines().map(|line| format!("    {line}\n")).collect::<String>());
             assert!(read(&text, "2026-10").is_err(), "{text}");
         }

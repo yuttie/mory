@@ -23,14 +23,17 @@ describe('day plans', () => {
         });
     }
     it('permits a UUID naming no task', () => {
-        expect(readPlan(`2026-10-05:\n    - task: ${C}\n      origin: planned\n`, '2026-10')['2026-10-05'][0].task).toBe(C);
+        expect(readPlan(`2026-10-05:\n    - task: ${C}\n`, '2026-10')['2026-10-05'][0].task).toBe(C);
+    });
+    it('names the key an entry holds that a plan does not keep', () => {
+        expect(() => readPlan(`2026-10-05:\n    - task: ${A}\n      origin: planned\n`, '2026-10')).toThrow('an entry holds a task UUID and an optional result, worked or missed, and no origin');
     });
     it('refuses malformed data before any rewrite can drop it', () => {
         for (const text of [
             '2026-02-30: []', '2026-11-01: []', '2026-10-05: nope', '- task: bad',
-            `2026-10-05:\n    - task: ${A}\n      origin: planned\n      result: null`,
-            `2026-10-05:\n    - task: ${A}\n      origin: planned\n      extra: data`,
-            `2026-10-05:\n    - task: ${A}\n      origin: planned\n    - task: ${A}\n      origin: planned`,
+            `2026-10-05:\n    - task: ${A}\n      result: null`,
+            `2026-10-05:\n    - task: ${A}\n      extra: data`,
+            `2026-10-05:\n    - task: ${A}\n    - task: ${A}`,
         ]) {
             expect(() => readPlan(text, '2026-10'), text).toThrow();
         }

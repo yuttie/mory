@@ -53,17 +53,18 @@
                     {{ text }}
                 </v-btn>
             </v-btn-toggle>
-            <!-- An interruption is recorded as it happens: on today, or on the day shown alone.
+            <!-- Work is logged as it is done: on today, or on the day shown alone, whether or not
+                 the task was planned there.
                  A phone has no room for these two beside the days shown, so there they are in a
                  menu. -->
             <template v-if="!$vuetify.display.xs">
                 <v-btn
                     v-bind:disabled="busy"
-                    v-bind:prepend-icon="mdiLightningBoltOutline"
-                    v-bind:title="`Record an interruption on ${interruptionDay}`"
-                    v-on:click="askInterruption"
+                    v-bind:prepend-icon="mdiClockCheckOutline"
+                    v-bind:title="`Log work done on ${logDay}, planned or not`"
+                    v-on:click="askLog"
                 >
-                    Interruption
+                    Log work
                 </v-btn>
                 <v-btn
                     v-bind:disabled="busy"
@@ -84,10 +85,10 @@
                 </template>
                 <v-list>
                     <v-list-item
-                        v-bind:prepend-icon="mdiLightningBoltOutline"
-                        v-bind:title="`Record interruption on ${interruptionDay}`"
+                        v-bind:prepend-icon="mdiClockCheckOutline"
+                        v-bind:title="`Log work on ${logDay}`"
                         v-bind:disabled="busy"
-                        v-on:click="askInterruption"
+                        v-on:click="askLog"
                     />
                     <v-list-item
                         title="Collect undone"
@@ -364,13 +365,6 @@
                                             {{ row.entry.result }}
                                         </span>
                                         <span v-else>{{ row.active ? 'unrecorded' : row.task ? 'over' : 'unknown' }}</span>
-                                        <v-icon
-                                            v-if="row.entry.origin === 'interruption'"
-                                            size="x-small"
-                                            title="Interruption"
-                                        >
-                                            {{ mdiLightningBoltOutline }}
-                                        </v-icon>
                                     </span>
                                 </button>
                             </div>
@@ -475,7 +469,7 @@
                     </template>
                 </v-card-title>
                 <v-card-subtitle>
-                    {{ chosen.date }} · {{ chosen.row.entry.origin }} · {{ chosen.row.entry.result ?? 'unrecorded' }}
+                    {{ chosen.date }} · {{ chosen.row.entry.result ?? 'unrecorded' }}
                 </v-card-subtitle>
                 <v-card-text
                     v-if="chosen.row.task"
@@ -526,7 +520,6 @@
                         v-on:click="act(() => complete(chosen!.date, chosen!.row.entry.task))"
                     />
                     <v-list-item
-                        v-if="chosen.row.entry.origin === 'planned'"
                         v-bind:prepend-icon="mdiClose"
                         v-bind:title="chosen.row.entry.result === 'missed' ? 'Not missed after all' : 'Missed'"
                         v-bind:disabled="busy"
@@ -542,15 +535,15 @@
             </v-card>
         </v-menu>
         <v-dialog
-            v-bind:model-value="interruptionDate !== null"
+            v-bind:model-value="logDate !== null"
             v-bind:persistent="busy"
             max-width="550"
-            v-on:update:model-value="!$event && (interruptionDate = null)"
+            v-on:update:model-value="!$event && (logDate = null)"
         >
-            <v-card v-bind:title="`Record interruption on ${interruptionDate}`">
+            <v-card v-bind:title="`Log work on ${logDate}`">
                 <v-card-text>
                     <v-autocomplete
-                        v-model="interruptionTask"
+                        v-model="logTask"
                         v-bind:disabled="busy"
                         v-bind:items="tasks.allTasks"
                         item-title="title"
@@ -562,15 +555,15 @@
                 <v-card-actions>
                     <v-btn
                         v-bind:disabled="busy"
-                        v-on:click="interruptionDate = null"
+                        v-on:click="logDate = null"
                     >
                         Cancel
                     </v-btn>
                     <v-btn
-                        v-bind:disabled="!interruptionTask || busy"
-                        v-on:click="run(recordInterruption)"
+                        v-bind:disabled="!logTask || busy"
+                        v-on:click="run(logWork)"
                     >
-                        Record worked
+                        Log work
                     </v-btn>
                 </v-card-actions>
             </v-card>
@@ -590,10 +583,10 @@ import {
     mdiCheckCircleOutline,
     mdiChevronLeft,
     mdiChevronRight,
+    mdiClockCheckOutline,
     mdiClose,
     mdiDotsVertical,
     mdiFlagOutline,
-    mdiLightningBoltOutline,
     mdiPlus,
     mdiTrashCanOutline,
 } from '@mdi/js';
@@ -661,12 +654,12 @@ const cursor = ref(dayjs().format('YYYY-MM-DD'));
 const busy = ref(false);
 const error = ref('');
 const draggedFrom = ref<string | null>(null);
-const interruptionDate = ref<string | null>(null);
-const interruptionTask = ref<string | null>(null);
-const interruptionDay = computed(() => (zoom.value === 'day' ? cursor.value : today.value));
-function askInterruption(): void {
-    interruptionDate.value = interruptionDay.value;
-    interruptionTask.value = null;
+const logDate = ref<string | null>(null);
+const logTask = ref<string | null>(null);
+const logDay = computed(() => (zoom.value === 'day' ? cursor.value : today.value));
+function askLog(): void {
+    logDate.value = logDay.value;
+    logTask.value = null;
 }
 
 const { searched, terms, searching, shown: shownCandidates, lenders } = usePlanCandidates(() => props.candidates, () => props.listRoot);
@@ -921,7 +914,7 @@ watch(() => tasks.isLoading, (loading) => {
     }
 });
 
-const cloneTask = (task: TaskNode): PlanEntry => ({ task: task.uuid.toLowerCase(), origin: 'planned' });
+const cloneTask = (task: TaskNode): PlanEntry => ({ task: task.uuid.toLowerCase() });
 interface DraggedPlanEntry extends PlanEntry {
     sourceDate?: string;
 }
@@ -982,7 +975,7 @@ function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry;
                 await plans.moveTask(element.sourceDate, date, element.task, newIndex);
             }
             else if (!(plans.days[date] ?? []).some((entry) => entry.task === element.task)) {
-                await plans.planTask(date, element.task, 'planned', newIndex);
+                await plans.planTask(date, element.task, newIndex);
             }
         }
         else if (event.moved) {
@@ -1020,16 +1013,15 @@ async function continueLater(date: string, uuid: string): Promise<void> {
     // unawares, since the day it was to go on may be out of sight.
     await plans.change([
         { kind: 'record', date, task: uuid, result: 'worked' },
-        { kind: 'plan', date: continuationOf(date), task: uuid, origin: 'planned' },
+        { kind: 'plan', date: continuationOf(date), task: uuid },
     ]);
 }
-async function recordInterruption(): Promise<void> {
-    const date = interruptionDate.value;
-    const task = interruptionTask.value;
+async function logWork(): Promise<void> {
+    const date = logDate.value;
+    const task = logTask.value;
     if (date && task) {
-        // An already planned task keeps its origin but still records that work happened.
-        await plans.planTask(date, task, 'interruption');
-        interruptionDate.value = null;
+        await plans.logWork(date, task);
+        logDate.value = null;
     }
 }
 async function collect(): Promise<void> {

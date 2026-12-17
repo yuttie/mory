@@ -3,7 +3,7 @@ use rmcp::{model::CallToolResult, ErrorData};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use crate::models::{AppState, ListEntry};
-use crate::plans::{self, Change, Month, Origin, Outcome};
+use crate::plans::{self, Change, Month, Outcome};
 use super::{json_result, tool_error};
 
 /// A task a plan names, as `list_plan` reports it: enough to read it or act on it without first
@@ -84,8 +84,11 @@ pub struct PlanArgs {
     /// The UUIDv4 the task's file name ends with, which stays the same when the task is moved
     /// or renamed: `.tasks/report-<uuid>.md` is `<uuid>`.
     pub task: String,
-    /// `planned`, or `interruption` for work that came up unplanned, which is recorded as worked.
-    pub origin: Origin,
+    /// `worked` or `missed`, to record how it went as it is planned: `worked` logs work done on
+    /// the day, whether or not the task was planned there. Omit to leave it unrecorded, or a
+    /// task already on the day as it is.
+    #[serde(default)]
+    pub result: Option<Outcome>,
     /// Where on the day's list to put it, counting from 0. Omit for the end.
     #[serde(default)]
     pub position: Option<usize>,
@@ -186,7 +189,7 @@ async fn edit(state: &AppState, day: &str, task: &str, made: Change) -> Result<C
 }
 
 pub async fn plan_task(state: &AppState, args: PlanArgs) -> Result<CallToolResult, ErrorData> {
-    let made = Change::Plan { date: args.date.clone(), task: args.task.clone(), origin: args.origin, position: args.position };
+    let made = Change::Plan { date: args.date.clone(), task: args.task.clone(), result: args.result, position: args.position };
     edit(state, &args.date, &args.task, made).await
 }
 pub async fn record_result(state: &AppState, args: ResultArgs) -> Result<CallToolResult, ErrorData> {
