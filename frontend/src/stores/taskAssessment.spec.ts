@@ -216,6 +216,20 @@ describe('saving the task assessment prompt', () => {
         expect(store.prompt).toBe(DEFAULT_TASK_ASSESSMENT_PROMPT);
     });
 
+    // Sent without a version, moried would write or delete it whatever the file holds now: a
+    // prompt changed meanwhile would be replaced unseen, and the reader told nothing.
+    it('writes and removes nothing of a file read without its version, and says why', async () => {
+        files.readVersion.mockResolvedValue({ content: 'Mine.\n', etag: undefined });
+        const store = useTaskAssessmentStore();
+        await store.ready();
+        expect(store.prompt).toBe('Mine.');
+        await expect(store.save('Yours.', store.version)).rejects.toThrow('.mory/task-assessment.md was read without the version it was at');
+        await expect(store.save(DEFAULT_TASK_ASSESSMENT_PROMPT, store.version)).rejects.toThrow('was read without the version');
+        expect(files.writeChecked).not.toHaveBeenCalled();
+        expect(files.remove).not.toHaveBeenCalled();
+        expect(store.prompt).toBe('Mine.');
+    });
+
     it('uses a saved prompt even when reading it back fails', async () => {
         serve('Mine.\n', '"v1"');
         const store = useTaskAssessmentStore();

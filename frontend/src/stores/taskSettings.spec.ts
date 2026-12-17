@@ -185,6 +185,17 @@ describe('status colours', () => {
         expect(store.statusColors).toEqual({});
     });
 
+    // Sent without a version, moried would write it whatever the file holds now: a setting changed
+    // meanwhile would be put back unseen, and the reader told nothing.
+    it('writes nothing over a file read without its version, and says why', async () => {
+        files.readVersion.mockResolvedValue({ content: 'default_lead_time: 7d\n', etag: undefined });
+        const store = useTaskSettingsStore();
+        await expect(store.saveStatusColors({ done: 'red' })).rejects.toThrow('.mory/tasks.yaml was read without the version it was at');
+        await expect(store.editSavedSearches({ kind: 'add', search: { name: 'Projects', query: '#project' } })).rejects.toThrow('was read without the version');
+        expect(files.writeChecked).not.toHaveBeenCalled();
+        expect(store.statusColors).toEqual({});
+    });
+
     it('commits nothing when nothing changes', async () => {
         files.readVersion.mockResolvedValue({ content: 'status_colors:\n    done: red\n', etag: '"v1"' });
         const store = useTaskSettingsStore();

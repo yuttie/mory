@@ -6,6 +6,7 @@ import { readTaskSettings, type TaskSettings } from '@/urgency';
 import { readPlanningSettings, type PlanningSettings } from '@/estimate';
 import { readStatusColors, resolveStatusColors, writeStatusColors, type StatusColorEdits, type StatusColors } from '@/status-color';
 import { readSavedSearches, writeSavedSearches, type SavedSearch, type SavedSearchEdit } from '@/saved-searches';
+import { ReadWithoutVersion } from '@/api';
 import { useFilesStore } from '@/stores/files';
 import { keepEqual } from '@/keep';
 
@@ -97,10 +98,11 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
     ///
     /// Made to the file as it is now, not as it was last read, so a setting changed meanwhile -- by
     /// hand, through MCP, on another machine -- survives; and the write is refused if the file
-    /// changes again before it lands, rather than putting back what that change replaced.
+    /// changes again before it lands, rather than putting back what that change replaced, or if it
+    /// was read without the version it was at, which nothing could check it against.
     async function editFile(edit: (source: string) => string): Promise<string> {
         let source = '';
-        let etag = 'absent';
+        let etag: string | undefined = 'absent';
         try {
             const version = await files.readVersion(TASK_SETTINGS_PATH);
             if (typeof version.content !== 'string') {
@@ -116,6 +118,9 @@ export const useTaskSettingsStore = defineStore('task-settings', () => {
         }
         const edited = edit(source);
         if (edited !== source) {
+            if (etag === undefined) {
+                throw new ReadWithoutVersion(TASK_SETTINGS_PATH);
+            }
             try {
                 await files.writeChecked(TASK_SETTINGS_PATH, edited, etag);
             }
