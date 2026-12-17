@@ -17,7 +17,9 @@ interface Struct {
     deny: boolean;
 }
 
-type Shape = 'string' | { list: Shape } | { oneOf: readonly string[] } | Struct;
+// `version` is a string that names a version, as `v2::named_version` reads one: a blank one names
+// none, and is refused as one left out is.
+type Shape = 'string' | 'version' | { list: Shape } | { oneOf: readonly string[] } | Struct;
 
 // `StatusBody` in `backend/src/task_changes.rs`.
 const STATUS_BODY: Struct = {
@@ -51,7 +53,7 @@ export const TASK_CHANGE: Struct = {
     deny: true,
     fields: {
         path: ['string', 'required'],
-        version: ['string', 'required'],
+        version: ['version', 'required'],
         change: [TASK_BODY, 'required'],
     },
 };
@@ -84,10 +86,24 @@ export const NOTE_SAVE: Struct = {
     },
 };
 
+// The version a request names, read as moried reads one at every door (`models::version_named`):
+// spelt as an ETag, whether it came weak or strong, quoted or bare, in either case, and nothing for
+// a blank one, which names none.
+export function versionNamed(version: string): string | undefined {
+    const id = version.trim().replace(/^W\//, '').replace(/^"+|"+$/g, '').trim();
+    return id === '' ? undefined : `"${id.toLowerCase()}"`;
+}
+
 // `body` as moried reads it into `shape`, or why it does not, as axum says so in its 422, shorter.
 export function readBody(body: unknown, shape: Shape, where = 'request'): { value: unknown } | { unread: string } {
-    if (shape === 'string') {
-        return typeof body === 'string' ? { value: body } : { unread: `${where}: invalid type, expected a string` };
+    if (shape === 'string' || shape === 'version') {
+        if (typeof body !== 'string') {
+            return { unread: `${where}: invalid type, expected a string` };
+        }
+        if (shape === 'version' && versionNamed(body) === undefined) {
+            return { unread: `${where}: blank, which names no version: a change names the version of the note it was made of` };
+        }
+        return { value: body };
     }
     if ('list' in shape) {
         if (!Array.isArray(body)) {
