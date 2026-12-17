@@ -65,6 +65,35 @@ pub fn plan(
     relocate(files, path, &new_path, &directory_of).map(Some)
 }
 
+/// Whether the task at `path` can be deleted, among `files`, the paths HEAD holds: `false` when
+/// there is no file at `path`, and refused while anything is in its directory.
+///
+/// Its subtasks live there, and deleting its file leaves them behind: they would be drawn at the
+/// top of the tree, with nothing to say what they were part of. The web app's task views and the
+/// `delete_task` tool both ask here, so neither can leave a task's subtasks without it.
+pub fn removal(files: &BTreeSet<String>, path: &str) -> Result<bool, Refused> {
+    if !files.contains(path) {
+        return Ok(false);
+    }
+    let Some(directory) = directory_of(path) else {
+        return Err(Refused(format!(
+            "{path} is not in the task tree: a task's file is under .tasks/ and its name ends \
+             with a UUIDv4.",
+        )));
+    };
+    let prefix = format!("{directory}/");
+    let mut under = files.range(prefix.clone()..).take_while(|file| file.starts_with(&prefix)).peekable();
+    if under.peek().is_none() {
+        return Ok(true);
+    }
+    Err(Refused(if under.any(|file| in_task_tree(file)) {
+        "It has subtasks. Delete them, or move them elsewhere, first.".to_owned()
+    }
+    else {
+        format!("It has files under it, in {prefix}. Delete them, or move them elsewhere, first.")
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +183,33 @@ mod tests {
         held.insert(format!(".tasks/{A}/{B}.md"));
         assert!(plan(&held, &format!(".tasks/{A}/report-{B}.md"), None).is_err());
         assert!(plan(&held, &format!(".tasks/{A}/{B}.md"), None).is_err());
+    }
+
+    #[test]
+    fn a_task_is_deleted_only_once_nothing_is_under_it() {
+        let parent = ".tasks/00000001-0000-4000-8000-000000000000";
+        let child = "00000002-0000-4000-8000-000000000000";
+        let lone = ".tasks/report-00000003-0000-4000-8000-000000000000.md";
+        let files: BTreeSet<String> = [
+            format!("{parent}.md"),
+            format!("{parent}/{child}.md"),
+            format!("{parent}/{child}/figure.png"),
+            lone.to_owned(),
+            // Beside the task, not under it: its directory is named by its UUID alone.
+            ".tasks/report-00000003-0000-4000-8000-000000000000/stray.md".to_owned(),
+            ".tasks/readme.md".to_owned(),
+            "note.md".to_owned(),
+        ].into();
+        assert_eq!(removal(&files, lone), Ok(true));
+        assert_eq!(removal(&files, ".tasks/00000009-0000-4000-8000-000000000000.md"), Ok(false));
+        let refused = |path: &str| removal(&files, path).unwrap_err().0;
+        assert_eq!(refused(&format!("{parent}.md")), "It has subtasks. Delete them, or move them elsewhere, first.");
+        // No subtask, but a file that would be left where nothing owns it.
+        assert_eq!(
+            refused(&format!("{parent}/{child}.md")),
+            format!("It has files under it, in {parent}/{child}/. Delete them, or move them elsewhere, first."),
+        );
+        assert!(refused(".tasks/readme.md").contains("not in the task tree"));
+        assert!(refused("note.md").contains("not in the task tree"));
     }
 }
