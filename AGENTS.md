@@ -409,6 +409,17 @@ since. Each answers with the version it left, the web app's (`task_changes::Writ
 tools' alike, for the next change of the task to name. A deletion still names the whole file, as
 does `update_note`.
 
+An event changed through the event tools names the version it was made of too, as the web app's
+editor names the version it read with every save, and is checked for the event rather than for the
+whole note: `add_event`, `update_event` and `remove_event` make the change of the note as it stands
+where the event reads the same in the version named as now, and refuse it otherwise, one made or
+taken away since included (`event_tools::check_version`). The event is weighed whole rather than key
+by key, since what one of its keys means hangs on the rest: an exclusion on the rule's occurrences,
+an occurrence added on the order of the list. A model names the version `read_note` gave, or the one
+`list_events` gives each event for a change made of what it listed. As with a task, a change the
+note already says all of writes nothing whatever version it names, and each answers with the
+version it left.
+
 The web app writes a task through the same functions. Nothing of a task is rendered in the
 browser: the editor's save, a board's change of status or estimate and the quick add each ask
 moried (`frontend/src/stores/tasks.ts`), which edits the note in place, so a save from the editor
