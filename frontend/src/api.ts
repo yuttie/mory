@@ -310,15 +310,15 @@ export interface TaskWritten {
 }
 
 // Changes a task as moried changes one for `update_task` and `set_task_dates`: the fields named,
-// in place. `version` is the note the change was made of, and moried answers 412 where the note
-// has moved on; without one the change is of the note as it stands. 409 says why a change was
-// refused. `commit` is null for a task that already said all of it.
+// in place. `version` is the note the change was made of, and moried answers 412 where what the
+// change sets has moved on since. 409 says why a change was refused. `commit` is null for a task
+// that already said all of it.
 export async function changeTask(
     path: string,
-    version: string | undefined,
+    version: string,
     change: TaskChange,
 ): Promise<{ commit: string | null; task: TaskWritten }> {
-    const response = await getAxios().post('/v2/task-changes', { path, ...(version === undefined ? {} : { version }), change });
+    const response = await getAxios().post('/v2/task-changes', { path, version, change });
     return response.data;
 }
 
