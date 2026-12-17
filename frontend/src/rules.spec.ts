@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isDateTime, optionalDateTime, range, required } from '@/rules';
+import { range, required, taskDate } from '@/rules';
 
 describe('required', () => {
     it('refuses nothing and blanks, with the message given', () => {
@@ -12,13 +12,30 @@ describe('required', () => {
     });
 });
 
-describe('isDateTime and optionalDateTime', () => {
-    it('accepts what can be read as a date, and an optional one left empty', () => {
-        expect(isDateTime('Bad.')('2026-09-27 10:00:00+09:00')).toBe(true);
-        expect(isDateTime('Bad.')('not a date')).toBe('Bad.');
-        expect(optionalDateTime('')).toBe(true);
-        expect(optionalDateTime('2026-09-27')).toBe(true);
-        expect(optionalDateTime('not a date')).toBe('Invalid format.');
+describe('taskDate', () => {
+    const refused = 'Use a valid YYYY-MM-DD date or a datetime with its UTC offset.';
+
+    it('takes a date as one is written, and passes an empty one', () => {
+        for (const written of ['2026-09-27', '2026-09-27 10:00:00+09:00', '2026-09-27 10:00+09:00', '2026-09-27T01:00:00Z']) {
+            expect(taskDate(undefined, 'Asia/Tokyo')(written)).toBe(true);
+        }
+        for (const empty of ['', null, undefined]) {
+            expect(taskDate(undefined, 'Asia/Tokyo')(empty)).toBe(true);
+        }
+    });
+
+    // What `dayjs` read, which moried refuses as a new value: no offset, another layout, a
+    // fraction of a second, white space.
+    it('refuses another spelling as a new value', () => {
+        for (const spelling of ['2026-09-27 10:00', '2026/09/27', '2026-09-27 10:00:00.5+09:00', ' 2026-09-27', 'not a date']) {
+            expect(taskDate(undefined, 'Asia/Tokyo')(spelling)).toBe(refused);
+            expect(taskDate('2026-09-26 10:00', 'Asia/Tokyo')(spelling)).toBe(refused);
+        }
+    });
+
+    it('keeps a value the task held, as moried keeps it, while a reader takes it', () => {
+        expect(taskDate('2024-03-01 10:00', 'Asia/Tokyo')('2024-03-01 10:00')).toBe(true);
+        expect(taskDate('someday', 'Asia/Tokyo')('someday')).toBe(refused);
     });
 });
 

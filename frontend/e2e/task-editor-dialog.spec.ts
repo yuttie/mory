@@ -452,6 +452,28 @@ test('refuses to save over a change made since the task was opened', async ({ co
     await expect(title(page)).toHaveValue('First step');
 });
 
+// Many older notes write a status's time without its offset, which every reader takes and no tool
+// writes. moried keeps one the editor sends back unchanged, so the editor must not refuse it either:
+// the task would be unsavable over a time nobody touched.
+test('saves a done task whose time is written without its offset, keeping that time', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        ...NOTES,
+        [`.tasks/${PROJECT}/${STEP}.md`]: note('Step').replace('kind: todo', 'kind: done\n    completed_at: 2024-03-01 10:00'),
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+    // The focus the dialog moves to the title once it has opened would take what is typed.
+    await opened(page);
+
+    await dialog(page).getByRole('textbox', { name: 'Completion note (optional)' }).fill('Shipped');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => repository.taskChanges).toEqual([{
+        path: `.tasks/${PROJECT}/${STEP}.md`,
+        change: { status: { kind: 'done', completed_at: '2024-03-01 10:00', completion_note: 'Shipped' } },
+    }]);
+});
+
 // The save is read back, and what the read finds can be a change that landed after it. The form,
 // kept for what was typed meanwhile, still counts from the save, so saving it is refused.
 test('refuses a save over a change that landed while the last one was read back', async ({ context, page }) => {

@@ -416,6 +416,7 @@
                     <!-- Status-specific fields -->
                     <TaskStatusFields
                         v-model="form.status"
+                        v-bind:kept="initialForm.status"
                         v-bind:known-contacts="knownContacts"
                         class="under-field"
                     />
@@ -611,12 +612,12 @@ import type { TaskNode } from '@/task-forest';
 import { useFetchTask } from '@/composables/fetchTask';
 import { useLocalStorage } from '@/composables/localStorage';
 import { useConfigValue } from '@/config';
-import { required } from '@/rules';
+import { required, taskDate } from '@/rules';
 import { isSaveKey, useShortcuts } from '@/keyboard';
 import { useCalendarsStore } from '@/stores/calendars';
 
 import { estimateMinutes, formatEstimate, resolvedEstimate } from '@/estimate';
-import { isWrittenTaskDate, leadTimeDays, resolvedLeadTime, taskInstant, urgencyOf, URGENCY_LABEL, type Importance } from '@/urgency';
+import { leadTimeDays, resolvedLeadTime, urgencyOf, URGENCY_LABEL, type Importance } from '@/urgency';
 import { useTasksStore } from '@/stores/tasks';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { useZoneStore } from '@/stores/zone';
@@ -666,15 +667,7 @@ const plannedDays = computed(() => plans.plannedDays(uuid.value));
 const defaultEstimate = computed(() => formatEstimate(resolvedEstimate(undefined, form.tags, settings.planning).minutes));
 const estimateRule = (value: string) => !value?.trim() || estimateMinutes(value) !== undefined || 'Use hours and minutes, such as 3h, 90m or 1h 30m.';
 const leadTimeRule = (value: string) => !value?.trim() || leadTimeDays(value) !== undefined || 'Use whole days or weeks, such as 14d or 2w.';
-// A date is held to how one is written, a bare date or a datetime carrying its offset, as the picker
-// writes it. One the task already holds without its offset is kept as it is, as moried's tools keep
-// it: urgency, the alarms and those tools read it in moried's zone, and its field shows it with the
-// offset it is read at, so refusing it would leave the task unsavable over a date nobody touched.
-const taskDateRule = (key: 'available_from' | 'due_by' | 'deadline') => {
-    const value = form[key];
-    const kept = value === initialForm.value[key] && taskInstant(value, zones.zone) !== undefined;
-    return !value || isWrittenTaskDate(value) || kept || 'Use a valid YYYY-MM-DD date or a datetime with its UTC offset.';
-};
+const taskDateRule = (key: 'available_from' | 'due_by' | 'deadline') => taskDate(initialForm.value[key], zones.zone)(form[key]);
 
 // Emits
 const emit = defineEmits<{
