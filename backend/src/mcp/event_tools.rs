@@ -289,9 +289,10 @@ pub struct EventArgs {
     pub name: String,
     /// The commit message.
     pub message: String,
-    /// The `version` read_note gave for the note. The event is checked whole: one that changed
-    /// since, in the web app or by another tool, is left as it is rather than losing that change,
-    /// and a change since to the rest of the note is kept.
+    /// The `version` read_note gave for the note, or list_events for a change made of what it
+    /// listed. The event is checked whole: one that changed since, in the web app or by another
+    /// tool, is left as it is rather than losing that change, and a change since to the rest of
+    /// the note is kept.
     #[schemars(required)]
     pub version: Option<String>,
 
@@ -872,9 +873,9 @@ fn check_version(
     // A blank one names no version, rather than one the note has changed since.
     let Some(version) = version_tag(version).filter(|version| version != "\"\"") else {
         return Err(format!(
-            "{path:?} was not changed: name the `version` read_note gave for it, so that a change \
-             made there since, in the web app or by another tool, is not undone unseen. Read it \
-             with read_note and pass that version. Nothing was written.",
+            "{path:?} was not changed: name the `version` read_note or list_events gave for it, so \
+             that a change made there since, in the web app or by another tool, is not undone \
+             unseen. Read it with read_note and pass that version. Nothing was written.",
         ));
     };
     if says_already || crate::models::same_version(&version, read) {
@@ -888,8 +889,8 @@ fn check_version(
     }
     Err(format!(
         "{path:?} has changed since that version in the event {name:?}, or the version is not one \
-         read_note gave for it. Nothing was written. Read it again with read_note, and make the \
-         change of what it holds now with the version that gives.",
+         read_note or list_events gave for it. Nothing was written. Read it again with read_note, \
+         and make the change of what it holds now with the version that gives.",
     ))
 }
 
@@ -958,9 +959,10 @@ pub struct RemoveEventArgs {
     pub name: String,
     /// The commit message.
     pub message: String,
-    /// The `version` read_note gave for the note. The event is checked whole: one that changed
-    /// since, in the web app or by another tool, is left as it is rather than losing that change,
-    /// and a change since to the rest of the note is kept.
+    /// The `version` read_note gave for the note, or list_events for a change made of what it
+    /// listed. The event is checked whole: one that changed since, in the web app or by another
+    /// tool, is left as it is rather than losing that change, and a change since to the rest of
+    /// the note is kept.
     #[schemars(required)]
     pub version: Option<String>,
 }
@@ -1612,7 +1614,7 @@ mod tests {
 
         for missing in [None, Some(""), Some("\"\""), Some("  ")] {
             let refused = check(missing, read, "Standup", true).expect_err("no version named");
-            assert!(refused.contains("name the `version` read_note gave"), "{missing:?}: {refused}");
+            assert!(refused.contains("name the `version` read_note or list_events gave"), "{missing:?}: {refused}");
         }
     }
 
