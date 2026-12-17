@@ -90,6 +90,11 @@ export async function mockBackend(
     // What a change's version names, read as moried reads one (`content_at_version`): the ID, weak
     // or strong, quoted or not, in either case.
     const contentAt = (version: string) => versions.get(version.replace(/^W\//, '').replace(/^"+|"+$/g, '').toLowerCase());
+    // Whether a version a deletion or a save names is the one a file is at, as moried compares the
+    // two (`models::same_version`): either may carry the weak mark a proxy compressing a file puts on
+    // its ETag, and they are otherwise the same text. `null` names none, as one left out does.
+    const atVersion = (version: string | null | undefined, current: string) =>
+        version == null || version.replace(/^W\//, '') === etagOf(current).replace(/^W\//, '');
 
     await signIn(context);
     await context.route(`${API_URL}**`, async (route) => {
@@ -258,14 +263,14 @@ export async function mockBackend(
         // A task deleted as moried deletes one: not while anything is in the directory named by
         // its UUID, where its subtasks are.
         if (path === '/api/v2/task-deletions' && request.method() === 'POST') {
-            const { path: task, version } = request.postDataJSON() as { path: string; version?: string };
+            const { path: task, version } = request.postDataJSON() as { path: string; version?: string | null };
             const current = files.get(task);
             if (current === undefined) {
                 await route.fulfill({ status: 404, json: {} });
                 return;
             }
             // Only the version named, where one is: a task saved since is left.
-            if (version !== undefined && version !== etagOf(current)) {
+            if (!atVersion(version, current)) {
                 await route.fulfill({ status: 412, json: {} });
                 return;
             }
@@ -327,7 +332,7 @@ export async function mockBackend(
                 }
                 // Only the version the query names, where it names one.
                 const version = new URL(request.url()).searchParams.get('version');
-                if (version !== null && version !== etagOf(current)) {
+                if (!atVersion(version, current)) {
                     await route.fulfill({ status: 412, json: {} });
                     return;
                 }
@@ -338,9 +343,11 @@ export async function mockBackend(
                 return;
             }
             if (request.method() === 'PUT') {
-                const expected = request.postDataJSON().Save.expected_etag;
+                const expected = request.postDataJSON().Save.expected_etag as string | null | undefined;
                 const current = files.get(notePath);
-                if (expected !== undefined && expected !== (current === undefined ? 'absent' : etagOf(current))) {
+                // Made only where there is none for `absent`, and only over the version named for
+                // any other.
+                if (expected != null && (current === undefined ? expected !== 'absent' : !atVersion(expected, current))) {
                     await route.fulfill({ status: 412, json: {} });
                     return;
                 }
