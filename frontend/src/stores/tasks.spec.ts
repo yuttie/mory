@@ -819,6 +819,21 @@ describe('remove', () => {
         expect(store.allTasks.map((t) => t.title)).toContain('Alpha');
     });
 
+    // The editor names `absent` for a task it read without an ETag, a version no note has, which
+    // moried refuses whatever happened since: the reader is told that rather than of a change
+    // elsewhere that need not have been, as for a save of it.
+    it('says why a deletion of a task read without an ETag was refused', async () => {
+        const { store } = await storeWith(sample);
+        const path = `.tasks/${uuid(3)}.md`;
+        apiMocks.deleteTask.mockRejectedValueOnce({ isAxiosError: true, response: { status: 412 } });
+
+        const error = await store.remove(path, 'absent').catch((refusal: Error) => refusal);
+
+        expect(String(error)).toContain('opened without the version it was read at');
+        expect(String(error)).not.toContain('changed elsewhere');
+        expect(store.allTasks.map((t) => t.title)).toContain('Alpha');
+    });
+
     // Its subtasks live in the directory it names, which deleting its file leaves behind: they
     // would be shown at the top of the tree, with nothing to say what they were part of. moried
     // is what refuses, for the web app as for `delete_task`.

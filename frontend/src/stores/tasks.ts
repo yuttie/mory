@@ -396,13 +396,24 @@ export const useTasksStore = defineStore('tasks', () => {
     // any move is done, as a move still under way may be about to change the task's path.
     //
     // With a `version`, as the editor has of the task it shows, only that version is deleted: one
-    // saved since holds a change its reader has not seen. A deletion from a list names none.
+    // saved since holds a change its reader has not seen. The editor names `absent` for a task read
+    // without one, which moried refuses whatever happened since. A deletion from a list names none.
     async function remove(path: string, version?: string): Promise<boolean> {
         await renaming;
         try {
             await files.removeTask(path, version);
         }
         catch (error) {
+            // Refused whatever happened since, so it says that rather than claim a change elsewhere
+            // that need not have been, as a save of such a task does.
+            if (axios.isAxiosError(error) && error.response?.status === 412 && version === 'absent') {
+                throw new Error(
+                    'The task was opened without the version it was read at, so this deletion could '
+                        + 'not be checked against it and was not made. Close it and open it again, and '
+                        + 'delete it then if it should still go.',
+                    { cause: error },
+                );
+            }
             if (axios.isAxiosError(error) && error.response?.status === 412) {
                 throw new Error('The task changed elsewhere since it was opened. Open it again, and delete it then if it should still go.', { cause: error });
             }
