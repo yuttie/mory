@@ -3063,8 +3063,23 @@ Write note suggestions in GitHub Flavored Markdown, ready to add to the task's n
         /// listing gave it: the change is made only while what it sets reads as it did there.
         /// Required, as the task tools require one: a change of whatever the note holds by the
         /// time it arrives would undo, unseen, what was changed there since the reader looked.
+        /// A blank one names none, and is not read either.
+        #[serde(deserialize_with = "named_version")]
         pub version: String,
         pub change: crate::task_changes::TaskBody,
+    }
+
+    /// A version a request cannot be read without: a blank one names none (`version_named`), so
+    /// it is refused as one left out is, with 422, as the tools refuse it, rather than as a
+    /// version the note is not at.
+    fn named_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let version = String::deserialize(deserializer)?;
+        if models::version_named(&version).is_none() {
+            return Err(serde::de::Error::custom(
+                "blank, which names no version: a change names the version of the note it was made of",
+            ));
+        }
+        Ok(version)
     }
 
     /// How a refusal of a task's change or creation is answered: 404 for no such note, 412 for

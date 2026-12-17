@@ -1471,9 +1471,11 @@ pub async fn update_note(
 
     // Only over the version the caller read. This replaces the whole file, so over any other it
     // would take back whatever had been saved since -- in the web app, by another tool -- without
-    // either side being told. The version is the blob's ID, however it is spelt, and never the
-    // `absent` a save of a new file names.
-    let expected = crate::models::version_named(&args.version).unwrap_or_default();
+    // either side being told.
+    let expected = match version_to_replace(&path, &args.version) {
+        Ok(expected) => expected,
+        Err(message) => return Ok(tool_error(message)),
+    };
     match state.save_note_checked(&path, args.content.as_bytes(), &args.message, &expected).await {
         Ok(Some(commit)) => NoteWritten::of(state, path, commit, args.message, &args.content),
         Ok(None) => Ok(tool_error(format!(
@@ -1488,6 +1490,18 @@ pub async fn update_note(
             Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
         },
     }
+}
+
+/// The version update_note replaces the note at `path` over, as the checked save takes it: the
+/// blob's ID, however it is spelt, and never the `absent` a save of a new file names. A blank one
+/// names none, and is refused as the task and event tools refuse one, rather than as a version
+/// the note has left.
+fn version_to_replace(path: &str, version: &str) -> Result<String, String> {
+    crate::models::version_named(version).ok_or_else(|| format!(
+        "{path:?} was not replaced: name the `version` read_note gave for it, so that a change \
+         made there since, in the web app or by another tool, is not undone unseen. Read it with \
+         read_note and pass that version. Nothing was written.",
+    ))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1762,6 +1776,22 @@ mod tests {
         for task in [".tasks/00000001-0000-4000-8000-000000000000.md", ".tasks/00000001-0000-4000-8000-000000000000/report-00000002-0000-4000-8000-000000000000.md"] {
             assert!(made_by_another_tool(task).is_some_and(|why| why.contains("create_task")), "{task}");
         }
+    }
+
+    /// update_note names the version it replaces as every door reads one, and refuses a blank one
+    /// as naming none, as the task and event tools do, rather than as a version the note has left.
+    /// `absent`, which a save of a new file names, is a version no note is at.
+    #[test]
+    fn update_note_replaces_only_a_version_it_is_named() {
+        let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
+        for given in [blob.to_owned(), format!("W/\"{}\"", blob.to_ascii_uppercase())] {
+            assert_eq!(version_to_replace("a.md", &given), Ok(format!("\"{blob}\"")), "{given:?}");
+        }
+        for blank in ["", "  ", "\"\""] {
+            let refused = version_to_replace("a.md", blank).expect_err("a blank version names none");
+            assert!(refused.contains("name the `version` read_note gave"), "{refused}");
+        }
+        assert_ne!(version_to_replace("a.md", "absent").as_deref(), Ok("absent"));
     }
 
     /// A write answers with the version of what it wrote, and with the text only where that is
