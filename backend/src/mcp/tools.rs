@@ -1232,9 +1232,22 @@ pub fn edited_note(text: &str, changes: &[Change], path: &str) -> Result<String,
     Ok(edited)
 }
 
-/// Commit an edited note and report where it landed: only if the note is still the blob
-/// `expected` names (or still `absent`), so that a save the web app made after the tool read the
-/// note is not overwritten by an edit of the version before it.
+/// What an edit made in place answers with: a `WriteOutput`, and the version of the note it left,
+/// for the next change to name, as the web app's saves and task changes answer with theirs
+/// (`task_changes::Written`). The text is left out: a task or event tool changes only what it
+/// names, and `read_note` gives the rest, with the version `update_note` takes.
+#[derive(Debug, Serialize)]
+pub struct EditWritten {
+    #[serde(flatten)]
+    pub written: WriteOutput,
+    /// The note's version after the change, spelt as `read_note` gives one.
+    pub version: String,
+}
+
+/// Commit an edited note and report where it landed, with the version it left (`EditWritten`):
+/// only if the note is still the blob `expected` names (or still `absent`), so that a save the
+/// web app made after the tool read the note is not overwritten by an edit of the version before
+/// it.
 pub async fn write_note(
     state: &AppState,
     path: &str,
@@ -1242,67 +1255,22 @@ pub async fn write_note(
     message: &str,
     expected: &str,
 ) -> Result<CallToolResult, ErrorData> {
-    match save_checked(state, path, content, message, expected).await {
-        Ok(commit) => json_result(&WriteOutput {
-            path: path.to_owned(),
-            commit: commit.to_string(),
-            message: message.to_owned(),
-        }),
-        Err(refused) => Ok(refused),
-    }
-}
-
-/// What a task tool's change answers with: a `WriteOutput`, and the version of the note it left,
-/// for the next change of the task to name, as the web app's task changes answer with theirs
-/// (`task_changes::Written`). The text is left out: a task tool changes only what it names, and
-/// `read_note` gives the rest, with the version `update_note` takes.
-#[derive(Debug, Serialize)]
-pub struct TaskWritten {
-    #[serde(flatten)]
-    pub written: WriteOutput,
-    /// The note's version after the change, spelt as `read_note` gives one.
-    pub version: String,
-}
-
-/// `write_note` for a task tool's change, answering with the version it left (`TaskWritten`).
-pub async fn write_task(
-    state: &AppState,
-    path: &str,
-    content: &str,
-    message: &str,
-    expected: &str,
-) -> Result<CallToolResult, ErrorData> {
-    match save_checked(state, path, content, message, expected).await {
-        Ok(commit) => {
+    match state.save_note_checked(path, content.as_bytes(), message, expected).await {
+        Ok(Some(commit)) => {
             let (version, _) = state.written(commit, path)
                 .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-            json_result(&TaskWritten {
+            json_result(&EditWritten {
                 written: WriteOutput { path: path.to_owned(), commit: commit.to_string(), message: message.to_owned() },
                 version: version.to_string(),
             })
         },
-        Err(refused) => Ok(refused),
-    }
-}
-
-/// Commits `content` at `path` only while it is still the blob `expected` names, or the answer
-/// saying why nothing was committed.
-async fn save_checked(
-    state: &AppState,
-    path: &str,
-    content: &str,
-    message: &str,
-    expected: &str,
-) -> Result<git2::Oid, CallToolResult> {
-    match state.save_note_checked(path, content.as_bytes(), message, expected).await {
-        Ok(Some(commit)) => Ok(commit),
-        Ok(None) => Err(tool_error(format!(
+        Ok(None) => Ok(tool_error(format!(
             "{path:?} changed while this edit was being made, so nothing was committed. Make the \
              call again to apply it to the note as it is now.",
         ))),
         Err(e) => {
             tracing::error!("MCP could not write {}: {:?}", path, e);
-            Err(tool_error(format!("{path:?} could not be written: {e:#}")))
+            Ok(tool_error(format!("{path:?} could not be written: {e:#}")))
         },
     }
 }
@@ -1842,11 +1810,11 @@ mod tests {
         assert_eq!(other["content"], stamped);
     }
 
-    /// A task tool's change answers with the version it left beside what any write answers with,
-    /// spelt as read_note spells one, for the next change of the task to name.
+    /// A task or event tool's change answers with the version it left beside what any write
+    /// answers with, spelt as read_note spells one, for the next change to name.
     #[test]
-    fn a_task_change_names_the_version_it_left() {
-        let answer = serde_json::to_value(TaskWritten {
+    fn an_edit_names_the_version_it_left() {
+        let answer = serde_json::to_value(EditWritten {
             written: WriteOutput { path: "t.md".to_owned(), commit: "c0".to_owned(), message: "Done".to_owned() },
             version: "ce013625030ba8dba906f756967f9e9ca394464a".to_owned(),
         }).unwrap();

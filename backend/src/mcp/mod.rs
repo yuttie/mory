@@ -694,7 +694,8 @@ impl Mory {
                        `.mory/calendars.yaml`, which list_events lists; one that is not \
                        configured is refused rather than invented.\n\n`alarms` says when it \
                        rings, as offsets from the start (`-10m`, `+1h`) or times on its day \
-                       (`09:00`, `-1d 18:00`); the sign is required, and `[]` silences it.",
+                       (`09:00`, `-1d 18:00`); the sign is required, and `[]` silences it.\
+                       \n\nThe result gives the `version` the note now has.",
         annotations(title = "Add an event", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]
@@ -733,7 +734,8 @@ impl Mory {
                        be cleared here but not written. To move or change one occurrence of a \
                        rule, exclude it -- `exclusions` is set whole, so send those it has too \
                        -- and list what replaces it with `add_instances`, or write an override \
-                       with read_note and update_note.",
+                       with read_note and update_note. The result gives the `version` the note \
+                       now has.",
         annotations(title = "Update an event", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
@@ -753,7 +755,8 @@ impl Mory {
         description = "Remove one event from a note's `events:` frontmatter and commit it. \
                        Requires the notes:write scope.\n\nThe note itself stays; only that \
                        entry in the map goes. Events from a subscribed external calendar are \
-                       not in any note and cannot be removed this way.",
+                       not in any note and cannot be removed this way. The result gives the \
+                       `version` the note now has.",
         annotations(title = "Remove an event", read_only_hint = false, destructive_hint = true,
                     idempotent_hint = true, open_world_hint = false)
     )]
