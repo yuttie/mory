@@ -944,8 +944,9 @@ watch(
             (oldTask === null || oldTask === undefined)) {
             return; // Don't reset the form
         }
-        // The same note read again after a save, which `saved` settles.
-        if (newTask && oldTask && filledFrom === props.taskPath) {
+        // The same note read again after a save, which `saved` settles: a new task's first read
+        // too, which `saved` counts the form as filled from before it reads the note.
+        if (newTask && filledFrom === props.taskPath) {
             return;
         }
         // A task moved under another parent is read again from its new path, but it is the same
@@ -1045,6 +1046,11 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
     if (own && writtenNote !== undefined) {
         formEtag = writtenNote.version;
         formSource = writtenNote.content;
+    }
+    // A new task, now made: the editor stays open on it as on any task saved, and the note it reads
+    // is the one the form was saved as, not another to fill the form from afresh.
+    if (own && filledFrom === null) {
+        filledFrom = props.taskPath;
     }
     let landed: boolean;
     try {
