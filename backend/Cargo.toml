@@ -43,7 +43,7 @@ tracing-subscriber = { version = "0.3.18", features = ["env-filter"] }
 unicode-normalization = "0.1"
 url = "2"
 uuid = { version = "1.17.0", features = ["serde"] }
-web-push-native = "0.5"
+web-push-native = "0.6"
 rmcp = { version = "3", features = ["server", "macros", "schemars", "transport-streamable-http-server"] }
 schemars = "1"
 chrono-tz = "0.10.4"
