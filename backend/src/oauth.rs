@@ -194,13 +194,8 @@ fn secret() -> Result<String> {
 }
 
 fn encode<T: Serialize>(claims: &T) -> Result<String> {
-    let secret = secret()?;
-    jwt::encode(
-        &jwt::Header::new(jwt::Algorithm::HS256),
-        claims,
-        &jwt::EncodingKey::from_secret(secret.as_ref()),
-    )
-    .context("failed to sign a token")
+    let key = jwt::EncodingKey::from_secret(secret()?.as_ref()).context("MORIED_SECRET is empty")?;
+    jwt::encode(&jwt::Header::new(jwt::Algorithm::HS256), claims, &key).context("failed to sign a token")
 }
 
 /// Decode and check everything that does not depend on which endpoint is asking.
@@ -213,7 +208,7 @@ fn decode<T: serde::de::DeserializeOwned>(
     issuer: &str,
     audience: Option<&str>,
 ) -> Result<T> {
-    let secret = secret()?;
+    let key = jwt::DecodingKey::from_secret(secret()?.as_ref()).context("MORIED_SECRET is empty")?;
     let mut validation = jwt::Validation::new(jwt::Algorithm::HS256);
     validation.set_issuer(&[issuer]);
     validation.set_required_spec_claims(&["exp", "iss"]);
@@ -222,12 +217,7 @@ fn decode<T: serde::de::DeserializeOwned>(
         // Left on, the default rejects any token that merely *carries* an `aud`.
         None => validation.validate_aud = false,
     }
-    let data = jwt::decode::<T>(
-        token,
-        &jwt::DecodingKey::from_secret(secret.as_ref()),
-        &validation,
-    )
-    .context("the token is not valid")?;
+    let data = jwt::decode::<T>(token, &key, &validation).context("the token is not valid")?;
     Ok(data.claims)
 }
 
