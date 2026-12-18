@@ -527,6 +527,18 @@ mod tests {
         assert_eq!(decode(&one.public_key).unwrap().len(), 65);
     }
 
+    #[test]
+    fn a_secret_derives_the_key_it_always_has() {
+        // Every browser subscribed with the key a secret derived when it subscribed, so a moried
+        // deriving another one from the same secret, after an update of the crates the derivation
+        // goes through, would stop reaching all of them without a word.
+        let push = Push::derive(b"secret", "mailto:a@example.invalid".into()).unwrap();
+        assert_eq!(
+            push.public_key,
+            "BGMIKv-vznal_GgGep28gUF-mwsleWk4vC9xd2nzfyHm0av5gDh4JQu3VTTh8Bsc0cQi51oCbiFOP9WkTUK3jho",
+        );
+    }
+
     fn subscription() -> Subscription {
         let (_, p256dh, _, auth) = subscription_keys();
         Subscription::parse("https://push.example/abc", &p256dh, &auth).unwrap()
