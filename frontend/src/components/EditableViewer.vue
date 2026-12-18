@@ -243,7 +243,7 @@ onMounted(async () => {
 
     const linkElement = document.createElement('link');
     linkElement.rel = 'stylesheet';
-    linkElement.href = 'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css';
+    linkElement.href = 'https://cdn.jsdelivr.net/npm/katex@0.18.11/dist/katex.min.css';
     shadowRoot.value.insertBefore(linkElement, renderedContentDiv.value);
 });
 
