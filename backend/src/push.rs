@@ -155,8 +155,7 @@ impl Subscription {
             .and_then(|bytes| PublicKey::from_sec1_bytes(&bytes).ok())
             .context("keys.p256dh is not a P-256 public key")?;
         let ua_auth = decode(auth)
-            .filter(|bytes| bytes.len() == 16)
-            .map(|bytes| Auth::clone_from_slice(&bytes))
+            .and_then(|bytes| Auth::try_from(bytes.as_slice()).ok())
             .context("keys.auth is not 16 bytes")?;
         let builder = WebPushBuilder::new(uri, ua_public, ua_auth).with_valid_duration(LATE_LIMIT);
         Ok(Subscription { endpoint: endpoint.to_owned(), host, builder })
@@ -626,7 +625,7 @@ events:
     fn subscription_keys() -> (web_push_native::p256::SecretKey, String, Auth, String) {
         let secret = web_push_native::p256::SecretKey::from_slice(&[7u8; 32]).unwrap();
         let public = URL_SAFE_NO_PAD.encode(secret.public_key().to_sec1_bytes());
-        let auth = Auth::clone_from_slice(&[9u8; 16]);
+        let auth: Auth = [9u8; 16];
         let auth_text = URL_SAFE_NO_PAD.encode(auth.as_slice());
         (secret, public, auth, auth_text)
     }
