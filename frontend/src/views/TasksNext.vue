@@ -369,11 +369,11 @@
         <v-snackbar v-model="error" color="error" location="top" timeout="5000">{{ error }}</v-snackbar>
 
         <!-- The task the address names, in its editor over the list, which stays as it was. A save
-             leaves it open for the next change. Closes like any dialog while nothing is unsaved;
-             from then on only its own buttons do, and `keepUnsavedEdit` refuses Back, so a stray
-             click, Escape or Back cannot throw an edit away. Back changes the address, which
-             closes it by itself: Vuetify's own handling of Back would cancel that and close it a
-             second time. -->
+             leaves it open for the next change, or closes it as asked. Closes like any dialog while
+             nothing is unsaved; from then on only its own buttons do, and `keepUnsavedEdit` refuses
+             Back, so a stray click, Escape or Back cannot throw an edit away. Back changes the
+             address, which closes it by itself: Vuetify's own handling of Back would cancel that
+             and close it a second time. -->
         <v-dialog
             ref="editorDialogRef"
             v-bind:model-value="editedNode !== undefined"
@@ -1327,7 +1327,7 @@ function onQuickAddSubtasks() {
     }
 }
 
-async function onEditedTaskSave(task: Task) {
+async function onEditedTaskSave(task: Task, close: boolean) {
     const node = editedNode.value;
     if (node === undefined || saving.value || moving.value) {
         return;
@@ -1349,6 +1349,13 @@ async function onEditedTaskSave(task: Task) {
         // Saved all the same, so the editor counts its next change from this write.
         written = e.written;
         error.value = `Saved "${task.title}", but ${e.message}`;
+    }
+    // Closed once written, where that was asked for, unless something was typed while the save ran,
+    // which the editor left open keeps, unsaved, as it does after a save that leaves it open.
+    if (close && editedNode.value?.uuid === task.uuid && !taskEditorRef.value?.typedSince(task)) {
+        saving.value = false;
+        closeEditor();
+        return;
     }
     // The editor stays open for the next change, unless Cancel closed it meanwhile, and reads the
     // note again to count that change from. Until then it still holds this one as unsaved.

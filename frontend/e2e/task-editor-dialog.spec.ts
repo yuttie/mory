@@ -126,6 +126,63 @@ test('saves a task and stays open on it', async ({ context, page }) => {
     await expect(page).toHaveURL(url(PROJECT, 'status'));
 });
 
+// Closed once written, back to the list it was opened over: by its button, and by Ctrl+Enter from a
+// field and from the note's own editor, where the key starts no line.
+test('saves a task and closes it', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
+    expect(repository.writes[0].content).toContain('# First step\n');
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(url(PROJECT, 'status'));
+    await expect(listed(page, 'First step')).toBeVisible();
+
+    await listed(page, 'First step').click();
+    await title(page).fill('First step, revised');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => repository.writes.length).toBe(2);
+    expect(repository.taskChanges[1]).toEqual({ path: `.tasks/${PROJECT}/${STEP}.md`, change: { title: 'First step, revised' } });
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(url(PROJECT, 'status'));
+
+    await listed(page, 'First step, revised').click();
+    await dialog(page).locator('.cm-content').click();
+    await page.keyboard.type('Ask for the figures.');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => repository.writes.length).toBe(3);
+    expect(repository.taskChanges[2]).toEqual({ path: `.tasks/${PROJECT}/${STEP}.md`, change: { body: 'Ask for the figures.' } });
+    await expect(dialog(page)).toBeHidden();
+});
+
+// What was typed after Save & Close was pressed is not in the note, and closing would throw it away:
+// the editor stays open on it, unsaved, as after a save that leaves it open.
+test('stays open on what is typed while a save that closes runs', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    const close = dialog(page).getByRole('button', { name: 'Save & Close', exact: true });
+    await close.click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await title(page).fill('First step, revised');
+
+    await expect.poll(() => repository.writes.length).toBe(1);
+    expect(repository.writes[0].content).toContain('# First step\n');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    // Past the dialog's closing transition, which would keep the field in the page for a moment.
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(url(PROJECT, 'status', STEP));
+    await expect(title(page)).toHaveValue('First step, revised');
+    await expect(close).toBeEnabled();
+});
+
 // As a note is saved: from a field, from the note's own editor, and from the dialog around them,
 // which a click between the fields leaves the focus on. With nothing to save the key is still taken
 // from the browser, whose Save would offer to save the page.
@@ -311,16 +368,16 @@ test('adds a subtask from the editor', async ({ context, page }) => {
     await expect(listed(page, 'Second step')).toBeVisible();
 });
 
-// Ctrl+S is the dialog's on top: the draft over the editor is created alone, and the change under it
-// waits for the next press, once the draft has closed.
-test('saves with Ctrl+S only the task in the dialog on top', async ({ context, page }) => {
+// The saves' keys are the dialog's on top: the draft over the editor is created alone, and the
+// change under it waits for the next press, once the draft has closed.
+test('saves with Ctrl+Enter and Ctrl+S only the task in the dialog on top', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto(`/tasks-next/_/descendants/status?task=${PROJECT}`);
     await title(page).fill('Project, renamed');
     await dialog(page).getByRole('button', { name: 'Add Subtask' }).click();
     const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Project"' });
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
-    await page.keyboard.press('Control+s');
+    await page.keyboard.press('Control+Enter');
     await expect(draft).toBeHidden();
     expect(repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
     expect(repository.writes[0].content).toContain('# Second step\n');
@@ -1087,8 +1144,9 @@ test('deletes the selected task, and lists every task', async ({ context, page }
     await expect(listed(page, 'Errand')).toHaveCount(0);
 });
 
-// Beside the rest, both would wrap the header onto a second row at a phone's width.
-test('keeps adding subtasks in a menu on a phone', async ({ context, page }) => {
+// Beside the rest, they would wrap the header onto a second row at a phone's width, where the two
+// saves are kept in sight.
+test('keeps adding subtasks and Delete in a menu on a phone', async ({ context, page }) => {
     await page.setViewportSize({ width: 360, height: 680 });
     const repository = await mockBackend(context, NOTES);
     await page.goto(`/tasks-next/_/descendants/status?task=${PROJECT}`);
@@ -1102,8 +1160,12 @@ test('keeps adding subtasks in a menu on a phone', async ({ context, page }) => 
     expect(boxes).toHaveLength(6);
     expect(Math.max(...boxes.map(({ top }) => top))).toBeLessThan(Math.min(...boxes.map(({ bottom }) => bottom)));
     await expect(dialog(page).getByRole('button', { name: 'Add Subtask' })).toHaveCount(0);
+    await expect(dialog(page).getByRole('button', { name: 'Delete' })).toHaveCount(0);
+    await expect(dialog(page).getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+    await expect(dialog(page).getByRole('button', { name: 'Save & Close', exact: true })).toBeVisible();
 
     await dialog(page).getByRole('button', { name: 'More', exact: true }).click();
+    await expect(page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' })).toBeVisible();
     await page.locator('.v-menu .v-list-item').filter({ hasText: 'Quick Add' }).click();
     const outline = page.getByRole('dialog').filter({ hasText: 'Quick add tasks' });
     await expect(outline.getByRole('button', { name: 'Under: Project' })).toBeVisible();
@@ -1116,6 +1178,17 @@ test('keeps adding subtasks in a menu on a phone', async ({ context, page }) => 
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
     await draft.getByRole('button', { name: 'Create', exact: true }).click();
     await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
+});
+
+test('deletes a task from the menu on a phone', async ({ context, page }) => {
+    await page.setViewportSize({ width: 360, height: 680 });
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status?task=${STEP}`);
+    await expect(title(page)).toHaveValue('Step');
+    await dialog(page).getByRole('button', { name: 'More', exact: true }).click();
+    await page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' }).click();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
+    await expect(dialog(page)).toBeHidden();
 });
 
 // Full screen, with no scrim to click or Escape to press, so Cancel is the way out.
