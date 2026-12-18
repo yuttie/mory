@@ -359,7 +359,7 @@ test('adds a subtask from the editor', async ({ context, page }) => {
         await expect(draft.getByRole('button', { name, exact: true })).toHaveCount(0);
     }
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
-    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
     await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
     expect(repository.writes[0].content).toContain('# Second step\n');
     await expect(draft).toBeHidden();
@@ -397,7 +397,7 @@ test('adds a subtask under a task named with a readable prefix', async ({ contex
     await dialog(page).getByRole('button', { name: 'Add Subtask' }).click();
     const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Plan"' });
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('First step');
-    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
     await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PLAN}/[0-9a-f-]{36}\\.md$`))]);
     await expect(draft).toBeHidden();
     await expect(listed(page, 'First step')).toBeVisible();
@@ -411,7 +411,7 @@ test('closes the editor with Escape after adding a subtask', async ({ context, p
     await add.click();
     const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Project"' });
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
-    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
     await expect(draft).toBeHidden();
     await expect(add).toBeFocused();
 

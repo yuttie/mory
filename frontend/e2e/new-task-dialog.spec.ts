@@ -31,6 +31,12 @@ function title(page: Page): Locator {
     return dialog(page).getByRole('textbox', { name: 'Title', exact: true });
 }
 
+// The bar the dialog shows while a save runs, until the editor has read the saved note again, which
+// holds back the next save and Change Parent.
+function saving(page: Page): Locator {
+    return dialog(page).locator('.v-overlay__content > .v-progress-linear');
+}
+
 async function openNewTask(page: Page) {
     await page.getByRole('listitem').filter({ hasText: /^Add$/ }).first().click();
     await page.locator('.v-menu').getByText('New task', { exact: true }).click();
@@ -46,7 +52,7 @@ test('creates a task from the drawer without leaving the view', async ({ context
     await title(page).pressSequentially('Write the review');
     await expect(title(page)).toHaveValue('Write the review');
 
-    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Create & Close', exact: true }).click();
     await expect.poll(() => repository.writes.filter((write) => TASK.test(write.path)).length).toBe(1);
     const created = repository.writes.find((write) => TASK.test(write.path))!;
     expect(created.content).toContain('Write the review');
@@ -58,6 +64,111 @@ test('creates a task from the drawer without leaving the view', async ({ context
     await snackbar.getByRole('button', { name: 'Open' }).click();
     const uuid = created.path.slice('.tasks/'.length, -'.md'.length);
     await expect(page).toHaveURL(new RegExp(`/tasks-next/${uuid}/descendants/plan\\?task=${uuid}$`));
+});
+
+// Made, it is the task's own editor, as in the task view: what is filled in after changes the task
+// made, and closing says it was made, with the way to it.
+test('stays open on the task it creates, to fill it in', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/projects/plan.md');
+    await openNewTask(page);
+    await title(page).fill('Write the review');
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.length).toBe(1);
+    const [{ path }] = repository.taskCreations[0];
+    expect(path).toMatch(TASK);
+    await expect(dialog(page).locator('.editor-title')).toHaveText('Edit task');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
+    await expect(save).toBeDisabled();
+    await expect(page.locator('.v-snackbar').filter({ hasText: 'created' })).toBeHidden();
+
+    await dialog(page).locator('.cm-content').click();
+    await page.keyboard.type('Ask for the figures.');
+    await save.click();
+    await expect.poll(() => repository.taskChanges).toEqual([{ path, change: { body: 'Ask for the figures.' } }]);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(save).toBeDisabled();
+    await expect(dialog(page)).toBeVisible();
+
+    await title(page).fill('Write the annual review');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => repository.taskChanges.length).toBe(2);
+    expect(repository.taskChanges[1]).toEqual({ path, change: { title: 'Write the annual review' } });
+    expect(repository.taskCreations).toHaveLength(1);
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(/\/note\/projects\/plan\.md$/);
+    await expect(page.locator('.v-snackbar', { hasText: 'Task "Write the annual review" created successfully!' })).toBeVisible();
+});
+
+// As from the task view's editor: moved with what is typed into it kept, and saved where it went.
+test('moves the task it creates', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await openNewTask(page);
+    await title(page).fill('Subtask');
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.length).toBe(1);
+    const [{ path }] = repository.taskCreations[0];
+    await expect(dialog(page).locator('.editor-title')).toHaveText('Edit task');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await title(page).fill('Subtask, typed');
+
+    await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+    const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+    await mover.getByRole('treeitem', { name: 'Project' }).click();
+    await mover.getByRole('button', { name: 'Move Here' }).click();
+    const moved = `.tasks/${PROJECT}/${path.slice('.tasks/'.length)}`;
+    await expect.poll(() => repository.moves).toEqual([[{ from: path, to: moved }]]);
+    await expect(title(page)).toHaveValue('Subtask, typed');
+
+    await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await expect.poll(() => repository.taskChanges).toEqual([{ path: moved, change: { title: 'Subtask, typed' } }]);
+    await expect(dialog(page)).toBeHidden();
+});
+
+// In a dialog of its own over this one, which stays as it was, as over the task view's editor.
+test('adds a subtask to the task it creates', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await openNewTask(page);
+    await title(page).fill('Plan the trip');
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.length).toBe(1);
+    const parent = repository.taskCreations[0][0].path.slice('.tasks/'.length, -'.md'.length);
+    await expect(dialog(page).locator('.editor-title')).toHaveText('Edit task');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await title(page).fill('Plan the summer trip');
+
+    const add = dialog(page).getByRole('button', { name: 'Add Subtask' });
+    await add.click();
+    const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Plan the trip"' });
+    await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Book the hotel');
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.length).toBe(2);
+    expect(repository.taskCreations[1][0].path).toMatch(new RegExp(`^\\.tasks/${parent}/[0-9a-f-]{36}\\.md$`));
+    await expect(draft).toBeHidden();
+    await expect(add).toBeFocused();
+    await expect(title(page)).toHaveValue('Plan the summer trip');
+});
+
+// Gone, so nothing is said to have been made.
+test('deletes the task it creates', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await openNewTask(page);
+    await title(page).fill('Mistake');
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.length).toBe(1);
+    const [{ path }] = repository.taskCreations[0];
+    await expect(dialog(page).locator('.editor-title')).toHaveText('Edit task');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect.poll(() => repository.deletes).toEqual([path]);
+    await expect(dialog(page)).toBeHidden();
+    await page.waitForTimeout(500);
+    await expect(page.locator('.v-snackbar').filter({ hasText: 'created' })).toBeHidden();
 });
 
 test('closes on Escape until something is typed, and then only on Cancel', async ({ context, page }) => {

@@ -71,7 +71,9 @@ test('leaves a note unsaved under a task created with Ctrl+S', async ({ context,
 
     const dialog = await leaveFocusUnderNewTask(page);
     await page.keyboard.press('Control+s');
-    await expect(dialog).toBeHidden();
+    await expect.poll(() => repository.writes.length).toBe(1);
+    // Open still, on the task made.
+    await expect(dialog.locator('.editor-title')).toHaveText('Edit task');
     // As long again as the note's save would take, had it started with the task's.
     await page.waitForTimeout(500);
     expect(repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
