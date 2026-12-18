@@ -155,8 +155,7 @@ impl Subscription {
             .and_then(|bytes| PublicKey::from_sec1_bytes(&bytes).ok())
             .context("keys.p256dh is not a P-256 public key")?;
         let ua_auth = decode(auth)
-            .filter(|bytes| bytes.len() == 16)
-            .map(|bytes| Auth::clone_from_slice(&bytes))
+            .and_then(|bytes| Auth::try_from(bytes.as_slice()).ok())
             .context("keys.auth is not 16 bytes")?;
         let builder = WebPushBuilder::new(uri, ua_public, ua_auth).with_valid_duration(LATE_LIMIT);
         Ok(Subscription { endpoint: endpoint.to_owned(), host, builder })
@@ -527,6 +526,18 @@ mod tests {
         assert_eq!(decode(&one.public_key).unwrap().len(), 65);
     }
 
+    #[test]
+    fn a_secret_derives_the_key_it_always_has() {
+        // Every browser subscribed with the key a secret derived when it subscribed, so a moried
+        // deriving another one from the same secret, after an update of the crates the derivation
+        // goes through, would stop reaching all of them without a word.
+        let push = Push::derive(b"secret", "mailto:a@example.invalid".into()).unwrap();
+        assert_eq!(
+            push.public_key,
+            "BGMIKv-vznal_GgGep28gUF-mwsleWk4vC9xd2nzfyHm0av5gDh4JQu3VTTh8Bsc0cQi51oCbiFOP9WkTUK3jho",
+        );
+    }
+
     fn subscription() -> Subscription {
         let (_, p256dh, _, auth) = subscription_keys();
         Subscription::parse("https://push.example/abc", &p256dh, &auth).unwrap()
@@ -614,7 +625,7 @@ events:
     fn subscription_keys() -> (web_push_native::p256::SecretKey, String, Auth, String) {
         let secret = web_push_native::p256::SecretKey::from_slice(&[7u8; 32]).unwrap();
         let public = URL_SAFE_NO_PAD.encode(secret.public_key().to_sec1_bytes());
-        let auth = Auth::clone_from_slice(&[9u8; 16]);
+        let auth: Auth = [9u8; 16];
         let auth_text = URL_SAFE_NO_PAD.encode(auth.as_slice());
         (secret, public, auth, auth_text)
     }

@@ -565,7 +565,9 @@ fn token_is_valid(header_value: &str) -> bool {
     };
 
     let secret = env::var("MORIED_SECRET").unwrap();
-    match jwt::decode::<Claims>(token, &jwt::DecodingKey::from_secret(secret.as_ref()), &jwt::Validation::default()) {
+    let decoded = jwt::DecodingKey::from_secret(secret.as_ref())
+        .and_then(|key| jwt::decode::<Claims>(token, &key, &jwt::Validation::default()));
+    match decoded {
         Ok(_) => {
             tracing::debug!("authorized");
             true
@@ -597,11 +599,9 @@ async fn post_login(
             exp: (now + duration).timestamp() as usize,
             email: user_email,
         };
-        let token = jwt::encode(
-            &jwt::Header::default(),
-            &my_claims,
-            &jwt::EncodingKey::from_secret(secret.as_ref())
-        ).unwrap();
+        let token = jwt::EncodingKey::from_secret(secret.as_ref())
+            .and_then(|key| jwt::encode(&jwt::Header::default(), &my_claims, &key))
+            .unwrap();
         token.into_response()
     }
     else {
