@@ -329,19 +329,18 @@ test('deletes the task it creates once however often Delete is pressed', async (
 });
 
 // The dialog closes on the task once it is gone, and would take a dialog over it away with it, to
-// open again by itself the next time the dialog opens or makes a task. So none is opened meanwhile.
+// open again by itself the next time the dialog opens or makes a task. So none is opened meanwhile,
+// and the buttons say so.
 test('opens nothing over the task it creates while that is deleted', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/');
     await createTask(page, 'Mistake');
     const release = await hold(page, 'v2/task-deletions');
     await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
-    // Held back with the rest of what writes the task.
-    const changeParent = dialog(page).getByRole('button', { name: 'Change Parent' });
-    await expect(changeParent).toBeDisabled();
-    await changeParent.click({ force: true });
-    for (const name of ['Add Subtask', 'Quick Add']) {
-        await dialog(page).getByRole('button', { name }).click();
+    for (const name of ['Change Parent', 'Add Subtask', 'Quick Add']) {
+        const button = dialog(page).getByRole('button', { name });
+        await expect(button).toBeDisabled();
+        await button.click({ force: true });
     }
     // As long as one would take to open.
     await page.waitForTimeout(500);

@@ -398,6 +398,7 @@
                 v-bind:known-tags="store.knownTags"
                 v-bind:known-contacts="store.knownContacts"
                 v-bind:writing="writing"
+                v-bind:deleting="deletingEdited"
                 v-on:save="onEditedTaskSave"
                 v-on:delete="onEditedTaskDelete"
                 v-on:cancel="closeEditor"
@@ -812,6 +813,10 @@ const writing = computed<boolean>(() => {
         && (saving.has(node.uuid) || deleting.has(node.uuid)
             || [node, ...store.ancestorsOf(node.uuid)].some(({ uuid }) => moving.has(uuid)));
 });
+
+// Whether the task in the editor is being deleted, which holds back what would be started under it
+// as well: a subtask, or an outline of them.
+const deletingEdited = computed<boolean>(() => editedNode.value !== undefined && deleting.has(editedNode.value.uuid));
 
 // The edited task's path, kept after the editor closes: the dialog still draws it while it fades.
 const editedPath = ref('');
@@ -1311,9 +1316,10 @@ function onAddChildTask(id: UUID) {
     newTaskDialogIsVisible.value = true;
 }
 
-// From the editor: a task under the one it holds, in the new-task dialog over it.
+// From the editor: a task under the one it holds, in the new-task dialog over it. Not under one being
+// deleted, as the editor's button says.
 function onAddSubtask() {
-    if (editedNode.value) {
+    if (editedNode.value && !deletingEdited.value) {
         rememberFocusInEditor();
         newTaskStart.value = editedNode.value.uuid;
         newTaskDialogIsVisible.value = true;
@@ -1332,9 +1338,10 @@ function openQuickAdd() {
     quickAddDialogIsVisible.value = true;
 }
 
-// From the editor: tasks under the one it holds, in the quick-add dialog over it.
+// From the editor: tasks under the one it holds, in the quick-add dialog over it. Not under one being
+// deleted, as for a single task.
 function onQuickAddSubtasks() {
-    if (editedNode.value) {
+    if (editedNode.value && !deletingEdited.value) {
         rememberFocusInEditor();
         quickAddStart.value = editedNode.value.uuid;
         quickAddDialogIsVisible.value = true;

@@ -1364,6 +1364,30 @@ test('deletes a task once however often Delete is pressed', async ({ context, pa
     await expect(page.getByText('Could not')).toHaveCount(0);
 });
 
+// A subtask, or an outline of them, started under a task being deleted would have nothing to be
+// made under once it is gone.
+test('starts nothing under a task while it is deleted', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+    const release = await hold(page, 'v2/task-deletions');
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    for (const name of ['Add Subtask', 'Quick Add']) {
+        const button = dialog(page).getByRole('button', { name, exact: true });
+        await expect(button).toBeDisabled();
+        await button.click({ force: true });
+    }
+    // As long as one would take to open.
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${ERRAND}.md`]);
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(url('_', 'status'));
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
 // A deletion takes a moment, and the editor opened on another task while it runs is not the one it
 // was asked from: that one stays open once the task is gone, with what was typed into it.
 test('leaves open the editor of another task opened while a deletion ran', async ({ context, page }) => {
@@ -1504,6 +1528,33 @@ test('deletes no task from the menu on a phone while its save runs', async ({ co
     await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
     await expect(remove).not.toHaveClass(/v-list-item--disabled/);
     expect(repository.deletes).toEqual([]);
+    await expect(page.getByText('Could not delete')).toHaveCount(0);
+});
+
+// As the buttons are on a wider screen.
+test('starts nothing under a task from the menu on a phone while it is deleted', async ({ context, page }) => {
+    await page.setViewportSize({ width: 360, height: 680 });
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status?task=${STEP}`);
+    const release = await hold(page, 'v2/task-deletions');
+    await expect(title(page)).toHaveValue('Step');
+    const more = dialog(page).getByRole('button', { name: 'More', exact: true });
+    await more.click();
+    await page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' }).click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await more.click();
+    for (const name of ['Add Subtask', 'Quick Add', 'Delete']) {
+        const item = page.locator('.v-menu .v-list-item').filter({ hasText: name });
+        await expect(item).toHaveClass(/v-list-item--disabled/);
+        await item.dispatchEvent('click');
+    }
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByText('Could not delete')).toHaveCount(0);
 });
 
