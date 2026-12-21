@@ -43,6 +43,13 @@ async function openNewTask(page: Page) {
     await expect(title(page)).toBeVisible();
 }
 
+// Whether a snackbar says a task was made, as the page stands. Asked once rather than waited out
+// with `toBeHidden`, which retries for five seconds: the snackbar goes by itself after as long, so
+// that would pass on one that had been shown.
+async function saysCreated(page: Page): Promise<boolean> {
+    return page.locator('.v-snackbar').filter({ hasText: 'created' }).isVisible();
+}
+
 // Over a note, whose view takes `e` to open its editor: the title is typed key by key, as a
 // person types it, so the note would take every `e` if it still listened.
 test('creates a task from the drawer without leaving the view', async ({ context, page }) => {
@@ -81,7 +88,7 @@ test('stays open on the task it creates, to fill it in', async ({ context, page 
     await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
     const save = dialog(page).getByRole('button', { name: 'Save', exact: true });
     await expect(save).toBeDisabled();
-    await expect(page.locator('.v-snackbar').filter({ hasText: 'created' })).toBeHidden();
+    expect(await saysCreated(page)).toBe(false);
 
     await dialog(page).locator('.cm-content').click();
     await page.keyboard.type('Ask for the figures.');
@@ -168,7 +175,7 @@ test('deletes the task it creates', async ({ context, page }) => {
     await expect.poll(() => repository.deletes).toEqual([path]);
     await expect(dialog(page)).toBeHidden();
     await page.waitForTimeout(500);
-    await expect(page.locator('.v-snackbar').filter({ hasText: 'created' })).toBeHidden();
+    expect(await saysCreated(page)).toBe(false);
 });
 
 test('closes on Escape until something is typed, and then only on Cancel', async ({ context, page }) => {
