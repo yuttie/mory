@@ -184,6 +184,38 @@ test('adds a subtask to the task it creates', async ({ context, page }) => {
     await expect(title(page)).toHaveValue('Plan the summer trip');
 });
 
+// Opened while Save & Close runs, a dialog over it is the next step taken from the task, so the
+// editor stays open under it rather than close and take it away, as it stays open on what was typed
+// into it meanwhile.
+test('stays open under a subtask dialog opened while Save & Close runs', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await createTask(page, 'Plan the trip');
+    const parent = repository.taskCreations[0][0].path.slice('.tasks/'.length, -'.md'.length);
+    const release = await hold(page, 'v2/task-changes');
+    await title(page).fill('Plan the summer trip');
+    // Told apart by their headings, as both are task editors.
+    const editor = page.getByRole('dialog').filter({ has: page.locator('.editor-title', { hasText: /^Edit task$/ }) });
+    const draft = page.getByRole('dialog').filter({ has: page.locator('.editor-title', { hasText: /^New subtask of/ }) });
+    await editor.getByRole('button', { name: 'Save & Close', exact: true }).click();
+    const add = editor.getByRole('button', { name: 'Add Subtask' });
+    await add.click();
+    await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Book the hotel');
+    release();
+    await expect.poll(() => repository.taskChanges.length).toBe(1);
+    // Past the closing transition the editor would have, had the save closed it.
+    await page.waitForTimeout(1000);
+    await expect(draft.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Book the hotel');
+
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.length).toBe(2);
+    expect(repository.taskCreations[1][0].path).toMatch(new RegExp(`^\\.tasks/${parent}/[0-9a-f-]{36}\\.md$`));
+    await expect(draft).toBeHidden();
+    await expect(add).toBeFocused();
+    await expect(editor.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Plan the summer trip');
+    await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+});
+
 // Gone, so nothing is said to have been made.
 test('deletes the task it creates', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
@@ -201,6 +233,29 @@ test('deletes the task it creates', async ({ context, page }) => {
     await expect(dialog(page)).toBeHidden();
     await page.waitForTimeout(500);
     expect(await saysCreated(page)).toBe(false);
+});
+
+// The dialog closes on the task once it is gone, and would take a dialog over it away with it, to
+// open again by itself the next time the dialog opens or makes a task. So none is opened meanwhile.
+test('opens nothing over the task it creates while that is deleted', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await createTask(page, 'Mistake');
+    const release = await hold(page, 'v2/task-deletions');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    for (const name of ['Change Parent', 'Add Subtask', 'Quick Add']) {
+        await dialog(page).getByRole('button', { name }).click();
+    }
+    // As long as one would take to open.
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    release();
+    await expect.poll(() => repository.deletes.length).toBe(1);
+    await expect(dialog(page)).toBeHidden();
+
+    await createTask(page, 'Next');
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
 });
 
 test('closes on Escape until something is typed, and then only on Cancel', async ({ context, page }) => {
