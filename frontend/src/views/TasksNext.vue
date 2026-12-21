@@ -1399,23 +1399,33 @@ async function onEditedTaskDelete(path: string, version: string) {
     if (!uuid) {
         return;
     }
-    // The view the sidebar lists the task in, which it leaves once deleted.
+    // The view the sidebar lists the task in, which it leaves once deleted, and what the task is
+    // called, should a refusal find the listing without it.
     const view = treeViewName.value;
+    const named = store.node(uuid)?.title;
     try {
         await store.remove(path, version);
     }
     catch (e) {
-        error.value = `Could not delete "${editedNode.value?.title || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`;
+        // The task deleted, not one opened since, as the listing has it by then.
+        error.value = `Could not delete "${store.node(uuid)?.title || named || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`;
         return;
     }
-    // The list of what was under it went with it, and the view it was chosen in lists what is
-    // left, as its head in the path does. Read from the address, as the listing no longer holds
-    // the task to select.
+    // The deletion can outlast the editor it was asked from: Cancel while it runs, and open another
+    // task. Only an editor open on the task deleted closes, as it has nothing left to show; one on
+    // another holds what is being typed now. The list of what was under the task went with it, and
+    // the view it was chosen in lists what is left, as its head in the path does, under the editor
+    // of another task if one is open. Read from the address, as the listing no longer holds the
+    // task to select.
+    const open = route.query.task;
+    const editing = open === uuid;
     if (route.params.selectedNodeId === uuid) {
-        closingEditor = true;
-        router.replace(tasksRoute(undefined, addressedViewMode.value, { view }));
+        if (editing) {
+            closingEditor = true;
+        }
+        router.replace(tasksRoute(undefined, addressedViewMode.value, { view, task: !editing && typeof open === 'string' ? open : undefined }));
     }
-    else {
+    else if (editing) {
         closeEditor();
     }
 }
