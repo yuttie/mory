@@ -679,10 +679,11 @@ const props = defineProps<{
     taskPath: string;
     knownTags: [string, number][];
     knownContacts: [string, number][];
-    // Set while the host writes the task: a save the editor emitted, or a move. It refuses a save,
-    // another move and a deletion until then, which the buttons show rather than take a press and
-    // drop it. A deletion names the version the form counts from and the path the task is at, which
-    // a save and a move leave behind, and would be refused as of a task changed or moved elsewhere.
+    // Set while the host writes the task: a save the editor emitted, a move, or a deletion. It
+    // refuses a save, a move and a deletion until then, which the buttons show rather than take a
+    // press and drop it. A deletion names the version the form counts from and the path the task is
+    // at, which a save and a move leave behind, and one write during another would be refused as of
+    // a task changed, moved or gone elsewhere.
     writing?: boolean;
 }>();
 const pathRef = toRef(props, 'taskPath');

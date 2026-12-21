@@ -157,7 +157,9 @@ const taskPath = computed<string>(() => made.value === null
     ? tasks.pathUnder(placedUnder.value, taskUuid.value)
     : tasks.node(taskUuid.value)?.path ?? made.value);
 
-const writing = computed<boolean>(() => saving.has(taskUuid.value) || moving.has(taskUuid.value));
+// Whether the task open is being written, which holds back its saves, its moves and its deletion, as
+// the editor's buttons show.
+const writing = computed<boolean>(() => saving.has(taskUuid.value) || moving.has(taskUuid.value) || deleting.has(taskUuid.value));
 
 // What the task made is called: as the listing has it, which a change made elsewhere since may
 // have changed, or as it was last saved, where the listing does not hold it.
@@ -208,7 +210,7 @@ watch(() => subtaskDialogIsVisible.value || quickAddDialogIsVisible.value, async
 // Not while a save runs: it writes to the path it started with, and a parent chosen meanwhile would
 // be dropped without a word. Nor while a move runs, nor over a task being deleted (`openOver`).
 function onChooseParent(): void {
-    if (!writing.value && !deleting.has(taskUuid.value)) {
+    if (!writing.value) {
         parentDialogIsVisible.value = true;
     }
 }
@@ -237,7 +239,7 @@ async function onParentChosen(chosen: UUID | null): Promise<void> {
 // asked for, and leaving it open on the task as saved otherwise, as the task view's editor does.
 async function onSave(task: Task, close: boolean): Promise<void> {
     // The write and the sync after it take a moment, and a second press would write the task again.
-    if (saving.has(task.uuid) || moving.has(task.uuid)) {
+    if (saving.has(task.uuid) || moving.has(task.uuid) || deleting.has(task.uuid)) {
         return;
     }
     saving.add(task.uuid);
@@ -308,6 +310,10 @@ async function onSave(task: Task, close: boolean): Promise<void> {
 }
 
 async function onDelete(path: string, version: string): Promise<void> {
+    // Not again while it runs, nor during a save or a move, as the editor's button says.
+    if (writing.value) {
+        return;
+    }
     const id = taskUuid.value;
     const title = madeTitle.value;
     deleting.add(id);

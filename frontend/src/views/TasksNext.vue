@@ -537,6 +537,9 @@ const saving = reactive(new Set<UUID>());
 // The tasks being moved from the editor, by UUID, until the listing shows each where it went. A save
 // meanwhile would write the task, or one under it, back to the path it left.
 const moving = reactive(new Set<UUID>());
+// The tasks being deleted from the editor, by UUID, until the listing shows each gone. A save, a move
+// or another deletion meanwhile would be refused as of a task gone elsewhere.
+const deleting = reactive(new Set<UUID>());
 const quickAddDialogIsVisible = ref(false);
 // Where the next outline starts, as `newTaskStart` for a single task: from Quick add, under the
 // selected task; from the editor, under the task it holds.
@@ -799,14 +802,15 @@ const editedNode = computed<TaskNode | undefined>(() => {
     return typeof id === 'string' ? store.node(id) : undefined;
 });
 
-// Whether the task in the editor is being written, which holds back its saves and its moves: by a
-// save of its own, or by a move of it or of a task above it, which takes it along. A save or a move
-// can outlast the editor it was asked from: Cancel while it runs, and open another task, which is
-// not held back by it.
+// Whether the task in the editor is being written, which holds back its saves, its moves and its
+// deletion: by a save or a deletion of its own, or by a move of it or of a task above it, which takes
+// it along. Each can outlast the editor it was asked from: Cancel while it runs, and open another
+// task, which is not held back by it.
 const writing = computed<boolean>(() => {
     const node = editedNode.value;
     return node !== undefined
-        && (saving.has(node.uuid) || [node, ...store.ancestorsOf(node.uuid)].some(({ uuid }) => moving.has(uuid)));
+        && (saving.has(node.uuid) || deleting.has(node.uuid)
+            || [node, ...store.ancestorsOf(node.uuid)].some(({ uuid }) => moving.has(uuid)));
 });
 
 // The edited task's path, kept after the editor closes: the dialog still draws it while it fades.
@@ -1406,13 +1410,15 @@ async function onTaskStatusChange(task: TaskNode, status: Status) {
 
 async function onEditedTaskDelete(path: string, version: string) {
     const uuid = store.idByPath(path);
-    if (!uuid) {
+    // Not again while it runs, nor during a save or a move, as the editor's button says.
+    if (!uuid || writing.value) {
         return;
     }
     // The view the sidebar lists the task in, which it leaves once deleted, and what the task is
     // called, should a refusal find the listing without it.
     const view = treeViewName.value;
     const named = store.node(uuid)?.title;
+    deleting.add(uuid);
     try {
         await store.remove(path, version);
     }
@@ -1420,6 +1426,9 @@ async function onEditedTaskDelete(path: string, version: string) {
         // The task deleted, not one opened since, as the listing has it by then.
         error.value = `Could not delete "${store.node(uuid)?.title || named || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`;
         return;
+    }
+    finally {
+        deleting.delete(uuid);
     }
     // The deletion can outlast the editor it was asked from: Cancel while it runs, and open another
     // task. Only an editor open on the task deleted closes, as it has nothing left to show; one on
