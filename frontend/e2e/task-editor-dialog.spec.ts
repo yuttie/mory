@@ -1339,6 +1339,31 @@ test('deletes the selected task, and lists every task', async ({ context, page }
     await expect(listed(page, 'Errand')).toHaveCount(0);
 });
 
+// A deletion takes a moment, and holds back what would write the task meanwhile: a save, a move or a
+// second press, each of which moried would refuse as of a task gone elsewhere.
+test('deletes a task once however often Delete is pressed', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+    const release = await hold(page, 'v2/task-deletions');
+    await expect(title(page)).toHaveValue('Errand');
+    await title(page).fill('Errand, revised');
+    const remove = dialog(page).getByRole('button', { name: 'Delete', exact: true });
+    await remove.dblclick();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    for (const name of ['Delete', 'Change Parent', 'Save', 'Save & Close']) {
+        await expect(dialog(page).getByRole('button', { name, exact: true })).toBeDisabled();
+    }
+    await page.keyboard.press('Control+s');
+    await remove.click({ force: true });
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${ERRAND}.md`]);
+    await expect(dialog(page)).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(repository.taskChanges).toEqual([]);
+    await expect(page.getByText('Could not')).toHaveCount(0);
+});
+
 // A deletion takes a moment, and the editor opened on another task while it runs is not the one it
 // was asked from: that one stays open once the task is gone, with what was typed into it.
 test('leaves open the editor of another task opened while a deletion ran', async ({ context, page }) => {

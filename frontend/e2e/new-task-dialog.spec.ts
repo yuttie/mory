@@ -301,6 +301,33 @@ test('deletes no task it creates while a save of it runs', async ({ context, pag
     await expect(dialog(page)).toBeVisible();
 });
 
+// A deletion takes a moment, and holds back what would write the task meanwhile, as in the task
+// view's editor: a save, a move or a second press, which moried would refuse as of a task gone.
+test('deletes the task it creates once however often Delete is pressed', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await createTask(page, 'Mistake');
+    const [{ path }] = repository.taskCreations[0];
+    const release = await hold(page, 'v2/task-deletions');
+    await title(page).fill('Mistake, revised');
+    const remove = dialog(page).getByRole('button', { name: 'Delete', exact: true });
+    await remove.dblclick();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    for (const name of ['Delete', 'Change Parent', 'Save', 'Save & Close']) {
+        await expect(dialog(page).getByRole('button', { name, exact: true })).toBeDisabled();
+    }
+    await page.keyboard.press('Control+s');
+    await remove.click({ force: true });
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([path]);
+    await expect(dialog(page)).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(repository.taskChanges).toEqual([]);
+    await expect(page.getByText('Could not')).toHaveCount(0);
+    expect(await saysCreated(page)).toBe(false);
+});
+
 // The dialog closes on the task once it is gone, and would take a dialog over it away with it, to
 // open again by itself the next time the dialog opens or makes a task. So none is opened meanwhile.
 test('opens nothing over the task it creates while that is deleted', async ({ context, page }) => {
@@ -309,7 +336,11 @@ test('opens nothing over the task it creates while that is deleted', async ({ co
     await createTask(page, 'Mistake');
     const release = await hold(page, 'v2/task-deletions');
     await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
-    for (const name of ['Change Parent', 'Add Subtask', 'Quick Add']) {
+    // Held back with the rest of what writes the task.
+    const changeParent = dialog(page).getByRole('button', { name: 'Change Parent' });
+    await expect(changeParent).toBeDisabled();
+    await changeParent.click({ force: true });
+    for (const name of ['Add Subtask', 'Quick Add']) {
         await dialog(page).getByRole('button', { name }).click();
     }
     // As long as one would take to open.
