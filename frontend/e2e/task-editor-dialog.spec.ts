@@ -367,6 +367,85 @@ test('settles a save in the editor opened again while it ran', async ({ context,
     await expect(dialog(page)).toBeHidden();
 });
 
+// A save, and a move, hold back the saves and the moves of their own task, which they write to the
+// path of: not those of another task opened while they run.
+for (const [action, held] of [['save', 'v2/task-changes'], ['move', 'v2/task-moves']] as const) {
+    test(`holds back only the task a ${action} is of`, async ({ context, page }) => {
+        const repository = await mockBackend(context, NOTES);
+        await page.goto('/tasks-next/_/descendants/status');
+        // Only the first, which is Errand's.
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let first = true;
+        await page.route(`${API_URL}${held}`, async (route) => {
+            if (first) {
+                first = false;
+                await released;
+            }
+            await route.fallback();
+        });
+        await listed(page, 'Errand').click();
+        await expect(title(page)).toHaveValue('Errand');
+        if (action === 'save') {
+            await title(page).fill('Errand, revised');
+            await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+        }
+        else {
+            await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+            const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+            await mover.getByRole('treeitem', { name: 'Project' }).click();
+            await mover.getByRole('button', { name: 'Move Here' }).click();
+        }
+        await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+        await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(dialog(page)).toBeHidden();
+
+        await listed(page, 'Step').click();
+        await expect(title(page)).toHaveValue('Step');
+        await title(page).fill('First step');
+        await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+        await expect(dialog(page).getByRole('button', { name: 'Change Parent' })).toBeEnabled();
+        await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+        await expect.poll(() => repository.taskChanges.map(({ path }) => path)).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
+        await expect(dialog(page)).toBeHidden();
+
+        release();
+        await expect.poll(() => repository.taskChanges.length + repository.moves.length).toBe(2);
+    });
+}
+
+// A move takes the tasks under its task along, which a save meanwhile would write back to the path
+// they left.
+test('holds back a task under the one a move is of', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${PROJECT}`);
+    const release = await hold(page, 'v2/task-moves');
+    await expect(title(page)).toHaveValue('Project');
+    await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+    const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+    await mover.getByRole('treeitem', { name: 'Errand' }).click();
+    await mover.getByRole('button', { name: 'Move Here' }).click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+    await title(page).fill('First step');
+    const close = dialog(page).getByRole('button', { name: 'Save & Close', exact: true });
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await expect(close).toBeDisabled();
+    await expect(dialog(page).getByRole('button', { name: 'Change Parent' })).toBeDisabled();
+    release();
+    await expect.poll(() => repository.moves.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await close.click();
+    await expect.poll(() => repository.taskChanges.map(({ path }) => path)).toEqual([`.tasks/${ERRAND}/${PROJECT}/${STEP}.md`]);
+    await expect(dialog(page)).toBeHidden();
+});
+
 // Nor is an editor opened again while a save that closes ran the one that asked to close: it is
 // opened anew on the task, which the save is not to close on its reader.
 test('leaves open the editor opened again while a save that closes ran', async ({ context, page }) => {

@@ -386,7 +386,7 @@
             v-on:after-leave="returnFocus"
         >
             <v-progress-linear
-                v-bind:active="saving || moving"
+                v-bind:active="writing"
                 indeterminate
                 absolute
                 color="primary"
@@ -397,7 +397,7 @@
                 v-bind:task-path="editedPath"
                 v-bind:known-tags="store.knownTags"
                 v-bind:known-contacts="store.knownContacts"
-                v-bind:writing="saving || moving"
+                v-bind:writing="writing"
                 v-on:save="onEditedTaskSave"
                 v-on:delete="onEditedTaskDelete"
                 v-on:cancel="closeEditor"
@@ -531,12 +531,12 @@ const error = ref<string | null>(null);
 const hiddenTreeStatuses = useLocalStorage<string[]>('task-tree-hidden-statuses', hiddenBySwitch());
 const hideCompletedInItemView = useLocalStorage('hide-completed-in-item-view', false);
 const showParentDialog = ref<boolean>(false);
-// A save waits for the listing to show it and the editor to read it again, and a second press
-// meanwhile would write the task again.
-const saving = ref(false);
-// A move of the task in the editor, until the listing shows it where it went. A save meanwhile
-// would write it back to the path it left.
-const moving = ref(false);
+// The tasks being saved from the editor, by UUID. A save waits for the listing to show it and the
+// editor to read it again, and a second press meanwhile would write the task again.
+const saving = reactive(new Set<UUID>());
+// The tasks being moved from the editor, by UUID, until the listing shows each where it went. A save
+// meanwhile would write the task, or one under it, back to the path it left.
+const moving = reactive(new Set<UUID>());
 const quickAddDialogIsVisible = ref(false);
 // Where the next outline starts, as `newTaskStart` for a single task: from Quick add, under the
 // selected task; from the editor, under the task it holds.
@@ -797,6 +797,16 @@ watch(treeShown, async (shown) => {
 const editedNode = computed<TaskNode | undefined>(() => {
     const id = route.query.task;
     return typeof id === 'string' ? store.node(id) : undefined;
+});
+
+// Whether the task in the editor is being written, which holds back its saves and its moves: by a
+// save of its own, or by a move of it or of a task above it, which takes it along. A save or a move
+// can outlast the editor it was asked from: Cancel while it runs, and open another task, which is
+// not held back by it.
+const writing = computed<boolean>(() => {
+    const node = editedNode.value;
+    return node !== undefined
+        && (saving.has(node.uuid) || [node, ...store.ancestorsOf(node.uuid)].some(({ uuid }) => moving.has(uuid)));
 });
 
 // The edited task's path, kept after the editor closes: the dialog still draws it while it fades.
@@ -1329,13 +1339,13 @@ function onQuickAddSubtasks() {
 
 async function onEditedTaskSave(task: Task, close: boolean) {
     const node = editedNode.value;
-    if (node === undefined || saving.value || moving.value) {
+    if (node === undefined || writing.value) {
         return;
     }
     // The editor that asked for the save. Closed while it runs, the next one opened on the task is
     // drawn anew.
     const editor = taskEditorRef.value;
-    saving.value = true;
+    saving.add(node.uuid);
     let written: TaskWritten | undefined;
     try {
         // The forest is derived from the file listing, so there is nothing to update by hand:
@@ -1346,7 +1356,7 @@ async function onEditedTaskSave(task: Task, close: boolean) {
         if (!(e instanceof SavedUnlisted)) {
             // The editor stays open with what was typed, so it can be tried again.
             error.value = `Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`;
-            saving.value = false;
+            saving.delete(node.uuid);
             return;
         }
         // Saved all the same, so the editor counts its next change from this write.
@@ -1358,7 +1368,7 @@ async function onEditedTaskSave(task: Task, close: boolean) {
     // the editor that asked: one closed while the save ran and opened again is a reading of the task
     // begun since, which is its reader's to close.
     if (close && editedNode.value?.uuid === task.uuid && taskEditorRef.value === editor && !editor?.typedSince(task)) {
-        saving.value = false;
+        saving.delete(node.uuid);
         closeEditor();
         return;
     }
@@ -1373,7 +1383,7 @@ async function onEditedTaskSave(task: Task, close: boolean) {
         error.value = `Saved "${task.title}", but could not read it again: ${e instanceof Error ? e.message : String(e)}`;
     }
     finally {
-        saving.value = false;
+        saving.delete(node.uuid);
     }
 }
 
@@ -1437,7 +1447,7 @@ async function onParentChosen(newParentUuid: UUID | null) {
 
     // The address names the task by its UUID, which a move keeps, so it needs no new one.
     const id = editedNode.value.uuid;
-    moving.value = true;
+    moving.add(id);
     try {
         await store.move(id, newParentUuid);
         // Where it went, as for a task dropped in the tree, to be seen once the editor closes.
@@ -1446,7 +1456,7 @@ async function onParentChosen(newParentUuid: UUID | null) {
         console.error('Failed to move task:', e);
         error.value = e instanceof Error ? e.message : 'Failed to move task';
     } finally {
-        moving.value = false;
+        moving.delete(id);
     }
 }
 
@@ -1465,7 +1475,7 @@ async function onTaskMove(id: UUID, parent: UUID | null) {
 // Not while a save runs, as in the new-task dialog: it writes to the path it started with, which a
 // move meanwhile would leave behind. Nor while a move runs, as the editor's button says.
 function showChangeParentDialog() {
-    if (editedNode.value && !saving.value && !moving.value) {
+    if (editedNode.value && !writing.value) {
         showParentDialog.value = true;
     }
 }
