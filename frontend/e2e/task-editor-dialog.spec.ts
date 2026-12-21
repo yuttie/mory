@@ -183,6 +183,39 @@ test('stays open on what is typed while a save that closes runs', async ({ conte
     await expect(close).toBeEnabled();
 });
 
+// A tag being typed is held in its field, out of the form, until it is entered or the field loses
+// the focus: typed while a save that closes runs, it is no less typed, and closing would throw it
+// away. Entered, it is saved with the next press.
+test('stays open on a tag being typed while a save that closes runs', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    const tags = dialog(page).getByRole('combobox', { name: 'Tags' });
+    await tags.click();
+    await page.keyboard.type('errands');
+
+    await expect.poll(() => repository.writes.length).toBe(1);
+    expect(repository.writes[0].content).not.toContain('errands');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    // Past the dialog's closing transition, which would keep the field in the page for a moment.
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(url(PROJECT, 'status', STEP));
+    await expect(tags).toHaveValue('errands');
+
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => repository.writes.length).toBe(2);
+    expect(repository.taskChanges[1].change).toEqual({ tags: ['errands'] });
+    await expect(dialog(page)).toBeHidden();
+});
+
 // As a note is saved: from a field, from the note's own editor, and from the dialog around them,
 // which a click between the fields leaves the focus on. With nothing to save the key is still taken
 // from the browser, whose Save would offer to save the page.
