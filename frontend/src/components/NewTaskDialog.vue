@@ -85,7 +85,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch, type Ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import ParentSelectionDialog from '@/components/ParentSelectionDialog.vue';
@@ -159,6 +159,12 @@ const taskPath = computed<string>(() => made.value === null
 
 const writing = computed<boolean>(() => saving.has(taskUuid.value) || moving.has(taskUuid.value));
 
+// Whether a dialog opened from the editor is open over it. Each is drawn only while the editor is
+// open, so closing the editor would take it away, with whatever is typed into it.
+const covered = computed<boolean>(() => parentDialogIsVisible.value
+    || subtaskDialogIsVisible.value
+    || quickAddDialogIsVisible.value);
+
 // Watchers
 // Every opening is another task. The dialog drops the editor once closed, so the next one mounts
 // afresh on the new path. Closing on a task it made says so, with the way to it, whichever way it
@@ -195,9 +201,9 @@ watch(() => subtaskDialogIsVisible.value || quickAddDialogIsVisible.value, async
 
 // Methods
 // Not while a save runs: it writes to the path it started with, and a parent chosen meanwhile would
-// be dropped without a word. Nor while a move runs.
+// be dropped without a word. Nor while a move runs, nor over a task being deleted (`openOver`).
 function onChooseParent(): void {
-    if (!writing.value) {
+    if (!writing.value && !deleting.has(taskUuid.value)) {
         parentDialogIsVisible.value = true;
     }
 }
@@ -270,8 +276,9 @@ async function onSave(task: Task, close: boolean): Promise<void> {
     }
     titleSaved = task.title;
     // Closed as asked, unless something was typed while the save ran, which the editor left open
-    // keeps, unsaved, as it does after a save that leaves it open.
-    if (close && !editorRef.value?.typedSince(task)) {
+    // keeps, unsaved, as it does after a save that leaves it open; or unless a dialog was opened
+    // over it meanwhile, which would go with it.
+    if (close && !covered.value && !editorRef.value?.typedSince(task)) {
         saving.delete(task.uuid);
         unlistedWhenClosed = unlisted;
         isOpen.value = false;
@@ -319,18 +326,23 @@ async function onDelete(path: string, version: string): Promise<void> {
 }
 
 function onAddSubtask(): void {
-    rememberFocusInEditor();
-    subtaskDialogIsVisible.value = true;
+    openOver(subtaskDialogIsVisible);
 }
 
 function onQuickAdd(): void {
-    rememberFocusInEditor();
-    quickAddDialogIsVisible.value = true;
+    openOver(quickAddDialogIsVisible);
 }
 
-function rememberFocusInEditor(): void {
+// Opens the dialog `visible` shows over the editor, which gives the focus back to the button it was
+// opened from once it closes. Not over a task being deleted: the editor closes once it is gone, and
+// would take the dialog away, and the dialog would open again by itself with the next task made.
+function openOver(visible: Ref<boolean>): void {
+    if (deleting.has(taskUuid.value)) {
+        return;
+    }
     const element = document.activeElement;
     focusInEditor = element instanceof HTMLElement ? element : null;
+    visible.value = true;
 }
 
 // Says the task `id` was made, with a button to open it in the task view.
