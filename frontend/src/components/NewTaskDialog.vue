@@ -24,7 +24,7 @@
             v-bind:known-tags="tasks.knownTags"
             v-bind:known-contacts="tasks.knownContacts"
             v-bind:writing="writing"
-            v-bind:deleting="deleting.has(taskUuid)"
+            v-bind:leaving="leaving"
             v-on:save="onSave"
             v-on:delete="onDelete"
             v-on:cancel="isOpen = false"
@@ -158,9 +158,13 @@ const taskPath = computed<string>(() => made.value === null
     ? tasks.pathUnder(placedUnder.value, taskUuid.value)
     : tasks.node(taskUuid.value)?.path ?? made.value);
 
+// Whether the task made is leaving the path it is at, being moved or deleted, which holds back the
+// dialogs opened over it as well (`openOver`).
+const leaving = computed<boolean>(() => moving.has(taskUuid.value) || deleting.has(taskUuid.value));
+
 // Whether the task open is being written, which holds back its saves, its moves and its deletion, as
 // the editor's buttons show.
-const writing = computed<boolean>(() => saving.has(taskUuid.value) || moving.has(taskUuid.value) || deleting.has(taskUuid.value));
+const writing = computed<boolean>(() => saving.has(taskUuid.value) || leaving.value);
 
 // What the task made is called: as the listing has it, which a change made elsewhere since may
 // have changed, or as it was last saved, where the listing does not hold it.
@@ -346,11 +350,12 @@ function onQuickAdd(): void {
 }
 
 // Opens the dialog `visible` shows over the editor, which gives the focus back to the button it was
-// opened from once it closes. Not over a task being deleted, as the editor's buttons say: the editor
-// closes once it is gone, and would take the dialog away, and the dialog would open again by itself
-// with the next task made.
+// opened from once it closes. Not over a task being moved or deleted, as the editor's buttons say: a
+// subtask, or an outline of them, would be made under the path the task is leaving, and the editor
+// closes once the task is gone, and would take the dialog away, to open again by itself with the
+// next task made.
 function openOver(visible: Ref<boolean>): void {
-    if (deleting.has(taskUuid.value)) {
+    if (leaving.value) {
         return;
     }
     const element = document.activeElement;

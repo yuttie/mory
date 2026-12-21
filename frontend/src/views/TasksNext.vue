@@ -398,7 +398,7 @@
                 v-bind:known-tags="store.knownTags"
                 v-bind:known-contacts="store.knownContacts"
                 v-bind:writing="writing"
-                v-bind:deleting="deletingEdited"
+                v-bind:leaving="leaving"
                 v-on:save="onEditedTaskSave"
                 v-on:delete="onEditedTaskDelete"
                 v-on:cancel="closeEditor"
@@ -803,15 +803,23 @@ const editedNode = computed<TaskNode | undefined>(() => {
     return typeof id === 'string' ? store.node(id) : undefined;
 });
 
+// Whether the task in the editor is leaving the path it is at: being deleted, or being moved, by
+// itself or with a task above it. What would be started under it is held back as well: a subtask,
+// or an outline of them, is made under the path the listing has it at, which a move leaves before
+// the listing shows it, and a deletion leaves nothing to be made under.
+const leaving = computed<boolean>(() => {
+    const node = editedNode.value;
+    return node !== undefined
+        && (deleting.has(node.uuid) || [node, ...store.ancestorsOf(node.uuid)].some(({ uuid }) => moving.has(uuid)));
+});
+
 // Whether the task in the editor is being written, which holds back its saves, its moves and its
 // deletion: by a save or a deletion of its own, or by a move of it or of a task above it, which takes
 // it along. Each can outlast the editor it was asked from: Cancel while it runs, and open another
 // task, which is not held back by it.
 const writing = computed<boolean>(() => {
     const node = editedNode.value;
-    return node !== undefined
-        && (saving.has(node.uuid) || deleting.has(node.uuid)
-            || [node, ...store.ancestorsOf(node.uuid)].some(({ uuid }) => moving.has(uuid)));
+    return node !== undefined && (saving.has(node.uuid) || leaving.value);
 });
 
 // Whether a dialog opened from the editor is open over it: a subtask's, Quick add's, or the parent
@@ -821,10 +829,6 @@ const writing = computed<boolean>(() => {
 const editorCovered = computed<boolean>(() => newTaskDialogIsVisible.value
     || quickAddDialogIsVisible.value
     || showParentDialog.value);
-
-// Whether the task in the editor is being deleted, which holds back what would be started under it
-// as well: a subtask, or an outline of them.
-const deletingEdited = computed<boolean>(() => editedNode.value !== undefined && deleting.has(editedNode.value.uuid));
 
 // The edited task's path, kept after the editor closes: the dialog still draws it while it fades.
 const editedPath = ref('');
@@ -1325,9 +1329,9 @@ function onAddChildTask(id: UUID) {
 }
 
 // From the editor: a task under the one it holds, in the new-task dialog over it. Not under one being
-// deleted, as the editor's button says.
+// moved or deleted, as the editor's button says.
 function onAddSubtask() {
-    if (editedNode.value && !deletingEdited.value) {
+    if (editedNode.value && !leaving.value) {
         rememberFocusInEditor();
         newTaskStart.value = editedNode.value.uuid;
         newTaskDialogIsVisible.value = true;
@@ -1347,9 +1351,9 @@ function openQuickAdd() {
 }
 
 // From the editor: tasks under the one it holds, in the quick-add dialog over it. Not under one being
-// deleted, as for a single task.
+// moved or deleted, as for a single task.
 function onQuickAddSubtasks() {
-    if (editedNode.value && !deletingEdited.value) {
+    if (editedNode.value && !leaving.value) {
         rememberFocusInEditor();
         quickAddStart.value = editedNode.value.uuid;
         quickAddDialogIsVisible.value = true;

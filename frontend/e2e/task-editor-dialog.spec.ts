@@ -1429,6 +1429,42 @@ test('starts nothing under a task while it is deleted', async ({ context, page }
     await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+// A subtask, or an outline of them, is made under the path the listing has its parent at, which a
+// move under way is leaving: made once moried has moved the parent, and before the listing shows it,
+// it would be refused as under a task that is not there. So neither is started until the move ends,
+// and one started then goes where the move put the task.
+test('starts nothing under a task while it is moved', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+    const release = await hold(page, 'v2/task-moves');
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+    const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+    await mover.getByRole('treeitem', { name: 'Project' }).click();
+    await mover.getByRole('button', { name: 'Move Here' }).click();
+    await expect(mover).toBeHidden();
+    for (const name of ['Add Subtask', 'Quick Add']) {
+        const button = dialog(page).getByRole('button', { name, exact: true });
+        await expect(button).toBeDisabled();
+        await button.click({ force: true });
+    }
+    // As long as one would take to open.
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+
+    release();
+    await expect.poll(() => repository.moves.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    const add = dialog(page).getByRole('button', { name: 'Add Subtask', exact: true });
+    await add.click();
+    const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Errand"' });
+    await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Errand, first part');
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.map((made) => made[0].path))
+        .toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/${ERRAND}/[0-9a-f-]{36}\\.md$`))]);
+    await expect(draft).toBeHidden();
+});
+
 // A deletion takes a moment, and the editor opened on another task while it runs is not the one it
 // was asked from: that one stays open once the task is gone, with what was typed into it.
 test('leaves open the editor of another task opened while a deletion ran', async ({ context, page }) => {

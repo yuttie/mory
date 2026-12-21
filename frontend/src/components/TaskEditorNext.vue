@@ -72,7 +72,7 @@
                                 color="primary"
                                 aria-label="Add Subtask"
                                 title="Add Subtask"
-                                v-bind:disabled="deleting"
+                                v-bind:disabled="leaving"
                                 v-bind:icon="$vuetify.display.smAndDown"
                                 v-on:click="onAddSubtask"
                             >
@@ -86,7 +86,7 @@
                                 color="primary"
                                 aria-label="Quick Add"
                                 title="Quick Add"
-                                v-bind:disabled="deleting"
+                                v-bind:disabled="leaving"
                                 v-bind:icon="$vuetify.display.smAndDown"
                                 v-on:click="onQuickAdd"
                             >
@@ -116,13 +116,13 @@
                                 <v-list-item
                                     title="Add Subtask"
                                     v-bind:prepend-icon="mdiPlus"
-                                    v-bind:disabled="deleting"
+                                    v-bind:disabled="leaving"
                                     v-on:click="onAddSubtask"
                                 />
                                 <v-list-item
                                     title="Quick Add"
                                     v-bind:prepend-icon="mdiFormatListChecks"
-                                    v-bind:disabled="deleting"
+                                    v-bind:disabled="leaving"
                                     v-on:click="onQuickAdd"
                                 />
                                 <v-list-item
@@ -689,10 +689,11 @@ const props = defineProps<{
     // at, which a save and a move leave behind, and one write during another would be refused as of
     // a task changed, moved or gone elsewhere.
     writing?: boolean;
-    // Set while the host deletes the task, which holds back what would be started under it too: a
-    // subtask, or an outline of them, would have nothing to be made under once it is gone. Neither
-    // waits for a save or a move, after which the task is still there to be made under.
-    deleting?: boolean;
+    // Set while the host moves or deletes the task, which holds back what would be started under it
+    // too: a subtask, or an outline of them, is made under the path the listing has the task at,
+    // which a move leaves before the listing shows it, and a deletion leaves nothing to be made
+    // under. Neither waits for a save, after which the task is still where it was.
+    leaving?: boolean;
 }>();
 const pathRef = toRef(props, 'taskPath');
 
@@ -1252,13 +1253,13 @@ function onChangeParent(): void {
 
 // Not while disabled, as `onDelete`: the menu's item still takes a click sent to it.
 function onAddSubtask(): void {
-    if (!props.deleting) {
+    if (!props.leaving) {
         emit('add-subtask');
     }
 }
 
 function onQuickAdd(): void {
-    if (!props.deleting) {
+    if (!props.leaving) {
         emit('quick-add');
     }
 }
