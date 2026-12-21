@@ -43,6 +43,31 @@ async function openNewTask(page: Page) {
     await expect(title(page)).toBeVisible();
 }
 
+// Holds each POST to `path` back until the function it resolves to is called, as a slow connection
+// would, before the mock backend takes it.
+async function hold(page: Page, path: string): Promise<() => void> {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}${path}`, async (route) => {
+        if (route.request().method() === 'POST') {
+            await released;
+        }
+        await route.fallback();
+    });
+    return release;
+}
+
+// Makes the task titled `name` from a dialog opened on the drawer, which stays open on it.
+async function createTask(page: Page, name: string) {
+    await openNewTask(page);
+    await title(page).fill(name);
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(dialog(page).locator('.editor-title')).toHaveText('Edit task');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+}
+
 // Whether a snackbar says a task was made, as the page stands. Asked once rather than waited out
 // with `toBeHidden`, which retries for five seconds: the snackbar goes by itself after as long, so
 // that would pass on one that had been shown.
@@ -239,6 +264,51 @@ test('leaves a draft opened during an earlier save open when that save ends', as
     await page.waitForTimeout(1000);
     await expect(dialog(page)).toBeVisible();
     await expect(title(page)).toHaveValue('Second');
+});
+
+// So does a deletion of the task made, which is not said to be made as the dialog closes on it.
+test('leaves a draft opened during an earlier deletion open when that deletion ends', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await createTask(page, 'Mistake');
+    const [{ path }] = repository.taskCreations[0];
+    const release = await hold(page, 'v2/task-deletions');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    expect(await saysCreated(page)).toBe(false);
+
+    await openNewTask(page);
+    await title(page).fill('Second');
+    release();
+    await expect.poll(() => repository.deletes).toEqual([path]);
+    // Past the dialog's closing transition, as above.
+    await page.waitForTimeout(1000);
+    await expect(dialog(page)).toBeVisible();
+    await expect(title(page)).toHaveValue('Second');
+    expect(await saysCreated(page)).toBe(false);
+});
+
+// And a move of it, which holds back the saves of the task moved, not those of the next draft.
+test('creates a draft opened during an earlier move while that move runs', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await createTask(page, 'Subtask');
+    const release = await hold(page, 'v2/task-moves');
+    await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+    const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+    await mover.getByRole('treeitem', { name: 'Project' }).click();
+    await mover.getByRole('button', { name: 'Move Here' }).click();
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+
+    await openNewTask(page);
+    await title(page).fill('Second');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.length).toBe(2);
+    release();
+    await expect.poll(() => repository.moves.length).toBe(1);
 });
 
 test('creates the task under the parent chosen for it', async ({ context, page }) => {

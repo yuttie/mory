@@ -122,10 +122,12 @@ const made = ref<string | null>(null);
 const parentDialogIsVisible = ref(false);
 const subtaskDialogIsVisible = ref(false);
 const quickAddDialogIsVisible = ref(false);
-// The drafts being written, by UUID. A save can outlast its draft: Cancel and Add again during
-// one, and the next draft is open by the time it ends.
+// The drafts being written, and the tasks made being moved or deleted, by UUID. Each can outlast the
+// dialog it was started from: Cancel and Add again during one, and the next draft is open by the
+// time it ends, holding what is being typed now.
 const saving = reactive(new Set<UUID>());
-const moving = ref(false);
+const moving = reactive(new Set<UUID>());
+const deleting = reactive(new Set<UUID>());
 const error = ref(false);
 const errorText = ref('');
 const successMessage = ref(false);
@@ -155,12 +157,13 @@ const taskPath = computed<string>(() => made.value === null
     ? tasks.pathUnder(placedUnder.value, taskUuid.value)
     : tasks.node(taskUuid.value)?.path ?? made.value);
 
-const writing = computed<boolean>(() => saving.has(taskUuid.value) || moving.value);
+const writing = computed<boolean>(() => saving.has(taskUuid.value) || moving.has(taskUuid.value));
 
 // Watchers
 // Every opening is another task. The dialog drops the editor once closed, so the next one mounts
 // afresh on the new path. Closing on a task it made says so, with the way to it, whichever way it
-// closed: a draft made is said to be made as it closes.
+// closed: a draft made is said to be made as it closes. Not a task being deleted: it is about to be
+// gone, and should its deletion fail, the error says so of it.
 watch(isOpen, (open) => {
     if (open) {
         taskUuid.value = crypto.randomUUID();
@@ -169,7 +172,7 @@ watch(isOpen, (open) => {
         unlistedWhenClosed = null;
         return;
     }
-    if (made.value !== null) {
+    if (made.value !== null && !deleting.has(taskUuid.value)) {
         announce(taskUuid.value, tasks.node(taskUuid.value)?.title ?? titleSaved, unlistedWhenClosed);
     }
 });
@@ -206,7 +209,7 @@ async function onParentChosen(chosen: UUID | null): Promise<void> {
     }
     const id = taskUuid.value;
     const title = tasks.node(id)?.title || 'Untitled';
-    moving.value = true;
+    moving.add(id);
     try {
         await tasks.move(id, chosen);
     }
@@ -215,7 +218,7 @@ async function onParentChosen(chosen: UUID | null): Promise<void> {
         error.value = true;
     }
     finally {
-        moving.value = false;
+        moving.delete(id);
     }
 }
 
@@ -223,7 +226,7 @@ async function onParentChosen(chosen: UUID | null): Promise<void> {
 // asked for, and leaving it open on the task as saved otherwise, as the task view's editor does.
 async function onSave(task: Task, close: boolean): Promise<void> {
     // The write and the sync after it take a moment, and a second press would write the task again.
-    if (saving.has(task.uuid) || moving.value) {
+    if (saving.has(task.uuid) || moving.has(task.uuid)) {
         return;
     }
     saving.add(task.uuid);
@@ -293,7 +296,9 @@ async function onSave(task: Task, close: boolean): Promise<void> {
 }
 
 async function onDelete(path: string, version: string): Promise<void> {
-    const title = tasks.node(taskUuid.value)?.title || 'Untitled';
+    const id = taskUuid.value;
+    const title = tasks.node(id)?.title || 'Untitled';
+    deleting.add(id);
     try {
         await tasks.remove(path, version);
     }
@@ -302,9 +307,15 @@ async function onDelete(path: string, version: string): Promise<void> {
         error.value = true;
         return;
     }
-    // Gone, so there is nothing made to say or open.
-    made.value = null;
-    isOpen.value = false;
+    finally {
+        deleting.delete(id);
+    }
+    // Gone, so there is nothing made to say or open. Only from the dialog still open on it: one
+    // closed meanwhile has nothing more to close, and one opened since holds another draft.
+    if (isOpen.value && taskUuid.value === id) {
+        made.value = null;
+        isOpen.value = false;
+    }
 }
 
 function onAddSubtask(): void {
