@@ -24,6 +24,7 @@
             v-bind:known-tags="tasks.knownTags"
             v-bind:known-contacts="tasks.knownContacts"
             v-bind:writing="writing"
+            v-bind:deleting="deleting.has(taskUuid)"
             v-on:save="onSave"
             v-on:delete="onDelete"
             v-on:cancel="isOpen = false"
@@ -345,8 +346,9 @@ function onQuickAdd(): void {
 }
 
 // Opens the dialog `visible` shows over the editor, which gives the focus back to the button it was
-// opened from once it closes. Not over a task being deleted: the editor closes once it is gone, and
-// would take the dialog away, and the dialog would open again by itself with the next task made.
+// opened from once it closes. Not over a task being deleted, as the editor's buttons say: the editor
+// closes once it is gone, and would take the dialog away, and the dialog would open again by itself
+// with the next task made.
 function openOver(visible: Ref<boolean>): void {
     if (deleting.has(taskUuid.value)) {
         return;
