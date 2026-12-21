@@ -125,6 +125,7 @@
                                     title="Delete"
                                     base-color="error"
                                     v-bind:prepend-icon="mdiDelete"
+                                    v-bind:disabled="writing"
                                     v-on:click="onDelete"
                                 />
                             </v-list>
@@ -135,6 +136,7 @@
                             variant="text"
                             aria-label="Delete"
                             title="Delete"
+                            v-bind:disabled="writing"
                             v-bind:icon="$vuetify.display.smAndDown"
                             v-on:click="onDelete"
                         >
@@ -678,7 +680,9 @@ const props = defineProps<{
     knownTags: [string, number][];
     knownContacts: [string, number][];
     // Set while the host writes the task: a save the editor emitted, or a move. It refuses a save,
-    // and another move, until then, which the buttons show rather than take a press and drop it.
+    // another move and a deletion until then, which the buttons show rather than take a press and
+    // drop it. A deletion names the version the form counts from and the path the task is at, which
+    // a save and a move leave behind, and would be refused as of a task changed or moved elsewhere.
     writing?: boolean;
 }>();
 const pathRef = toRef(props, 'taskPath');
@@ -1222,7 +1226,8 @@ function taskOf(base: Task | null | undefined): Task {
 }
 
 function onDelete(): void {
-    if (!isEdit.value) {
+    // The menu's item takes no pointer while disabled, but still a click sent to it.
+    if (!isEdit.value || props.writing) {
         return;
     }
     emit('delete', props.taskPath, formEtag ?? 'absent');
