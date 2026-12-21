@@ -133,6 +133,27 @@ test('stays open on the task it creates, to fill it in', async ({ context, page 
     await expect(page.locator('.v-snackbar', { hasText: 'Task "Write the annual review" created successfully!' })).toBeVisible();
 });
 
+// The note read after Create is the one made, not another task to fill the form from afresh: what was
+// typed while Create ran stays in the form, unsaved, for the next save.
+test('keeps what is typed while Create runs', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    const release = await hold(page, 'v2/tasks');
+    await page.goto('/');
+    await openNewTask(page);
+    await title(page).fill('Write the review');
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await dialog(page).locator('.cm-content').click();
+    await page.keyboard.type('Ask for the figures.');
+    release();
+    await expect(dialog(page).locator('.editor-title')).toHaveText('Edit task');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(dialog(page).locator('.cm-content')).toHaveText('Ask for the figures.');
+
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    const [{ path }] = repository.taskCreations[0];
+    await expect.poll(() => repository.taskChanges).toEqual([{ path, change: { body: 'Ask for the figures.' } }]);
+});
+
 // As from the task view's editor: moved with what is typed into it kept, and saved where it went.
 test('moves the task it creates', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
