@@ -259,6 +259,29 @@ test('stays open under a subtask dialog opened while Save & Close runs', async (
     await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 });
 
+// Left empty, too, as the task view's editor stays open under one, and the editor ends as after Save.
+test('stays open under a Quick add dialog opened while Save & Close runs, left empty', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await createTask(page, 'Plan the trip');
+    const release = await hold(page, 'v2/task-changes');
+    await title(page).fill('Plan the summer trip');
+    await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Quick Add' }).click();
+    const outline = page.getByRole('dialog').filter({ hasText: 'Quick add tasks' });
+    await expect(outline).toBeVisible();
+    release();
+    await expect.poll(() => repository.taskChanges.length).toBe(1);
+    // Past the closing transition the editor would have, had the save closed it.
+    await page.waitForTimeout(1000);
+    await outline.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(outline).toBeHidden();
+    await expect(title(page)).toHaveValue('Plan the summer trip');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(dialog(page).getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    expect(await saysCreated(page)).toBe(false);
+});
+
 // Gone, so nothing is said to have been made.
 test('deletes the task it creates', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
