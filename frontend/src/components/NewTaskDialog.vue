@@ -41,7 +41,7 @@
         v-bind:mode="made === null ? 'choose' : 'move'"
         v-bind:parent="made === null ? placedUnder : tasks.parentOf(taskUuid)"
         v-bind:exclude="taskUuid"
-        v-bind:task-title="tasks.node(taskUuid)?.title || 'Untitled'"
+        v-bind:task-title="madeTitle"
         v-bind:items="tasks.tree"
         v-on:choose="onParentChosen"
     />
@@ -133,9 +133,9 @@ const errorText = ref('');
 const successMessage = ref(false);
 const successText = ref('');
 const createdTaskUuid = ref<UUID | null>(null);
-// The title the task made was last saved with, and what the listing could not show of it, to say
-// once the dialog closes on it: the listing may not hold it.
-let titleSaved = '';
+// The title the task made was last saved with, for `madeTitle`, and what the listing could not show
+// of it, to say once the dialog closes on it.
+const titleSaved = ref('');
 let unlistedWhenClosed: SavedUnlisted | null = null;
 
 // Template refs
@@ -159,6 +159,10 @@ const taskPath = computed<string>(() => made.value === null
 
 const writing = computed<boolean>(() => saving.has(taskUuid.value) || moving.has(taskUuid.value));
 
+// What the task made is called: as the listing has it, which a change made elsewhere since may
+// have changed, or as it was last saved, where the listing does not hold it.
+const madeTitle = computed<string>(() => tasks.node(taskUuid.value)?.title || titleSaved.value || 'Untitled');
+
 // Whether a dialog opened from the editor is open over it. Each is drawn only while the editor is
 // open, so closing the editor would take it away, with whatever is typed into it.
 const covered = computed<boolean>(() => parentDialogIsVisible.value
@@ -175,11 +179,12 @@ watch(isOpen, (open) => {
         taskUuid.value = crypto.randomUUID();
         parent.value = props.initialParent ?? null;
         made.value = null;
+        titleSaved.value = '';
         unlistedWhenClosed = null;
         return;
     }
     if (made.value !== null && !deleting.has(taskUuid.value)) {
-        announce(taskUuid.value, tasks.node(taskUuid.value)?.title ?? titleSaved, unlistedWhenClosed);
+        announce(taskUuid.value, madeTitle.value, unlistedWhenClosed);
     }
 });
 
@@ -214,7 +219,7 @@ async function onParentChosen(chosen: UUID | null): Promise<void> {
         return;
     }
     const id = taskUuid.value;
-    const title = tasks.node(id)?.title || 'Untitled';
+    const title = madeTitle.value;
     moving.add(id);
     try {
         await tasks.move(id, chosen);
@@ -274,7 +279,7 @@ async function onSave(task: Task, close: boolean): Promise<void> {
     if (making) {
         made.value = path;
     }
-    titleSaved = task.title;
+    titleSaved.value = task.title;
     // Closed as asked, unless something was typed while the save ran, which the editor left open
     // keeps, unsaved, as it does after a save that leaves it open; or unless a dialog was opened
     // over it meanwhile, which would go with it.
@@ -304,7 +309,7 @@ async function onSave(task: Task, close: boolean): Promise<void> {
 
 async function onDelete(path: string, version: string): Promise<void> {
     const id = taskUuid.value;
-    const title = tasks.node(id)?.title || 'Untitled';
+    const title = madeTitle.value;
     deleting.add(id);
     try {
         await tasks.remove(path, version);

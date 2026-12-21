@@ -180,6 +180,28 @@ test('moves the task it creates', async ({ context, page }) => {
     await expect(dialog(page)).toBeHidden();
 });
 
+// Made where the listing could not be refreshed after it, the task is not in the listing the dialog
+// names it from: it is named as it was saved, in the parent picker and in what goes wrong, rather
+// than as a task with no title.
+test('names the task it creates while the listing does not hold it', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/');
+    await openNewTask(page);
+    await title(page).fill('Write the review');
+    await page.route(`${API_URL}v2/entries**`, (route) => route.abort());
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await expect(page.locator('.v-snackbar').filter({ hasText: 'Created "Write the review", but the task list could not be refreshed' })).toBeVisible();
+    await expect(dialog(page).locator('.editor-title')).toHaveText('Edit task');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+
+    await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+    const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+    await expect(mover).toContainText('Select a new parent for Write the review:');
+    await mover.getByRole('treeitem', { name: 'Project' }).click();
+    await mover.getByRole('button', { name: 'Move Here' }).click();
+    await expect(page.locator('.v-snackbar').filter({ hasText: 'Could not move "Write the review"' })).toBeVisible();
+});
+
 // In a dialog of its own over this one, which stays as it was, as over the task view's editor.
 test('adds a subtask to the task it creates', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
