@@ -278,6 +278,29 @@ test('deletes the task it creates', async ({ context, page }) => {
     expect(await saysCreated(page)).toBe(false);
 });
 
+// As in the task view's editor: a deletion names the version the editor counts from, which the save
+// moves on, and would be refused as of a task changed elsewhere.
+test('deletes no task it creates while a save of it runs', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await createTask(page, 'Plan the trip');
+    const release = await hold(page, 'v2/task-changes');
+    await title(page).fill('Plan the summer trip');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    const remove = dialog(page).getByRole('button', { name: 'Delete', exact: true });
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await expect(remove).toBeDisabled();
+    await remove.click({ force: true });
+
+    release();
+    await expect.poll(() => repository.taskChanges.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(remove).toBeEnabled();
+    expect(repository.deletes).toEqual([]);
+    await expect(page.getByText('Could not delete')).toHaveCount(0);
+    await expect(dialog(page)).toBeVisible();
+});
+
 // The dialog closes on the task once it is gone, and would take a dialog over it away with it, to
 // open again by itself the next time the dialog opens or makes a task. So none is opened meanwhile.
 test('opens nothing over the task it creates while that is deleted', async ({ context, page }) => {

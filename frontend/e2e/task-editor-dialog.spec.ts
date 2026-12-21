@@ -1253,6 +1253,38 @@ test('saves no task while it moves', async ({ context, page }) => {
     expect(repository.writes[0].content).toContain('deadline: 2026-10-04');
 });
 
+// A deletion names the version of the note the editor counts from, which a save meanwhile moves
+// on, and the path the task is at, which a move meanwhile leaves: it would be refused as of a task
+// changed, or moved, elsewhere.
+for (const [action, held] of [['save', 'v2/task-changes'], ['move', 'v2/task-moves']] as const) {
+    test(`deletes no task while its ${action} runs`, async ({ context, page }) => {
+        const repository = await mockBackend(context, NOTES);
+        await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+        const release = await hold(page, held);
+        await expect(title(page)).toHaveValue('Errand');
+        if (action === 'save') {
+            await title(page).fill('Errand, revised');
+            await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+        }
+        else {
+            await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+            const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+            await mover.getByRole('treeitem', { name: 'Project' }).click();
+            await mover.getByRole('button', { name: 'Move Here' }).click();
+        }
+        const remove = dialog(page).getByRole('button', { name: 'Delete', exact: true });
+        await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+        await expect(remove).toBeDisabled();
+        await remove.click({ force: true });
+
+        release();
+        await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+        await expect(remove).toBeEnabled();
+        expect(repository.deletes).toEqual([]);
+        await expect(page.getByText('Could not delete')).toHaveCount(0);
+    });
+}
+
 test('keeps the editor open when a delete fails', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.route(`${API_URL}v2/task-deletions`, (route) => route.fulfill({ status: 500, json: {} }));
@@ -1426,6 +1458,28 @@ test('deletes a task from the menu on a phone', async ({ context, page }) => {
     await page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' }).click();
     await expect.poll(() => repository.deletes).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
     await expect(dialog(page)).toBeHidden();
+});
+
+// As the button beside the saves is on a wider screen.
+test('deletes no task from the menu on a phone while its save runs', async ({ context, page }) => {
+    await page.setViewportSize({ width: 360, height: 680 });
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status?task=${STEP}`);
+    const release = await hold(page, 'v2/task-changes');
+    await expect(title(page)).toHaveValue('Step');
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await dialog(page).getByRole('button', { name: 'More', exact: true }).click();
+    const remove = page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' });
+    await expect(remove).toHaveClass(/v-list-item--disabled/);
+    await remove.dispatchEvent('click');
+
+    release();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(remove).not.toHaveClass(/v-list-item--disabled/);
+    expect(repository.deletes).toEqual([]);
+    await expect(page.getByText('Could not delete')).toHaveCount(0);
 });
 
 // Full screen, with no scrim to click or Escape to press, so Cancel is the way out.
