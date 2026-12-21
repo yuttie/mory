@@ -33,6 +33,22 @@ function saving(page: Page): Locator {
     return dialog(page).locator('.v-overlay__content > .v-progress-linear');
 }
 
+// Holds each POST to `path` back until the function it resolves to is called, as a slow connection
+// would, before the mock backend takes it.
+async function hold(page: Page, path: string): Promise<() => void> {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}${path}`, async (route) => {
+        if (route.request().method() === 'POST') {
+            await released;
+        }
+        await route.fallback();
+    });
+    return release;
+}
+
 // Open. Vuetify takes a dialog for the one on top, which Escape closes, a moment after it opens,
 // and an Escape pressed before then does nothing; its opening transition outlasts that moment. The
 // transition starts only a frame or two after the dialog does, so no animation running is no sign
@@ -1210,6 +1226,80 @@ test('deletes the selected task, and lists every task', async ({ context, page }
     await expect(page).toHaveURL(url('_', 'status'));
     await expect(listed(page, 'Project')).toBeVisible();
     await expect(listed(page, 'Errand')).toHaveCount(0);
+});
+
+// A deletion takes a moment, and the editor opened on another task while it runs is not the one it
+// was asked from: that one stays open once the task is gone, with what was typed into it.
+test('leaves open the editor of another task opened while a deletion ran', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    const release = await hold(page, 'v2/task-deletions');
+    await listed(page, 'Errand').click();
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+    await title(page).fill('Step, typed');
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${ERRAND}.md`]);
+    await expect(listed(page, 'Errand')).toHaveCount(0);
+    // Past the closing transition a close would start.
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(url('_', 'status', STEP));
+    await expect(title(page)).toHaveValue('Step, typed');
+});
+
+// The task selected goes with its list, as when it is deleted from its own editor, and the editor
+// open over that list on another task stays.
+test('leaves open the editor of another task opened while the selected task was deleted', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${ERRAND}/descendants/status?task=${ERRAND}`);
+    const release = await hold(page, 'v2/task-deletions');
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    const project = row(page, 'Project');
+    await project.hover();
+    await project.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await expect(page).toHaveURL(url(ERRAND, 'status', PROJECT));
+    await expect(title(page)).toHaveValue('Project');
+    await title(page).fill('Project, typed');
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${ERRAND}.md`]);
+    await expect(page).toHaveURL(url('_', 'status', PROJECT));
+    // Past the closing transition a close would start.
+    await page.waitForTimeout(1000);
+    await expect(title(page)).toHaveValue('Project, typed');
+});
+
+// Refused, the deletion names the task it was of, not the one open since.
+test('names the task a deletion was of when it fails under another editor', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/task-deletions`, async (route) => {
+        await released;
+        await route.fulfill({ status: 500, json: {} });
+    });
+    await listed(page, 'Errand').click();
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    release();
+    await expect(page.getByText('Could not delete "Errand"')).toBeVisible();
+    await expect(title(page)).toHaveValue('Step');
 });
 
 // Beside the rest, they would wrap the header onto a second row at a phone's width, where the two
