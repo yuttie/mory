@@ -351,6 +351,35 @@ test('deletes the task it creates once however often Delete is pressed', async (
     expect(await saysCreated(page)).toBe(false);
 });
 
+// As in the task view's editor: a subtask, or an outline of them, would be made under the path the
+// task made is leaving.
+test('opens nothing over the task it creates while that is moved', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await createTask(page, 'Subtask');
+    const release = await hold(page, 'v2/task-moves');
+    await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+    const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+    await mover.getByRole('treeitem', { name: 'Project' }).click();
+    await mover.getByRole('button', { name: 'Move Here' }).click();
+    await expect(mover).toBeHidden();
+    for (const name of ['Add Subtask', 'Quick Add']) {
+        const button = dialog(page).getByRole('button', { name });
+        await expect(button).toBeDisabled();
+        await button.click({ force: true });
+    }
+    // As long as one would take to open.
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+
+    release();
+    await expect.poll(() => repository.moves.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    for (const name of ['Add Subtask', 'Quick Add']) {
+        await expect(dialog(page).getByRole('button', { name })).toBeEnabled();
+    }
+});
+
 // The dialog closes on the task once it is gone, and would take a dialog over it away with it, to
 // open again by itself the next time the dialog opens or makes a task. So none is opened meanwhile,
 // and the buttons say so.
