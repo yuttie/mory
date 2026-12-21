@@ -351,6 +351,41 @@ test('settles a save in the editor opened again while it ran', async ({ context,
     await expect(dialog(page)).toBeHidden();
 });
 
+// Nor is an editor opened again while a save that closes ran the one that asked to close: it is
+// opened anew on the task, which the save is not to close on its reader.
+test('leaves open the editor opened again while a save that closes ran', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    // Written at once, and listed only after a while, which the save waits for.
+    let written = false;
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        written = true;
+        await route.fallback();
+    });
+    await page.route(`${API_URL}v2/entries**`, async (route) => {
+        if (written) {
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await expect.poll(() => repository.writes.length).toBe(1);
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    // Forward, as the list is covered while it is brought up to date.
+    await page.goForward();
+    await expect(title(page)).toHaveValue('First step');
+
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(listed(page, 'First step')).toBeAttached();
+    // Past the closing transition a close would start.
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(url(PROJECT, 'status', STEP));
+    await expect(title(page)).toHaveValue('First step');
+});
+
 // Saved, but not read again, the editor has no note to count the next change from: it says so,
 // and keeps the edit as unsaved rather than claim it matches a note it has not seen.
 test('says so when a saved task cannot be read again', async ({ context, page }) => {

@@ -1332,6 +1332,9 @@ async function onEditedTaskSave(task: Task, close: boolean) {
     if (node === undefined || saving.value || moving.value) {
         return;
     }
+    // The editor that asked for the save. Closed while it runs, the next one opened on the task is
+    // drawn anew.
+    const editor = taskEditorRef.value;
     saving.value = true;
     let written: TaskWritten | undefined;
     try {
@@ -1351,8 +1354,10 @@ async function onEditedTaskSave(task: Task, close: boolean) {
         error.value = `Saved "${task.title}", but ${e.message}`;
     }
     // Closed once written, where that was asked for, unless something was typed while the save ran,
-    // which the editor left open keeps, unsaved, as it does after a save that leaves it open.
-    if (close && editedNode.value?.uuid === task.uuid && !taskEditorRef.value?.typedSince(task)) {
+    // which the editor left open keeps, unsaved, as it does after a save that leaves it open. Only
+    // the editor that asked: one closed while the save ran and opened again is a reading of the task
+    // begun since, which is its reader's to close.
+    if (close && editedNode.value?.uuid === task.uuid && taskEditorRef.value === editor && !editor?.typedSince(task)) {
         saving.value = false;
         closeEditor();
         return;
