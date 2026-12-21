@@ -1071,7 +1071,7 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
         formEtag = task.value?.etag;
         formSource = task.value?.source;
     }
-    if (own ? typedSince(written) : differs(form, base)) {
+    if (own ? formTypedSince(written) : differs(form, base)) {
         if (own && writtenNote !== undefined) {
             await takeWhatWasNotTyped(written, writtenNote);
         }
@@ -1128,10 +1128,26 @@ function onBeforeunload(e: any) {
 
 // Whether the form holds what the save of `written`, which the editor gave its host, does not:
 // something typed while that save ran. As the save would read the form, so a blank it trims away is
-// no change. A host closing the editor once the save is written asks this first: closing would
-// throw what was typed away, which the editor left open keeps for the next save.
-function typedSince(written: Task): boolean {
+// no change.
+function formTypedSince(written: Task): boolean {
     return differs(formOf(taskOf(written)), formOf(written));
+}
+
+// Whether something was typed while the save of `written` ran, into the form or into a field that
+// holds it until the field lets go, as a tag or an alarm being typed is held (`commitTyping`). A
+// host closing the editor once the save is written asks this first: closing would throw what was
+// typed away, which the editor left open keeps for the next save.
+function typedSince(written: Task): boolean {
+    return formTypedSince(written) || holdsTyping();
+}
+
+// Whether a field of several values holds text not yet taken in as one, which it takes on Enter or
+// once it loses the focus. A field of one value takes its text as it is typed. The text is in the
+// field's own input; the hidden one beside it holds the values taken.
+function holdsTyping(): boolean {
+    const root: Element | undefined = rootRef.value?.$el;
+    return [...root?.querySelectorAll<HTMLInputElement>('.v-combobox--multiple input:not([type="hidden"])') ?? []]
+        .some((input) => input.value.trim() !== '');
 }
 
 // Ctrl+S saves, as it saves a note, and Ctrl+Enter saves and closes. Shortcuts of the dialog the
