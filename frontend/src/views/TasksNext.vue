@@ -814,6 +814,14 @@ const writing = computed<boolean>(() => {
             || [node, ...store.ancestorsOf(node.uuid)].some(({ uuid }) => moving.has(uuid)));
 });
 
+// Whether a dialog opened from the editor is open over it: a subtask's, Quick add's, or the parent
+// picker. Each is the next step taken from the task, which a save that closes leaves the editor open
+// under, as the new-task dialog does: closed under it, the editor would leave it over the list, or,
+// with a subtask typed into, be kept open by `keepUnsavedEdit` without reading the note it saved.
+const editorCovered = computed<boolean>(() => newTaskDialogIsVisible.value
+    || quickAddDialogIsVisible.value
+    || showParentDialog.value);
+
 // Whether the task in the editor is being deleted, which holds back what would be started under it
 // as well: a subtask, or an outline of them.
 const deletingEdited = computed<boolean>(() => editedNode.value !== undefined && deleting.has(editedNode.value.uuid));
@@ -1375,10 +1383,11 @@ async function onEditedTaskSave(task: Task, close: boolean) {
         error.value = `Saved "${task.title}", but ${e.message}`;
     }
     // Closed once written, where that was asked for, unless something was typed while the save ran,
-    // which the editor left open keeps, unsaved, as it does after a save that leaves it open. Only
-    // the editor that asked: one closed while the save ran and opened again is a reading of the task
-    // begun since, which is its reader's to close.
-    if (close && editedNode.value?.uuid === task.uuid && taskEditorRef.value === editor && !editor?.typedSince(task)) {
+    // which the editor left open keeps, unsaved, as it does after a save that leaves it open; or
+    // unless a dialog was opened over it meanwhile. Only the editor that asked: one closed while the
+    // save ran and opened again is a reading of the task begun since, which is its reader's to close.
+    if (close && !editorCovered.value && editedNode.value?.uuid === task.uuid && taskEditorRef.value === editor
+        && !editor?.typedSince(task)) {
         saving.delete(node.uuid);
         closeEditor();
         return;

@@ -446,6 +446,47 @@ test('holds back a task under the one a move is of', async ({ context, page }) =
     await expect(dialog(page)).toBeHidden();
 });
 
+// Opened while Save & Close runs, a dialog over the editor is the next step taken from the task, so
+// the editor stays open under it, as the new-task dialog does, typed into or not, and ends as after
+// Save: on the note as saved, with nothing left to save.
+for (const [button, typed] of [['Add Subtask', true], ['Add Subtask', false], ['Quick Add', true], ['Quick Add', false]] as const) {
+    test(`stays open under ${button} opened while Save & Close runs, ${typed ? 'typed into' : 'left empty'}`, async ({ context, page }) => {
+        const repository = await mockBackend(context, NOTES);
+        await page.goto(`/tasks-next/${PROJECT}/descendants/status?task=${STEP}`);
+        const release = await hold(page, 'v2/task-changes');
+        // Told apart by its heading, as a subtask's dialog holds a task editor too.
+        const editor = page.getByRole('dialog').filter({ has: page.locator('.editor-title', { hasText: /^Edit task$/ }) });
+        const field = editor.getByRole('textbox', { name: 'Title', exact: true });
+        await expect(field).toHaveValue('Step');
+        await field.fill('First step');
+        await editor.getByRole('button', { name: 'Save & Close', exact: true }).click();
+        await editor.getByRole('button', { name: button, exact: true }).click();
+        const over = button === 'Add Subtask'
+            ? page.getByRole('dialog').filter({ has: page.locator('.editor-title', { hasText: /^New subtask of/ }) })
+            : page.getByRole('dialog').filter({ hasText: 'Quick add tasks' });
+        await expect(over).toBeVisible();
+        if (typed && button === 'Add Subtask') {
+            await over.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
+        }
+        else if (typed) {
+            await over.locator('.cm-content').click();
+            await page.keyboard.insertText('Second step');
+        }
+
+        release();
+        await expect.poll(() => repository.writes.length).toBe(1);
+        // Past the closing transition the editor would have, had the save closed it.
+        await page.waitForTimeout(1000);
+        await expect(page).toHaveURL(url(PROJECT, 'status', STEP));
+        await over.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(over).toBeHidden();
+        await expect(field).toHaveValue('First step');
+        await expect(editor.locator('.v-overlay__content > .v-progress-linear')).toHaveAttribute('aria-hidden', 'true');
+        await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+        await expect(editor.getByRole('button', { name: 'Save & Close', exact: true })).toBeDisabled();
+    });
+}
+
 // Nor is an editor opened again while a save that closes ran the one that asked to close: it is
 // opened anew on the task, which the save is not to close on its reader.
 test('leaves open the editor opened again while a save that closes ran', async ({ context, page }) => {
