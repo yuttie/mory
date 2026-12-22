@@ -142,6 +142,45 @@ test('saves a task and stays open on it', async ({ context, page }) => {
     await expect(page).toHaveURL(url(PROJECT, 'status'));
 });
 
+// Once saved, with nothing typed since, there is nothing left to cancel: the button that closes the
+// editor says Close, until something is typed for it to drop. Opened, before any save, it says
+// Cancel.
+test('says Close rather than Cancel once saved, until something is typed again', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    const actions = dialog(page).locator('.editor-actions');
+    const cancel = actions.getByRole('button', { name: 'Cancel', exact: true });
+    const close = actions.getByRole('button', { name: 'Close', exact: true });
+    await expect(title(page)).toHaveValue('Step');
+    await expect(cancel).toHaveText('Cancel');
+    await expect(close).toHaveCount(0);
+
+    await title(page).fill('First step');
+    await expect(cancel).toBeVisible();
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => repository.writes.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(close).toHaveText('Close');
+    await expect(close).toHaveAttribute('title', 'Close');
+    await expect(cancel).toHaveCount(0);
+
+    await title(page).fill('First step, revised');
+    await expect(cancel).toBeVisible();
+    await expect(close).toHaveCount(0);
+    await title(page).fill('First step');
+    await expect(close).toBeVisible();
+
+    await close.click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(url(PROJECT, 'status'));
+    // Opened again, it has saved nothing yet.
+    await listed(page, 'First step').click();
+    await expect(title(page)).toHaveValue('First step');
+    await expect(cancel).toBeVisible();
+    expect(repository.writes).toHaveLength(1);
+});
+
 // Closed once written, back to the list it was opened over: by its button, and by Ctrl+Enter from a
 // field and from the note's own editor, where the key starts no line.
 test('saves a task and closes it', async ({ context, page }) => {

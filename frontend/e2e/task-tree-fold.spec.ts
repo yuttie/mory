@@ -112,7 +112,7 @@ test('draws the task chosen when it closes, and leaves it folded once the fold i
     expect(repository.writes[0].content).toContain('kind: done');
     await expect(rows(page)).toHaveText(['Under way', 'Dropped', 'Finished', 'Next up', 'Hide 3 closed']);
 
-    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await editor.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(editor).toBeHidden();
     await row(page, 'Hide 3 closed').click();
     await expect(rows(page)).toHaveText(['Under way', 'Show 3 closed']);

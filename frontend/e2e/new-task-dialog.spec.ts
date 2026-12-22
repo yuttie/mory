@@ -133,6 +133,40 @@ test('stays open on the task it creates, to fill it in', async ({ context, page 
     await expect(page.locator('.v-snackbar', { hasText: 'Task "Write the annual review" created successfully!' })).toBeVisible();
 });
 
+// Cancel after Create would read as taking the task made back, which it does not: the dialog closes
+// on the task made, which is said to be made. So it says Close, until something is typed again.
+test('says Close rather than Cancel once the task is made, until something is typed again', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/');
+    await openNewTask(page);
+    const actions = dialog(page).locator('.editor-actions');
+    const cancel = actions.getByRole('button', { name: 'Cancel', exact: true });
+    const close = actions.getByRole('button', { name: 'Close', exact: true });
+    await expect(cancel).toHaveText('Cancel');
+    await title(page).fill('Write the review');
+    await expect(cancel).toBeVisible();
+
+    await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(close).toHaveText('Close');
+    await expect(cancel).toHaveCount(0);
+
+    await title(page).fill('Write the annual review');
+    await expect(cancel).toBeVisible();
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => repository.taskChanges.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(close).toBeVisible();
+
+    await close.click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.locator('.v-snackbar', { hasText: 'Task "Write the annual review" created successfully!' })).toBeVisible();
+    // The next draft has made nothing yet.
+    await openNewTask(page);
+    await expect(cancel).toBeVisible();
+});
+
 // The note read after Create is the one made, not another task to fill the form from afresh: what was
 // typed while Create ran stays in the form, unsaved, for the next save.
 test('keeps what is typed while Create runs', async ({ context, page }) => {
@@ -477,7 +511,7 @@ test('leaves a draft opened during an earlier deletion open when that deletion e
     const [{ path }] = repository.taskCreations[0];
     const release = await hold(page, 'v2/task-deletions');
     await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
-    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog(page)).toBeHidden();
     expect(await saysCreated(page)).toBe(false);
 
@@ -502,7 +536,7 @@ test('creates a draft opened during an earlier move while that move runs', async
     const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
     await mover.getByRole('treeitem', { name: 'Project' }).click();
     await mover.getByRole('button', { name: 'Move Here' }).click();
-    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog(page)).toBeHidden();
 
     await openNewTask(page);
