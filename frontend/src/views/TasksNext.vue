@@ -369,11 +369,11 @@
         <v-snackbar v-model="error" color="error" location="top" timeout="5000">{{ error }}</v-snackbar>
 
         <!-- The task the address names, in its editor over the list, which stays as it was. A save
-             leaves it open for the next change. Closes like any dialog while nothing is unsaved;
-             from then on only its own buttons do, and `keepUnsavedEdit` refuses Back, so a stray
-             click, Escape or Back cannot throw an edit away. Back changes the address, which
-             closes it by itself: Vuetify's own handling of Back would cancel that and close it a
-             second time. -->
+             leaves it open for the next change, or closes it as asked. Closes like any dialog while
+             nothing is unsaved; from then on only its own buttons do, and `keepUnsavedEdit` refuses
+             Back, so a stray click, Escape or Back cannot throw an edit away. Back changes the
+             address, which closes it by itself: Vuetify's own handling of Back would cancel that
+             and close it a second time. -->
         <v-dialog
             ref="editorDialogRef"
             v-bind:model-value="editedNode !== undefined"
@@ -386,7 +386,7 @@
             v-on:after-leave="returnFocus"
         >
             <v-progress-linear
-                v-bind:active="saving || moving"
+                v-bind:active="writing"
                 indeterminate
                 absolute
                 color="primary"
@@ -397,7 +397,8 @@
                 v-bind:task-path="editedPath"
                 v-bind:known-tags="store.knownTags"
                 v-bind:known-contacts="store.knownContacts"
-                v-bind:writing="saving || moving"
+                v-bind:writing="writing"
+                v-bind:leaving="leaving"
                 v-on:save="onEditedTaskSave"
                 v-on:delete="onEditedTaskDelete"
                 v-on:cancel="closeEditor"
@@ -531,12 +532,15 @@ const error = ref<string | null>(null);
 const hiddenTreeStatuses = useLocalStorage<string[]>('task-tree-hidden-statuses', hiddenBySwitch());
 const hideCompletedInItemView = useLocalStorage('hide-completed-in-item-view', false);
 const showParentDialog = ref<boolean>(false);
-// A save waits for the listing to show it and the editor to read it again, and a second press
-// meanwhile would write the task again.
-const saving = ref(false);
-// A move of the task in the editor, until the listing shows it where it went. A save meanwhile
-// would write it back to the path it left.
-const moving = ref(false);
+// The tasks being saved from the editor, by UUID. A save waits for the listing to show it and the
+// editor to read it again, and a second press meanwhile would write the task again.
+const saving = reactive(new Set<UUID>());
+// The tasks being moved from the editor, by UUID, until the listing shows each where it went. A save
+// meanwhile would write the task, or one under it, back to the path it left.
+const moving = reactive(new Set<UUID>());
+// The tasks being deleted from the editor, by UUID, until the listing shows each gone. A save, a move
+// or another deletion meanwhile would be refused as of a task gone elsewhere.
+const deleting = reactive(new Set<UUID>());
 const quickAddDialogIsVisible = ref(false);
 // Where the next outline starts, as `newTaskStart` for a single task: from Quick add, under the
 // selected task; from the editor, under the task it holds.
@@ -798,6 +802,33 @@ const editedNode = computed<TaskNode | undefined>(() => {
     const id = route.query.task;
     return typeof id === 'string' ? store.node(id) : undefined;
 });
+
+// Whether the task in the editor is leaving the path it is at: being deleted, or being moved, by
+// itself or with a task above it. What would be started under it is held back as well: a subtask,
+// or an outline of them, is made under the path the listing has it at, which a move leaves before
+// the listing shows it, and a deletion leaves nothing to be made under.
+const leaving = computed<boolean>(() => {
+    const node = editedNode.value;
+    return node !== undefined
+        && (deleting.has(node.uuid) || [node, ...store.ancestorsOf(node.uuid)].some(({ uuid }) => moving.has(uuid)));
+});
+
+// Whether the task in the editor is being written, which holds back its saves, its moves and its
+// deletion: by a save or a deletion of its own, or by a move of it or of a task above it, which takes
+// it along. Each can outlast the editor it was asked from: Cancel while it runs, and open another
+// task, which is not held back by it.
+const writing = computed<boolean>(() => {
+    const node = editedNode.value;
+    return node !== undefined && (saving.has(node.uuid) || leaving.value);
+});
+
+// Whether a dialog opened from the editor is open over it: a subtask's, Quick add's, or the parent
+// picker. Each is the next step taken from the task, which a save that closes leaves the editor open
+// under, as the new-task dialog does: closed under it, the editor would leave it over the list, or,
+// with a subtask typed into, be kept open by `keepUnsavedEdit` without reading the note it saved.
+const editorCovered = computed<boolean>(() => newTaskDialogIsVisible.value
+    || quickAddDialogIsVisible.value
+    || showParentDialog.value);
 
 // The edited task's path, kept after the editor closes: the dialog still draws it while it fades.
 const editedPath = ref('');
@@ -1297,9 +1328,10 @@ function onAddChildTask(id: UUID) {
     newTaskDialogIsVisible.value = true;
 }
 
-// From the editor: a task under the one it holds, in the new-task dialog over it.
+// From the editor: a task under the one it holds, in the new-task dialog over it. Not under one being
+// moved or deleted, as the editor's button says.
 function onAddSubtask() {
-    if (editedNode.value) {
+    if (editedNode.value && !leaving.value) {
         rememberFocusInEditor();
         newTaskStart.value = editedNode.value.uuid;
         newTaskDialogIsVisible.value = true;
@@ -1318,21 +1350,25 @@ function openQuickAdd() {
     quickAddDialogIsVisible.value = true;
 }
 
-// From the editor: tasks under the one it holds, in the quick-add dialog over it.
+// From the editor: tasks under the one it holds, in the quick-add dialog over it. Not under one being
+// moved or deleted, as for a single task.
 function onQuickAddSubtasks() {
-    if (editedNode.value) {
+    if (editedNode.value && !leaving.value) {
         rememberFocusInEditor();
         quickAddStart.value = editedNode.value.uuid;
         quickAddDialogIsVisible.value = true;
     }
 }
 
-async function onEditedTaskSave(task: Task) {
+async function onEditedTaskSave(task: Task, close: boolean) {
     const node = editedNode.value;
-    if (node === undefined || saving.value || moving.value) {
+    if (node === undefined || writing.value) {
         return;
     }
-    saving.value = true;
+    // The editor that asked for the save. Closed while it runs, the next one opened on the task is
+    // drawn anew.
+    const editor = taskEditorRef.value;
+    saving.add(node.uuid);
     let written: TaskWritten | undefined;
     try {
         // The forest is derived from the file listing, so there is nothing to update by hand:
@@ -1343,12 +1379,22 @@ async function onEditedTaskSave(task: Task) {
         if (!(e instanceof SavedUnlisted)) {
             // The editor stays open with what was typed, so it can be tried again.
             error.value = `Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`;
-            saving.value = false;
+            saving.delete(node.uuid);
             return;
         }
         // Saved all the same, so the editor counts its next change from this write.
         written = e.written;
         error.value = `Saved "${task.title}", but ${e.message}`;
+    }
+    // Closed once written, where that was asked for, unless something was typed while the save ran,
+    // which the editor left open keeps, unsaved, as it does after a save that leaves it open; or
+    // unless a dialog was opened over it meanwhile. Only the editor that asked: one closed while the
+    // save ran and opened again is a reading of the task begun since, which is its reader's to close.
+    if (close && !editorCovered.value && editedNode.value?.uuid === task.uuid && taskEditorRef.value === editor
+        && !editor?.typedSince(task)) {
+        saving.delete(node.uuid);
+        closeEditor();
+        return;
     }
     // The editor stays open for the next change, unless Cancel closed it meanwhile, and reads the
     // note again to count that change from. Until then it still holds this one as unsaved.
@@ -1361,7 +1407,7 @@ async function onEditedTaskSave(task: Task) {
         error.value = `Saved "${task.title}", but could not read it again: ${e instanceof Error ? e.message : String(e)}`;
     }
     finally {
-        saving.value = false;
+        saving.delete(node.uuid);
     }
 }
 
@@ -1384,26 +1430,41 @@ async function onTaskStatusChange(task: TaskNode, status: Status) {
 
 async function onEditedTaskDelete(path: string, version: string) {
     const uuid = store.idByPath(path);
-    if (!uuid) {
+    // Not again while it runs, nor during a save or a move, as the editor's button says.
+    if (!uuid || writing.value) {
         return;
     }
-    // The view the sidebar lists the task in, which it leaves once deleted.
+    // The view the sidebar lists the task in, which it leaves once deleted, and what the task is
+    // called, should a refusal find the listing without it.
     const view = treeViewName.value;
+    const named = store.node(uuid)?.title;
+    deleting.add(uuid);
     try {
         await store.remove(path, version);
     }
     catch (e) {
-        error.value = `Could not delete "${editedNode.value?.title || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`;
+        // The task deleted, not one opened since, as the listing has it by then.
+        error.value = `Could not delete "${store.node(uuid)?.title || named || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`;
         return;
     }
-    // The list of what was under it went with it, and the view it was chosen in lists what is
-    // left, as its head in the path does. Read from the address, as the listing no longer holds
-    // the task to select.
-    if (route.params.selectedNodeId === uuid) {
-        closingEditor = true;
-        router.replace(tasksRoute(undefined, addressedViewMode.value, { view }));
+    finally {
+        deleting.delete(uuid);
     }
-    else {
+    // The deletion can outlast the editor it was asked from: Cancel while it runs, and open another
+    // task. Only an editor open on the task deleted closes, as it has nothing left to show; one on
+    // another holds what is being typed now. The list of what was under the task went with it, and
+    // the view it was chosen in lists what is left, as its head in the path does, under the editor
+    // of another task if one is open. Read from the address, as the listing no longer holds the
+    // task to select.
+    const open = route.query.task;
+    const editing = open === uuid;
+    if (route.params.selectedNodeId === uuid) {
+        if (editing) {
+            closingEditor = true;
+        }
+        router.replace(tasksRoute(undefined, addressedViewMode.value, { view, task: !editing && typeof open === 'string' ? open : undefined }));
+    }
+    else if (editing) {
         closeEditor();
     }
 }
@@ -1415,7 +1476,7 @@ async function onParentChosen(newParentUuid: UUID | null) {
 
     // The address names the task by its UUID, which a move keeps, so it needs no new one.
     const id = editedNode.value.uuid;
-    moving.value = true;
+    moving.add(id);
     try {
         await store.move(id, newParentUuid);
         // Where it went, as for a task dropped in the tree, to be seen once the editor closes.
@@ -1424,7 +1485,7 @@ async function onParentChosen(newParentUuid: UUID | null) {
         console.error('Failed to move task:', e);
         error.value = e instanceof Error ? e.message : 'Failed to move task';
     } finally {
-        moving.value = false;
+        moving.delete(id);
     }
 }
 
@@ -1443,7 +1504,7 @@ async function onTaskMove(id: UUID, parent: UUID | null) {
 // Not while a save runs, as in the new-task dialog: it writes to the path it started with, which a
 // move meanwhile would leave behind. Nor while a move runs, as the editor's button says.
 function showChangeParentDialog() {
-    if (editedNode.value && !saving.value && !moving.value) {
+    if (editedNode.value && !writing.value) {
         showParentDialog.value = true;
     }
 }

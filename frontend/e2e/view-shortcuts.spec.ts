@@ -71,10 +71,31 @@ test('leaves a note unsaved under a task created with Ctrl+S', async ({ context,
 
     const dialog = await leaveFocusUnderNewTask(page);
     await page.keyboard.press('Control+s');
-    await expect(dialog).toBeHidden();
+    await expect.poll(() => repository.writes.length).toBe(1);
+    // Open still, on the task made.
+    await expect(dialog.locator('.editor-title')).toHaveText('Edit task');
     // As long again as the note's save would take, had it started with the task's.
     await page.waitForTimeout(500);
     expect(repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
+});
+
+// Ctrl+Enter is the note's too, which shows its editor alone or its viewer: under the dialog it
+// stays as it was, and the task is made and the dialog closed.
+test('leaves a note as it is under a task created with Ctrl+Enter', async ({ context, page }) => {
+    const repository = await mockBackend(context, { 'projects/plan.md': '# Plan\n', ...PROJECT_TASK });
+    await page.goto('/note/projects/plan.md');
+    await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible();
+    const both = page.getByRole('button', { name: 'Editor and viewer', exact: true });
+    await both.click();
+    await page.locator('.cm-content').click();
+    await page.keyboard.type('More text.');
+
+    const dialog = await leaveFocusUnderNewTask(page);
+    await page.keyboard.press('Control+Enter');
+    await expect(dialog).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
+    await expect(both).toHaveClass(/v-btn--active/);
 });
 
 // The note saves with Ctrl+S, and a dialog over it without a Ctrl+S of its own left the key to the
