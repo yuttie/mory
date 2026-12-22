@@ -608,7 +608,7 @@ test('adds at the top of a search only leaving tags out, and not of one finding 
     await add.click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill('Call the dentist');
-    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Create & Close', exact: true }).click();
     await expect.poll(() => repository.writes.filter((write) => /^\.tasks\/[^/]+\.md$/.test(write.path)).length).toBe(1);
     await expect(tree(page).getByRole('treeitem', { name: /^Call the dentist/ })).toBeVisible();
     await expect(picker(page)).toContainText('Outside projects');

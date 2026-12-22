@@ -23,6 +23,12 @@ export function isSaveKey(event: KeyboardEvent): boolean {
     return event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 's';
 }
 
+// Ctrl+Enter, which the task editor saves and closes with, as Quick add adds its outline and closes.
+// Not while an input method composes, whose Enter is its own.
+export function isSaveAndCloseKey(event: KeyboardEvent): boolean {
+    return event.ctrlKey && !event.shiftKey && !event.altKey && event.key === 'Enter' && !event.isComposing;
+}
+
 // Ctrl+K, which opens the search dialog from any view and closes it again, as a command palette's
 // key does. Caps Lock makes the key `K` without Shift.
 export function isSearchKey(event: KeyboardEvent): boolean {

@@ -33,6 +33,22 @@ function saving(page: Page): Locator {
     return dialog(page).locator('.v-overlay__content > .v-progress-linear');
 }
 
+// Holds each POST to `path` back until the function it resolves to is called, as a slow connection
+// would, before the mock backend takes it.
+async function hold(page: Page, path: string): Promise<() => void> {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}${path}`, async (route) => {
+        if (route.request().method() === 'POST') {
+            await released;
+        }
+        await route.fallback();
+    });
+    return release;
+}
+
 // Open. Vuetify takes a dialog for the one on top, which Escape closes, a moment after it opens,
 // and an Escape pressed before then does nothing; its opening transition outlasts that moment. The
 // transition starts only a frame or two after the dialog does, so no animation running is no sign
@@ -124,6 +140,135 @@ test('saves a task and stays open on it', async ({ context, page }) => {
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toBeHidden();
     await expect(page).toHaveURL(url(PROJECT, 'status'));
+});
+
+// Once saved, with nothing typed since, there is nothing left to cancel: the button that closes the
+// editor says Close, until something is typed for it to drop. Opened, before any save, it says
+// Cancel.
+test('says Close rather than Cancel once saved, until something is typed again', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    const actions = dialog(page).locator('.editor-actions');
+    const cancel = actions.getByRole('button', { name: 'Cancel', exact: true });
+    const close = actions.getByRole('button', { name: 'Close', exact: true });
+    await expect(title(page)).toHaveValue('Step');
+    await expect(cancel).toHaveText('Cancel');
+    await expect(close).toHaveCount(0);
+
+    await title(page).fill('First step');
+    await expect(cancel).toBeVisible();
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => repository.writes.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(close).toHaveText('Close');
+    await expect(close).toHaveAttribute('title', 'Close');
+    await expect(cancel).toHaveCount(0);
+
+    await title(page).fill('First step, revised');
+    await expect(cancel).toBeVisible();
+    await expect(close).toHaveCount(0);
+    await title(page).fill('First step');
+    await expect(close).toBeVisible();
+
+    await close.click();
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(url(PROJECT, 'status'));
+    // Opened again, it has saved nothing yet.
+    await listed(page, 'First step').click();
+    await expect(title(page)).toHaveValue('First step');
+    await expect(cancel).toBeVisible();
+    expect(repository.writes).toHaveLength(1);
+});
+
+// Closed once written, back to the list it was opened over: by its button, and by Ctrl+Enter from a
+// field and from the note's own editor, where the key starts no line.
+test('saves a task and closes it', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
+    expect(repository.writes[0].content).toContain('# First step\n');
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(url(PROJECT, 'status'));
+    await expect(listed(page, 'First step')).toBeVisible();
+
+    await listed(page, 'First step').click();
+    await title(page).fill('First step, revised');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => repository.writes.length).toBe(2);
+    expect(repository.taskChanges[1]).toEqual({ path: `.tasks/${PROJECT}/${STEP}.md`, change: { title: 'First step, revised' } });
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(url(PROJECT, 'status'));
+
+    await listed(page, 'First step, revised').click();
+    await dialog(page).locator('.cm-content').click();
+    await page.keyboard.type('Ask for the figures.');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => repository.writes.length).toBe(3);
+    expect(repository.taskChanges[2]).toEqual({ path: `.tasks/${PROJECT}/${STEP}.md`, change: { body: 'Ask for the figures.' } });
+    await expect(dialog(page)).toBeHidden();
+});
+
+// What was typed after Save & Close was pressed is not in the note, and closing would throw it away:
+// the editor stays open on it, unsaved, as after a save that leaves it open.
+test('stays open on what is typed while a save that closes runs', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    const close = dialog(page).getByRole('button', { name: 'Save & Close', exact: true });
+    await close.click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await title(page).fill('First step, revised');
+
+    await expect.poll(() => repository.writes.length).toBe(1);
+    expect(repository.writes[0].content).toContain('# First step\n');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    // Past the dialog's closing transition, which would keep the field in the page for a moment.
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(url(PROJECT, 'status', STEP));
+    await expect(title(page)).toHaveValue('First step, revised');
+    await expect(close).toBeEnabled();
+});
+
+// A tag being typed is held in its field, out of the form, until it is entered or the field loses
+// the focus: typed while a save that closes runs, it is no less typed, and closing would throw it
+// away. Entered, it is saved with the next press.
+test('stays open on a tag being typed while a save that closes runs', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    const tags = dialog(page).getByRole('combobox', { name: 'Tags' });
+    await tags.click();
+    await page.keyboard.type('errands');
+
+    await expect.poll(() => repository.writes.length).toBe(1);
+    expect(repository.writes[0].content).not.toContain('errands');
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    // Past the dialog's closing transition, which would keep the field in the page for a moment.
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(url(PROJECT, 'status', STEP));
+    await expect(tags).toHaveValue('errands');
+
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => repository.writes.length).toBe(2);
+    expect(repository.taskChanges[1].change).toEqual({ tags: ['errands'] });
+    await expect(dialog(page)).toBeHidden();
 });
 
 // As a note is saved: from a field, from the note's own editor, and from the dialog around them,
@@ -261,6 +406,161 @@ test('settles a save in the editor opened again while it ran', async ({ context,
     await expect(dialog(page)).toBeHidden();
 });
 
+// A save, and a move, hold back the saves and the moves of their own task, which they write to the
+// path of: not those of another task opened while they run.
+for (const [action, held] of [['save', 'v2/task-changes'], ['move', 'v2/task-moves']] as const) {
+    test(`holds back only the task a ${action} is of`, async ({ context, page }) => {
+        const repository = await mockBackend(context, NOTES);
+        await page.goto('/tasks-next/_/descendants/status');
+        // Only the first, which is Errand's.
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let first = true;
+        await page.route(`${API_URL}${held}`, async (route) => {
+            if (first) {
+                first = false;
+                await released;
+            }
+            await route.fallback();
+        });
+        await listed(page, 'Errand').click();
+        await expect(title(page)).toHaveValue('Errand');
+        if (action === 'save') {
+            await title(page).fill('Errand, revised');
+            await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+        }
+        else {
+            await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+            const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+            await mover.getByRole('treeitem', { name: 'Project' }).click();
+            await mover.getByRole('button', { name: 'Move Here' }).click();
+        }
+        await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+        await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(dialog(page)).toBeHidden();
+
+        await listed(page, 'Step').click();
+        await expect(title(page)).toHaveValue('Step');
+        await title(page).fill('First step');
+        await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+        await expect(dialog(page).getByRole('button', { name: 'Change Parent' })).toBeEnabled();
+        await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+        await expect.poll(() => repository.taskChanges.map(({ path }) => path)).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
+        await expect(dialog(page)).toBeHidden();
+
+        release();
+        await expect.poll(() => repository.taskChanges.length + repository.moves.length).toBe(2);
+    });
+}
+
+// A move takes the tasks under its task along, which a save meanwhile would write back to the path
+// they left.
+test('holds back a task under the one a move is of', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${PROJECT}`);
+    const release = await hold(page, 'v2/task-moves');
+    await expect(title(page)).toHaveValue('Project');
+    await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+    const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+    await mover.getByRole('treeitem', { name: 'Errand' }).click();
+    await mover.getByRole('button', { name: 'Move Here' }).click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+    await title(page).fill('First step');
+    const close = dialog(page).getByRole('button', { name: 'Save & Close', exact: true });
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await expect(close).toBeDisabled();
+    await expect(dialog(page).getByRole('button', { name: 'Change Parent' })).toBeDisabled();
+    release();
+    await expect.poll(() => repository.moves.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await close.click();
+    await expect.poll(() => repository.taskChanges.map(({ path }) => path)).toEqual([`.tasks/${ERRAND}/${PROJECT}/${STEP}.md`]);
+    await expect(dialog(page)).toBeHidden();
+});
+
+// Opened while Save & Close runs, a dialog over the editor is the next step taken from the task, so
+// the editor stays open under it, as the new-task dialog does, typed into or not, and ends as after
+// Save: on the note as saved, with nothing left to save.
+for (const [button, typed] of [['Add Subtask', true], ['Add Subtask', false], ['Quick Add', true], ['Quick Add', false]] as const) {
+    test(`stays open under ${button} opened while Save & Close runs, ${typed ? 'typed into' : 'left empty'}`, async ({ context, page }) => {
+        const repository = await mockBackend(context, NOTES);
+        await page.goto(`/tasks-next/${PROJECT}/descendants/status?task=${STEP}`);
+        const release = await hold(page, 'v2/task-changes');
+        // Told apart by its heading, as a subtask's dialog holds a task editor too.
+        const editor = page.getByRole('dialog').filter({ has: page.locator('.editor-title', { hasText: /^Edit task$/ }) });
+        const field = editor.getByRole('textbox', { name: 'Title', exact: true });
+        await expect(field).toHaveValue('Step');
+        await field.fill('First step');
+        await editor.getByRole('button', { name: 'Save & Close', exact: true }).click();
+        await editor.getByRole('button', { name: button, exact: true }).click();
+        const over = button === 'Add Subtask'
+            ? page.getByRole('dialog').filter({ has: page.locator('.editor-title', { hasText: /^New subtask of/ }) })
+            : page.getByRole('dialog').filter({ hasText: 'Quick add tasks' });
+        await expect(over).toBeVisible();
+        if (typed && button === 'Add Subtask') {
+            await over.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
+        }
+        else if (typed) {
+            await over.locator('.cm-content').click();
+            await page.keyboard.insertText('Second step');
+        }
+
+        release();
+        await expect.poll(() => repository.writes.length).toBe(1);
+        // Past the closing transition the editor would have, had the save closed it.
+        await page.waitForTimeout(1000);
+        await expect(page).toHaveURL(url(PROJECT, 'status', STEP));
+        await over.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(over).toBeHidden();
+        await expect(field).toHaveValue('First step');
+        await expect(editor.locator('.v-overlay__content > .v-progress-linear')).toHaveAttribute('aria-hidden', 'true');
+        await expect(editor.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+        await expect(editor.getByRole('button', { name: 'Save & Close', exact: true })).toBeDisabled();
+    });
+}
+
+// Nor is an editor opened again while a save that closes ran the one that asked to close: it is
+// opened anew on the task, which the save is not to close on its reader.
+test('leaves open the editor opened again while a save that closes ran', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    // Written at once, and listed only after a while, which the save waits for.
+    let written = false;
+    await page.route(`${API_URL}v2/task-changes`, async (route) => {
+        written = true;
+        await route.fallback();
+    });
+    await page.route(`${API_URL}v2/entries**`, async (route) => {
+        if (written) {
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        await route.fallback();
+    });
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status`);
+    await listed(page, 'Step').click();
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await expect.poll(() => repository.writes.length).toBe(1);
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    // Forward, as the list is covered while it is brought up to date.
+    await page.goForward();
+    await expect(title(page)).toHaveValue('First step');
+
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(listed(page, 'First step')).toBeAttached();
+    // Past the closing transition a close would start.
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(url(PROJECT, 'status', STEP));
+    await expect(title(page)).toHaveValue('First step');
+});
+
 // Saved, but not read again, the editor has no note to count the next change from: it says so,
 // and keeps the edit as unsaved rather than claim it matches a note it has not seen.
 test('says so when a saved task cannot be read again', async ({ context, page }) => {
@@ -302,7 +602,7 @@ test('adds a subtask from the editor', async ({ context, page }) => {
         await expect(draft.getByRole('button', { name, exact: true })).toHaveCount(0);
     }
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
-    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
     await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
     expect(repository.writes[0].content).toContain('# Second step\n');
     await expect(draft).toBeHidden();
@@ -311,16 +611,16 @@ test('adds a subtask from the editor', async ({ context, page }) => {
     await expect(listed(page, 'Second step')).toBeVisible();
 });
 
-// Ctrl+S is the dialog's on top: the draft over the editor is created alone, and the change under it
-// waits for the next press, once the draft has closed.
-test('saves with Ctrl+S only the task in the dialog on top', async ({ context, page }) => {
+// The saves' keys are the dialog's on top: the draft over the editor is created alone, and the
+// change under it waits for the next press, once the draft has closed.
+test('saves with Ctrl+Enter and Ctrl+S only the task in the dialog on top', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto(`/tasks-next/_/descendants/status?task=${PROJECT}`);
     await title(page).fill('Project, renamed');
     await dialog(page).getByRole('button', { name: 'Add Subtask' }).click();
     const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Project"' });
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
-    await page.keyboard.press('Control+s');
+    await page.keyboard.press('Control+Enter');
     await expect(draft).toBeHidden();
     expect(repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
     expect(repository.writes[0].content).toContain('# Second step\n');
@@ -340,7 +640,7 @@ test('adds a subtask under a task named with a readable prefix', async ({ contex
     await dialog(page).getByRole('button', { name: 'Add Subtask' }).click();
     const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Plan"' });
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('First step');
-    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
     await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PLAN}/[0-9a-f-]{36}\\.md$`))]);
     await expect(draft).toBeHidden();
     await expect(listed(page, 'First step')).toBeVisible();
@@ -354,7 +654,7 @@ test('closes the editor with Escape after adding a subtask', async ({ context, p
     await add.click();
     const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Project"' });
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
-    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
     await expect(draft).toBeHidden();
     await expect(add).toBeFocused();
 
@@ -1033,6 +1333,38 @@ test('saves no task while it moves', async ({ context, page }) => {
     expect(repository.writes[0].content).toContain('deadline: 2026-10-04');
 });
 
+// A deletion names the version of the note the editor counts from, which a save meanwhile moves
+// on, and the path the task is at, which a move meanwhile leaves: it would be refused as of a task
+// changed, or moved, elsewhere.
+for (const [action, held] of [['save', 'v2/task-changes'], ['move', 'v2/task-moves']] as const) {
+    test(`deletes no task while its ${action} runs`, async ({ context, page }) => {
+        const repository = await mockBackend(context, NOTES);
+        await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+        const release = await hold(page, held);
+        await expect(title(page)).toHaveValue('Errand');
+        if (action === 'save') {
+            await title(page).fill('Errand, revised');
+            await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+        }
+        else {
+            await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+            const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+            await mover.getByRole('treeitem', { name: 'Project' }).click();
+            await mover.getByRole('button', { name: 'Move Here' }).click();
+        }
+        const remove = dialog(page).getByRole('button', { name: 'Delete', exact: true });
+        await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+        await expect(remove).toBeDisabled();
+        await remove.click({ force: true });
+
+        release();
+        await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+        await expect(remove).toBeEnabled();
+        expect(repository.deletes).toEqual([]);
+        await expect(page.getByText('Could not delete')).toHaveCount(0);
+    });
+}
+
 test('keeps the editor open when a delete fails', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.route(`${API_URL}v2/task-deletions`, (route) => route.fulfill({ status: 500, json: {} }));
@@ -1087,8 +1419,168 @@ test('deletes the selected task, and lists every task', async ({ context, page }
     await expect(listed(page, 'Errand')).toHaveCount(0);
 });
 
-// Beside the rest, both would wrap the header onto a second row at a phone's width.
-test('keeps adding subtasks in a menu on a phone', async ({ context, page }) => {
+// A deletion takes a moment, and holds back what would write the task meanwhile: a save, a move or a
+// second press, each of which moried would refuse as of a task gone elsewhere.
+test('deletes a task once however often Delete is pressed', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+    const release = await hold(page, 'v2/task-deletions');
+    await expect(title(page)).toHaveValue('Errand');
+    await title(page).fill('Errand, revised');
+    const remove = dialog(page).getByRole('button', { name: 'Delete', exact: true });
+    await remove.dblclick();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    for (const name of ['Delete', 'Change Parent', 'Save', 'Save & Close']) {
+        await expect(dialog(page).getByRole('button', { name, exact: true })).toBeDisabled();
+    }
+    await page.keyboard.press('Control+s');
+    await remove.click({ force: true });
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${ERRAND}.md`]);
+    await expect(dialog(page)).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(repository.taskChanges).toEqual([]);
+    await expect(page.getByText('Could not')).toHaveCount(0);
+});
+
+// A subtask, or an outline of them, started under a task being deleted would have nothing to be
+// made under once it is gone.
+test('starts nothing under a task while it is deleted', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+    const release = await hold(page, 'v2/task-deletions');
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    for (const name of ['Add Subtask', 'Quick Add']) {
+        const button = dialog(page).getByRole('button', { name, exact: true });
+        await expect(button).toBeDisabled();
+        await button.click({ force: true });
+    }
+    // As long as one would take to open.
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${ERRAND}.md`]);
+    await expect(dialog(page)).toBeHidden();
+    await expect(page).toHaveURL(url('_', 'status'));
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+// A subtask, or an outline of them, is made under the path the listing has its parent at, which a
+// move under way is leaving: made once moried has moved the parent, and before the listing shows it,
+// it would be refused as under a task that is not there. So neither is started until the move ends,
+// and one started then goes where the move put the task.
+test('starts nothing under a task while it is moved', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/_/descendants/status?task=${ERRAND}`);
+    const release = await hold(page, 'v2/task-moves');
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Change Parent' }).click();
+    const mover = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Move Here' }) });
+    await mover.getByRole('treeitem', { name: 'Project' }).click();
+    await mover.getByRole('button', { name: 'Move Here' }).click();
+    await expect(mover).toBeHidden();
+    for (const name of ['Add Subtask', 'Quick Add']) {
+        const button = dialog(page).getByRole('button', { name, exact: true });
+        await expect(button).toBeDisabled();
+        await button.click({ force: true });
+    }
+    // As long as one would take to open.
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+
+    release();
+    await expect.poll(() => repository.moves.length).toBe(1);
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    const add = dialog(page).getByRole('button', { name: 'Add Subtask', exact: true });
+    await add.click();
+    const draft = page.getByRole('dialog').filter({ hasText: 'New subtask of "Errand"' });
+    await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Errand, first part');
+    await draft.getByRole('button', { name: 'Create & Close', exact: true }).click();
+    await expect.poll(() => repository.taskCreations.map((made) => made[0].path))
+        .toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/${ERRAND}/[0-9a-f-]{36}\\.md$`))]);
+    await expect(draft).toBeHidden();
+});
+
+// A deletion takes a moment, and the editor opened on another task while it runs is not the one it
+// was asked from: that one stays open once the task is gone, with what was typed into it.
+test('leaves open the editor of another task opened while a deletion ran', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    const release = await hold(page, 'v2/task-deletions');
+    await listed(page, 'Errand').click();
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+    await title(page).fill('Step, typed');
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${ERRAND}.md`]);
+    await expect(listed(page, 'Errand')).toHaveCount(0);
+    // Past the closing transition a close would start.
+    await page.waitForTimeout(1000);
+    await expect(page).toHaveURL(url('_', 'status', STEP));
+    await expect(title(page)).toHaveValue('Step, typed');
+});
+
+// The task selected goes with its list, as when it is deleted from its own editor, and the editor
+// open over that list on another task stays.
+test('leaves open the editor of another task opened while the selected task was deleted', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${ERRAND}/descendants/status?task=${ERRAND}`);
+    const release = await hold(page, 'v2/task-deletions');
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    const project = row(page, 'Project');
+    await project.hover();
+    await project.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await expect(page).toHaveURL(url(ERRAND, 'status', PROJECT));
+    await expect(title(page)).toHaveValue('Project');
+    await title(page).fill('Project, typed');
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${ERRAND}.md`]);
+    await expect(page).toHaveURL(url('_', 'status', PROJECT));
+    // Past the closing transition a close would start.
+    await page.waitForTimeout(1000);
+    await expect(title(page)).toHaveValue('Project, typed');
+});
+
+// Refused, the deletion names the task it was of, not the one open since.
+test('names the task a deletion was of when it fails under another editor', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/task-deletions`, async (route) => {
+        await released;
+        await route.fulfill({ status: 500, json: {} });
+    });
+    await listed(page, 'Errand').click();
+    await expect(title(page)).toHaveValue('Errand');
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog(page)).toBeHidden();
+    await listed(page, 'Step').click();
+    await expect(title(page)).toHaveValue('Step');
+
+    release();
+    await expect(page.getByText('Could not delete "Errand"')).toBeVisible();
+    await expect(title(page)).toHaveValue('Step');
+});
+
+// Beside the rest, they would wrap the header onto a second row at a phone's width, where the two
+// saves are kept in sight.
+test('keeps adding subtasks and Delete in a menu on a phone', async ({ context, page }) => {
     await page.setViewportSize({ width: 360, height: 680 });
     const repository = await mockBackend(context, NOTES);
     await page.goto(`/tasks-next/_/descendants/status?task=${PROJECT}`);
@@ -1102,8 +1594,12 @@ test('keeps adding subtasks in a menu on a phone', async ({ context, page }) => 
     expect(boxes).toHaveLength(6);
     expect(Math.max(...boxes.map(({ top }) => top))).toBeLessThan(Math.min(...boxes.map(({ bottom }) => bottom)));
     await expect(dialog(page).getByRole('button', { name: 'Add Subtask' })).toHaveCount(0);
+    await expect(dialog(page).getByRole('button', { name: 'Delete' })).toHaveCount(0);
+    await expect(dialog(page).getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+    await expect(dialog(page).getByRole('button', { name: 'Save & Close', exact: true })).toBeVisible();
 
     await dialog(page).getByRole('button', { name: 'More', exact: true }).click();
+    await expect(page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' })).toBeVisible();
     await page.locator('.v-menu .v-list-item').filter({ hasText: 'Quick Add' }).click();
     const outline = page.getByRole('dialog').filter({ hasText: 'Quick add tasks' });
     await expect(outline.getByRole('button', { name: 'Under: Project' })).toBeVisible();
@@ -1116,6 +1612,66 @@ test('keeps adding subtasks in a menu on a phone', async ({ context, page }) => 
     await draft.getByRole('textbox', { name: 'Title', exact: true }).fill('Second step');
     await draft.getByRole('button', { name: 'Create', exact: true }).click();
     await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual([expect.stringMatching(new RegExp(`^\\.tasks/${PROJECT}/[0-9a-f-]{36}\\.md$`))]);
+});
+
+test('deletes a task from the menu on a phone', async ({ context, page }) => {
+    await page.setViewportSize({ width: 360, height: 680 });
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status?task=${STEP}`);
+    await expect(title(page)).toHaveValue('Step');
+    await dialog(page).getByRole('button', { name: 'More', exact: true }).click();
+    await page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' }).click();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
+    await expect(dialog(page)).toBeHidden();
+});
+
+// As the button beside the saves is on a wider screen.
+test('deletes no task from the menu on a phone while its save runs', async ({ context, page }) => {
+    await page.setViewportSize({ width: 360, height: 680 });
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status?task=${STEP}`);
+    const release = await hold(page, 'v2/task-changes');
+    await expect(title(page)).toHaveValue('Step');
+    await title(page).fill('First step');
+    await dialog(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await dialog(page).getByRole('button', { name: 'More', exact: true }).click();
+    const remove = page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' });
+    await expect(remove).toHaveClass(/v-list-item--disabled/);
+    await remove.dispatchEvent('click');
+
+    release();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'true');
+    await expect(remove).not.toHaveClass(/v-list-item--disabled/);
+    expect(repository.deletes).toEqual([]);
+    await expect(page.getByText('Could not delete')).toHaveCount(0);
+});
+
+// As the buttons are on a wider screen.
+test('starts nothing under a task from the menu on a phone while it is deleted', async ({ context, page }) => {
+    await page.setViewportSize({ width: 360, height: 680 });
+    const repository = await mockBackend(context, NOTES);
+    await page.goto(`/tasks-next/${PROJECT}/descendants/status?task=${STEP}`);
+    const release = await hold(page, 'v2/task-deletions');
+    await expect(title(page)).toHaveValue('Step');
+    const more = dialog(page).getByRole('button', { name: 'More', exact: true });
+    await more.click();
+    await page.locator('.v-menu .v-list-item').filter({ hasText: 'Delete' }).click();
+    await expect(saving(page)).toHaveAttribute('aria-hidden', 'false');
+    await more.click();
+    for (const name of ['Add Subtask', 'Quick Add', 'Delete']) {
+        const item = page.locator('.v-menu .v-list-item').filter({ hasText: name });
+        await expect(item).toHaveClass(/v-list-item--disabled/);
+        await item.dispatchEvent('click');
+    }
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+
+    release();
+    await expect.poll(() => repository.deletes).toEqual([`.tasks/${PROJECT}/${STEP}.md`]);
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText('Could not delete')).toHaveCount(0);
 });
 
 // Full screen, with no scrim to click or Escape to press, so Cancel is the way out.

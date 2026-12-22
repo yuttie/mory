@@ -8,7 +8,7 @@
             v-model="uiValid"
             v-bind:disabled="loading"
             style="display: contents"
-            v-on:submit.prevent="onSave"
+            v-on:submit.prevent="onSave(false)"
         >
             <v-card-title
                 ref="headerRef"
@@ -35,13 +35,13 @@
                              screen, with no scrim to click and no Escape to press. -->
                         <v-btn
                             variant="text"
-                            aria-label="Cancel"
-                            title="Cancel"
+                            v-bind:aria-label="cancelLabel"
+                            v-bind:title="cancelLabel"
                             v-bind:icon="$vuetify.display.smAndDown"
                             v-on:click="onCancel"
                         >
                             <v-icon>{{ mdiClose }}</v-icon>
-                            <span v-if="$vuetify.display.mdAndUp">Cancel</span>
+                            <span v-if="$vuetify.display.mdAndUp">{{ cancelLabel }}</span>
                         </v-btn>
                         <!-- A new task has no file to move yet, so its parent is chosen rather than
                              changed: the host decides where the task will be written. Hidden until
@@ -64,13 +64,15 @@
                         <!-- As from the task's row in the tree, and the view's Quick add: the host
                              starts the subtasks in a dialog of its own, and what is typed here
                              stays as it is. A phone has no room for both beside the rest, and
-                             neither is used while writing, so there they wait in a menu. -->
+                             neither is used while writing, so there they wait in a menu, with
+                             Delete, which leaves the room to the two saves. -->
                         <template v-if="isEdit && !$vuetify.display.xs">
                             <v-btn
                                 variant="text"
                                 color="primary"
                                 aria-label="Add Subtask"
                                 title="Add Subtask"
+                                v-bind:disabled="leaving"
                                 v-bind:icon="$vuetify.display.smAndDown"
                                 v-on:click="onAddSubtask"
                             >
@@ -84,6 +86,7 @@
                                 color="primary"
                                 aria-label="Quick Add"
                                 title="Quick Add"
+                                v-bind:disabled="leaving"
                                 v-bind:icon="$vuetify.display.smAndDown"
                                 v-on:click="onQuickAdd"
                             >
@@ -113,42 +116,75 @@
                                 <v-list-item
                                     title="Add Subtask"
                                     v-bind:prepend-icon="mdiPlus"
+                                    v-bind:disabled="leaving"
                                     v-on:click="onAddSubtask"
                                 />
                                 <v-list-item
                                     title="Quick Add"
                                     v-bind:prepend-icon="mdiFormatListChecks"
+                                    v-bind:disabled="leaving"
                                     v-on:click="onQuickAdd"
+                                />
+                                <v-list-item
+                                    title="Delete"
+                                    base-color="error"
+                                    v-bind:prepend-icon="mdiDelete"
+                                    v-bind:disabled="writing"
+                                    v-on:click="onDelete"
                                 />
                             </v-list>
                         </v-menu>
                         <v-btn
-                            v-if="isEdit"
+                            v-if="isEdit && !$vuetify.display.xs"
                             color="error"
                             variant="text"
                             aria-label="Delete"
                             title="Delete"
+                            v-bind:disabled="writing"
                             v-bind:icon="$vuetify.display.smAndDown"
                             v-on:click="onDelete"
                         >
                             <v-icon>{{ mdiDelete }}</v-icon>
                             <span v-if="$vuetify.display.mdAndUp">Delete</span>
                         </v-btn>
-                        <!-- With nothing changed there is nothing to save. A new task is unchanged
+                        <!-- Two saves, the same in every host: one leaves the editor open on the task
+                             as saved, for the next change, and one closes it once the task is
+                             written. Most edits end with their save, while a new task is often made
+                             first and filled in after, so each is a press away. The first is the
+                             form's own, which Enter in a field and Ctrl+S press, as Ctrl+S saves a
+                             note; Ctrl+Enter presses the second.
+
+                             With nothing changed there is nothing to save. A new task is unchanged
                              only while its title is empty, which the title's rule refuses already,
                              so this never holds back a Create. Nor while the task is read, as from
                              where a move put it: the form is counted against no task meanwhile, and
                              a save would write it as a new one, over whatever else the note holds. -->
                         <v-btn
-                            v-bind:disabled="writing || loading || !hasChanges || !!statusGateError || !!unreadChanged || alarmsInvalid || !uiValid"
+                            v-bind:disabled="!canSave"
                             type="submit"
+                            variant="tonal"
                             color="primary"
-                            v-bind:aria-label="isEdit ? 'Save' : 'Create'"
-                            v-bind:title="isEdit ? 'Save' : 'Create'"
+                            v-bind:aria-label="saveLabel"
+                            v-bind:title="`${saveLabel} (Ctrl+S)`"
                             v-bind:icon="$vuetify.display.smAndDown"
                         >
-                            <v-icon>{{ mdiContentSave }}</v-icon>
-                            <span v-if="$vuetify.display.mdAndUp">{{ isEdit ? 'Save' : 'Create' }}</span>
+                            <v-icon v-bind:class="{ 'mr-1': $vuetify.display.mdAndUp }">
+                                {{ mdiContentSave }}
+                            </v-icon>
+                            <span v-if="$vuetify.display.mdAndUp">{{ saveLabel }}</span>
+                        </v-btn>
+                        <v-btn
+                            v-bind:disabled="!canSave"
+                            color="primary"
+                            v-bind:aria-label="saveAndCloseLabel"
+                            v-bind:title="`${saveAndCloseLabel} (Ctrl+Enter)`"
+                            v-bind:icon="$vuetify.display.smAndDown"
+                            v-on:click="onSave(true)"
+                        >
+                            <v-icon v-bind:class="{ 'mr-1': $vuetify.display.mdAndUp }">
+                                {{ mdiContentSaveCheck }}
+                            </v-icon>
+                            <span v-if="$vuetify.display.mdAndUp">{{ saveAndCloseLabel }}</span>
                         </v-btn>
                     </div>
                 </div>
@@ -576,6 +612,7 @@ import {
     mdiCheck,
     mdiClose,
     mdiContentSave,
+    mdiContentSaveCheck,
     mdiDelete,
     mdiDotsVertical,
     mdiFileDocument,
@@ -613,7 +650,7 @@ import { useFetchTask } from '@/composables/fetchTask';
 import { useLocalStorage } from '@/composables/localStorage';
 import { useConfigValue } from '@/config';
 import { required, taskDate } from '@/rules';
-import { isSaveKey, useShortcuts } from '@/keyboard';
+import { isSaveAndCloseKey, isSaveKey, useShortcuts } from '@/keyboard';
 import { useCalendarsStore } from '@/stores/calendars';
 
 import { estimateMinutes, formatEstimate, resolvedEstimate } from '@/estimate';
@@ -646,9 +683,17 @@ const props = defineProps<{
     taskPath: string;
     knownTags: [string, number][];
     knownContacts: [string, number][];
-    // Set while the host writes the task: a save the editor emitted, or a move. It refuses a save,
-    // and another move, until then, which the buttons show rather than take a press and drop it.
+    // Set while the host writes the task: a save the editor emitted, a move, or a deletion. It
+    // refuses a save, a move and a deletion until then, which the buttons show rather than take a
+    // press and drop it. A deletion names the version the form counts from and the path the task is
+    // at, which a save and a move leave behind, and one write during another would be refused as of
+    // a task changed, moved or gone elsewhere.
     writing?: boolean;
+    // Set while the host moves or deletes the task, which holds back what would be started under it
+    // too: a subtask, or an outline of them, is made under the path the listing has the task at,
+    // which a move leaves before the listing shows it, and a deletion leaves nothing to be made
+    // under. Neither waits for a save, after which the task is still where it was.
+    leaving?: boolean;
 }>();
 const pathRef = toRef(props, 'taskPath');
 
@@ -671,7 +716,8 @@ const taskDateRule = (key: 'available_from' | 'due_by' | 'deadline') => taskDate
 
 // Emits
 const emit = defineEmits<{
-    (e: 'save', value: Task): void;
+    // With whether to close once it is written, or stay open on the task as saved.
+    (e: 'save', value: Task, close: boolean): void;
     // With the version the form was read as, so that a task changed since is not deleted unseen,
     // or `absent` for one read without a version, which moried refuses as it refuses its save.
     (e: 'delete', path: string, version: string): void;
@@ -701,6 +747,10 @@ const uiValid = ref(true);
 // The path of the task the form was last filled from, which tells a move of that task from a
 // switch to another.
 let filledFrom: string | null = null;
+// Whether a save of this editor's own has landed on the task the form was filled from. Cancel then
+// has nothing to undo while nothing is typed since, and reads as Close (`cancelLabel`): after Create
+// above all, it would read as taking back the task just made.
+const savedHere = ref(false);
 const statusOptionRestricted = ref(true);
 // What the editor last gave its host to save, and whether the status was unlocked for it, for
 // `saved` to tell its own save from one an earlier editor gave.
@@ -736,6 +786,9 @@ const uuid = computed<UUID>(() => extractFileUuid(props.taskPath));
 const isEdit = computed<boolean>(() => !!task.value);
 
 const parentActionLabel = computed<string>(() => isEdit.value ? 'Change Parent' : 'Choose Parent');
+
+const saveLabel = computed<string>(() => isEdit.value ? 'Save' : 'Create');
+const saveAndCloseLabel = computed<string>(() => `${saveLabel.value} & Close`);
 
 const assessmentScore = computed<string>(() => taskAssessment.value
     ? `${taskAssessment.value.quality_score.toFixed(1)}/10`
@@ -822,7 +875,8 @@ const selectedKind = computed<StatusKind>({
 // The lock sits inside the Status select, which listens for keys on the whole of it: Enter or Space
 // on the lock would open the menu rather than press the lock, an arrow would open it too, and a
 // letter would pick the status it starts. Escape, Tab and keys held with Ctrl or Meta go on, since
-// the dialog closes on Escape and the editor saves on Ctrl+S, both listening on the window.
+// the dialog closes on Escape and the editor saves on Ctrl+S and Ctrl+Enter, all listening on the
+// window.
 function keepKeyFromStatusSelect(e: KeyboardEvent): void {
     if (e.key === 'Escape' || e.key === 'Tab' || e.ctrlKey || e.metaKey) {
         return;
@@ -894,6 +948,14 @@ const unreadChanged = computed<string | undefined>(() => {
         : `${changed.join(', ')} cannot be saved from here: the note writes ${changed.map((key) => `${key} ${task.value?.unread?.[key]}`).join(', ')}, which the editor does not read, and saving would replace it. Undo the change, or fix it in the note.`;
 });
 
+// Close once the editor has saved and nothing is typed since; Cancel while there is something
+// typed for it to drop, before a save as after one.
+const cancelLabel = computed<string>(() => savedHere.value && !hasChanges.value ? 'Close' : 'Cancel');
+
+// Whether the saves are offered, which `onSave` checks again with the form's rules run.
+const canSave = computed<boolean>(() => !props.writing && !loading.value && hasChanges.value
+    && !statusGateError.value && !unreadChanged.value && !alarmsInvalid.value && uiValid.value);
+
 // Watchers
 watch(
     task,
@@ -904,8 +966,9 @@ watch(
             (oldTask === null || oldTask === undefined)) {
             return; // Don't reset the form
         }
-        // The same note read again after a save, which `saved` settles.
-        if (newTask && oldTask && filledFrom === props.taskPath) {
+        // The same note read again after a save, which `saved` settles: a new task's first read
+        // too, which `saved` counts the form as filled from before it reads the note.
+        if (newTask && filledFrom === props.taskPath) {
             return;
         }
         // A task moved under another parent is read again from its new path, but it is the same
@@ -975,6 +1038,7 @@ function resetFromTask(t?: Task | undefined | null): void {
     // inherit. A saved edit is locked again by `saved`.
     statusOptionRestricted.value = true;
     filledFrom = t ? props.taskPath : null;
+    savedHere.value = false;
     emitted = null;
     formEtag = t?.etag;
     formSource = t?.source;
@@ -1001,10 +1065,18 @@ function resetFromTask(t?: Task | undefined | null): void {
 async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
     const own = emitted?.task === written ? emitted : null;
     emitted = null;
+    if (own) {
+        savedHere.value = true;
+    }
     const base = initialForm.value;
     if (own && writtenNote !== undefined) {
         formEtag = writtenNote.version;
         formSource = writtenNote.content;
+    }
+    // A new task, now made: the editor stays open on it as on any task saved, and the note it reads
+    // is the one the form was saved as, not another to fill the form from afresh.
+    if (own && filledFrom === null) {
+        filledFrom = props.taskPath;
     }
     let landed: boolean;
     try {
@@ -1025,8 +1097,7 @@ async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
         formEtag = task.value?.etag;
         formSource = task.value?.source;
     }
-    // As the save would read the form: a blank it trims away is no change.
-    if (own ? differs(formOf(taskOf(written)), formOf(written)) : differs(form, base)) {
+    if (own ? formTypedSince(written) : differs(form, base)) {
         if (own && writtenNote !== undefined) {
             await takeWhatWasNotTyped(written, writtenNote);
         }
@@ -1081,22 +1152,48 @@ function onBeforeunload(e: any) {
     }
 }
 
-// Ctrl+S saves, as it saves a note. A shortcut of the dialog the editor is drawn in rather than a key
-// listened for on the editor: a click between the fields leaves the focus on the dialog around the
-// editor, and a date picker or the assessment is drawn outside it. Taken from the browser even with
-// nothing to save, whose Save would only save the page.
+// Whether the form holds what the save of `written`, which the editor gave its host, does not:
+// something typed while that save ran. As the save would read the form, so a blank it trims away is
+// no change.
+function formTypedSince(written: Task): boolean {
+    return differs(formOf(taskOf(written)), formOf(written));
+}
+
+// Whether something was typed while the save of `written` ran, into the form or into a field that
+// holds it until the field lets go, as a tag or an alarm being typed is held (`commitTyping`). A
+// host closing the editor once the save is written asks this first: closing would throw what was
+// typed away, which the editor left open keeps for the next save.
+function typedSince(written: Task): boolean {
+    return formTypedSince(written) || holdsTyping();
+}
+
+// Whether a field of several values holds text not yet taken in as one, which it takes on Enter or
+// once it loses the focus. A field of one value takes its text as it is typed. The text is in the
+// field's own input; the hidden one beside it holds the values taken.
+function holdsTyping(): boolean {
+    const root: Element | undefined = rootRef.value?.$el;
+    return [...root?.querySelectorAll<HTMLInputElement>('.v-combobox--multiple input:not([type="hidden"])') ?? []]
+        .some((input) => input.value.trim() !== '');
+}
+
+// Ctrl+S saves, as it saves a note, and Ctrl+Enter saves and closes. Shortcuts of the dialog the
+// editor is drawn in rather than keys listened for on the editor: a click between the fields leaves
+// the focus on the dialog around the editor, and a date picker or the assessment is drawn outside
+// it. Taken from the browser even with nothing to save, whose Ctrl+S would only save the page, and
+// from the note's plain editor, where Ctrl+Enter would start a line.
 function onKeydown(e: KeyboardEvent): void {
-    if (!isSaveKey(e)) {
+    const close = isSaveAndCloseKey(e);
+    if (!close && !isSaveKey(e)) {
         return;
     }
     e.preventDefault();
-    void commitTyping().then(onSave);
+    void commitTyping().then(() => onSave(close));
 }
 
 // A tag or an alarm being typed is held in its field until the field loses the focus, as it does to
-// a click on Save: Ctrl+S would otherwise save without it, or find nothing to save. The focus goes
-// to the dialog around the editor rather than nowhere, which a field showing its suggestions takes
-// back, and then returns.
+// a click on Save: Ctrl+S or Ctrl+Enter would otherwise save without it, or find nothing to save.
+// The focus goes to the dialog around the editor rather than nowhere, which a field showing its
+// suggestions takes back, and then returns.
 async function commitTyping(): Promise<void> {
     const focused = document.activeElement;
     if (!(focused instanceof HTMLElement) || focused.closest('.v-combobox') === null) {
@@ -1114,14 +1211,14 @@ async function commitTyping(): Promise<void> {
 }
 
 // Save/Delete
-async function onSave(): Promise<void> {
+async function onSave(close: boolean): Promise<void> {
     // Check validation results (async and returns { valid } in Vuetify 3)
     const result = await formRef.value?.validate?.();  // Runs Vuetify rules
     if (props.writing || loading.value || !hasChanges.value || !result?.valid || statusGateError.value || unreadChanged.value || alarmsInvalid.value) {
         return;
     }
     emitted = { task: taskOf(task.value), unlocked: !statusOptionRestricted.value };
-    emit('save', emitted.task);
+    emit('save', emitted.task, close);
 }
 
 // The task the form holds, as a change of the note it counts from.
@@ -1151,7 +1248,8 @@ function taskOf(base: Task | null | undefined): Task {
 }
 
 function onDelete(): void {
-    if (!isEdit.value) {
+    // The menu's item takes no pointer while disabled, but still a click sent to it.
+    if (!isEdit.value || props.writing) {
         return;
     }
     emit('delete', props.taskPath, formEtag ?? 'absent');
@@ -1165,12 +1263,17 @@ function onChangeParent(): void {
     emit('change-parent');
 }
 
+// Not while disabled, as `onDelete`: the menu's item still takes a click sent to it.
 function onAddSubtask(): void {
-    emit('add-subtask');
+    if (!props.leaving) {
+        emit('add-subtask');
+    }
 }
 
 function onQuickAdd(): void {
-    emit('quick-add');
+    if (!props.leaving) {
+        emit('quick-add');
+    }
 }
 
 // Helper functions for comparison
@@ -1313,6 +1416,7 @@ function addNoteContent(suggestion: string) {
 defineExpose({
     isModified,
     saved,
+    typedSince,
 });
 </script>
 
