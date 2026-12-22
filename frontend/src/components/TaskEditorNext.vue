@@ -35,13 +35,13 @@
                              screen, with no scrim to click and no Escape to press. -->
                         <v-btn
                             variant="text"
-                            aria-label="Cancel"
-                            title="Cancel"
+                            v-bind:aria-label="cancelLabel"
+                            v-bind:title="cancelLabel"
                             v-bind:icon="$vuetify.display.smAndDown"
                             v-on:click="onCancel"
                         >
                             <v-icon>{{ mdiClose }}</v-icon>
-                            <span v-if="$vuetify.display.mdAndUp">Cancel</span>
+                            <span v-if="$vuetify.display.mdAndUp">{{ cancelLabel }}</span>
                         </v-btn>
                         <!-- A new task has no file to move yet, so its parent is chosen rather than
                              changed: the host decides where the task will be written. Hidden until
@@ -747,6 +747,10 @@ const uiValid = ref(true);
 // The path of the task the form was last filled from, which tells a move of that task from a
 // switch to another.
 let filledFrom: string | null = null;
+// Whether a save of this editor's own has landed on the task the form was filled from. Cancel then
+// has nothing to undo while nothing is typed since, and reads as Close (`cancelLabel`): after Create
+// above all, it would read as taking back the task just made.
+const savedHere = ref(false);
 const statusOptionRestricted = ref(true);
 // What the editor last gave its host to save, and whether the status was unlocked for it, for
 // `saved` to tell its own save from one an earlier editor gave.
@@ -944,6 +948,10 @@ const unreadChanged = computed<string | undefined>(() => {
         : `${changed.join(', ')} cannot be saved from here: the note writes ${changed.map((key) => `${key} ${task.value?.unread?.[key]}`).join(', ')}, which the editor does not read, and saving would replace it. Undo the change, or fix it in the note.`;
 });
 
+// Close once the editor has saved and nothing is typed since; Cancel while there is something
+// typed for it to drop, before a save as after one.
+const cancelLabel = computed<string>(() => savedHere.value && !hasChanges.value ? 'Close' : 'Cancel');
+
 // Whether the saves are offered, which `onSave` checks again with the form's rules run.
 const canSave = computed<boolean>(() => !props.writing && !loading.value && hasChanges.value
     && !statusGateError.value && !unreadChanged.value && !alarmsInvalid.value && uiValid.value);
@@ -1030,6 +1038,7 @@ function resetFromTask(t?: Task | undefined | null): void {
     // inherit. A saved edit is locked again by `saved`.
     statusOptionRestricted.value = true;
     filledFrom = t ? props.taskPath : null;
+    savedHere.value = false;
     emitted = null;
     formEtag = t?.etag;
     formSource = t?.source;
@@ -1056,6 +1065,9 @@ function resetFromTask(t?: Task | undefined | null): void {
 async function saved(written: Task, writtenNote?: TaskWritten): Promise<void> {
     const own = emitted?.task === written ? emitted : null;
     emitted = null;
+    if (own) {
+        savedHere.value = true;
+    }
     const base = initialForm.value;
     if (own && writtenNote !== undefined) {
         formEtag = writtenNote.version;
