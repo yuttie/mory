@@ -1208,6 +1208,23 @@ fn a_key_the_listing_leaves_out_is_unread() {
     assert!(unread[0].contains("a null key in `events`"), "{unread:?}");
 }
 
+/// The editor marks these where they are, by `controlCharacters` in `frontmatter-unread.ts`, whose
+/// tests read the same list.
+#[test]
+fn the_letters_no_frontmatter_is_read_with_are_the_fixtures() {
+    let refused: Vec<[String; 2]> = serde_json::from_str(include_str!("../../fixtures/frontmatter/refused-letters.json")).unwrap();
+    let refused: Vec<_> = refused
+        .iter()
+        .map(|range| range.each_ref().map(|code| u32::from_str_radix(code, 16).unwrap()))
+        .collect();
+    for letter in ('\0'..='\u{1ffff}').chain(['\u{10ffff}']) {
+        let (metadata, _, _) = crate::extract_listing(format!("---\na: 1 #{letter}\n---\n").as_bytes(), "text/markdown");
+        let is_refused = metadata.unwrap().get("error").is_some();
+        let code = u32::from(letter);
+        assert_eq!(is_refused, refused.iter().any(|&[first, last]| (first..=last).contains(&code)), "U+{code:04X}");
+    }
+}
+
 #[tokio::test]
 async fn the_listing_carries_what_is_unread_only_where_there_is_some() {
     let fixture = RepoFixture::new();

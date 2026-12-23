@@ -9,6 +9,7 @@ import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@
 import { MORIED_SCALARS } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterSpan, frontmatterSpan } from '@/frontmatter-place';
+import { controlCharacters } from '@/frontmatter-unread';
 import { TAGS_IN_MORY, WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { type MetadataPath, isMapping, keysOf, shapesAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
@@ -97,7 +98,11 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
 
     // As moried reads it, whose listing every view and the health page take a note's values from.
     const document = YAML.parseDocument(source, { prettyErrors: false, ...MORIED_SCALARS });
-    if (document.errors.length > 0) {
+    const letters = controlCharacters(source);
+    if (document.errors.length > 0 || letters.length > 0) {
+        for (const { message, from, to } of letters) {
+            add('error', message, [from, to]);
+        }
         for (const { message, pos: [from, to] } of document.errors) {
             add('error', message, wordAt(source, from, to));
         }
