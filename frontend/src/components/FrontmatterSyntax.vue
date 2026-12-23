@@ -102,8 +102,11 @@
             </dl>
         </template>
 
-        <p class="text-medium-emphasis">
-            <kbd>Ctrl</kbd>+<kbd>Space</kbd> in the frontmatter lists what can be written there.
+        <p
+            v-if="!useSimpleEditor"
+            class="text-medium-emphasis"
+        >
+            <kbd>{{ listKey[0] }}</kbd>+<kbd>{{ listKey[1] }}</kbd> in the frontmatter lists what can be written there.
         </p>
     </div>
 </template>
@@ -134,6 +137,11 @@ const emit = defineEmits<{
 }>();
 
 const indentSize = useConfigValue('editor-indent-size', 2);
+// It lists nothing.
+const useSimpleEditor = useConfigValue('use-simple-editor', false);
+const keybinding = useConfigValue('editor-keybinding', 'default');
+// Emacs' bindings set the mark with Ctrl+Space, and have a key of their own for the list.
+const listKey = computed(() => (keybinding.value === 'emacs' ? ['Alt', '/'] : ['Ctrl', 'Space']));
 
 // With the line breaks the editors count offsets by, whichever the file has.
 const text = computed((previous?: string) => (props.active || previous === undefined ? props.text.replace(/\r\n?/g, '\n') : previous));

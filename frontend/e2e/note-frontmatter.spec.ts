@@ -312,6 +312,29 @@ test('shows how to write the place the cursor is at, and any other looked up the
 });
 
 // Beside the list of keys the panes are narrower than the window, and cut off what reaches out.
+test('names the key that lists what can be written, of the key bindings in use', async ({ context, page }) => {
+    await mockBackend(context, { 'a.md': '---\ntags: [work]\n---\n\n# A\n' });
+    for (const [settings, said] of [
+        [{}, 'Ctrl+Space in the frontmatter lists what can be written there.'],
+        [{ 'editor-keybinding': 'vim' }, 'Ctrl+Space in the frontmatter lists what can be written there.'],
+        [{ 'editor-keybinding': 'emacs' }, 'Alt+/ in the frontmatter lists what can be written there.'],
+        [{ 'use-simple-editor': true }, null],
+    ] as const) {
+        await page.goto('/note/a.md');
+        await page.evaluate((values) => {
+            for (const key of ['editor-keybinding', 'use-simple-editor']) {
+                window.localStorage.removeItem(key);
+            }
+            Object.entries(values).forEach(([key, value]) => window.localStorage.setItem(key, JSON.stringify(value)));
+        }, settings);
+        await page.reload();
+        await openSyntax(page);
+        await expect(syntax(page).getByText('Examples')).toBeVisible();
+        const hint = syntax(page).getByText('lists what can be written there');
+        await (said === null ? expect(hint).toHaveCount(0) : expect(hint).toHaveText(said));
+    }
+});
+
 test('keeps what it offers and says within the panes beside the list of keys', async ({ context, page }) => {
     await page.setViewportSize({ width: 980, height: 700 });
     await mockBackend(context, { 'a.md': '---\nevents:\n  Standup:\n    start: 2026-12-23\n    \n    category: meetign\n---\n# A\n' });
