@@ -111,8 +111,8 @@ describe('frontmatterProblems', () => {
         expect(marked('events:\n  A:\n    instances: [{ end: 11:00 }]')).toEqual(["4 ! [end] instances: must have required property 'start'"]);
     });
 
-    // What moried says on the health page of the text itself, before any of its keys.
-    it('marks what some reader does not take of the fences', () => {
+    // What moried says on the health page of the text itself, whatever its keys mean.
+    it('marks what some reader does not take of the fences and the keys', () => {
         const says = (text: string, at: { path: string } = note) => frontmatterProblems(text, at, present)
             .map(({ from, to, line, message }) => `${line} [${text.slice(from, to)}] ${message.replace(/[,:].*/s, '')}`);
         expect(says('---  \ntags: 5\n---\n')).toEqual([
@@ -128,6 +128,12 @@ describe('frontmatterProblems', () => {
         // Nothing else has told of this one.
         expect(says('--- \ntags: [a]\n--- # b\n---\n')[1]).toMatch(/Source contains multiple documents/);
         expect(says('\ufeff---\ntags: [a]\n---\n')).toEqual(['1 [\ufeff---] The frontmatter follows a byte order mark']);
+        // Nothing under a key left out reaches the calendar.
+        expect(says('---\nevents:\n  ~:\n    start: soon\n  A: { start: soon }\n---\n')).toEqual([
+            '3 [~] The listing leaves out a null key in `events`',
+            '5 [soon] Invalid start "soon" of "A". Write it as 2026-12-24 or 2026-12-24 10',
+        ]);
+        expect(says('---\n1: a\n"1": b\n---\n')).toEqual(['2 [1] The listing keeps only the later of two frontmatter keys named `1` at the top level']);
         expect(says('---\ntags: [a]\n---\n\n...\n---  \n')).toEqual([]);
     });
 

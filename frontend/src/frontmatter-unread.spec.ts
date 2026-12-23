@@ -1,14 +1,27 @@
+import YAML from 'yaml';
 import { describe, expect, it } from 'vitest';
 
 import refusedLetters from '../../fixtures/frontmatter/refused-letters.json';
 import cases from '../../fixtures/frontmatter/unread.json';
-import { controlCharacters, unreadFence } from '@/frontmatter-unread';
+import { MORIED_SCALARS } from '@/frontmatter';
+import { frontmatterSpan } from '@/frontmatter-place';
+import { controlCharacters, unlistedKeys, unreadFence } from '@/frontmatter-unread';
+
+const documentOf = (source: string) => YAML.parseDocument(source, { prettyErrors: false, ...MORIED_SCALARS });
+
+function unreadOf(text: string): string[] {
+    const fence = unreadFence(text);
+    const span = frontmatterSpan(text);
+    return [
+        ...(fence === null ? [] : [fence]),
+        ...(span?.closed === true ? unlistedKeys(documentOf(text.slice(span.from, span.to))) : []),
+    ].map(({ message }) => message);
+}
 
 // moried's half is `what_is_unread_is_what_the_fixture_says` in `backend/src/tests.rs`.
 describe('what is unread, as moried finds it', () => {
     it.each(cases)('says of $name what moried says', ({ text, unread }) => {
-        const fence = unreadFence(text);
-        expect(fence === null ? [] : [fence.message]).toEqual(unread);
+        expect(unreadOf(text)).toEqual(unread);
     });
 });
 
@@ -41,5 +54,18 @@ describe('controlCharacters', () => {
             [8, 'Control characters are not allowed: this is U+0007,'],
             [11, 'Control characters are not allowed: this is U+0080,'],
         ]);
+    });
+});
+
+describe('unlistedKeys', () => {
+    // As JavaScript names them, to take away what no reader of the listing meets.
+    it('says where each is', () => {
+        const source = 'x:\n  - a: 1\n  - { ~: 2, .nan: 3 }\n1: a\n"1": b\n';
+        const value = documentOf(source).toJS();
+        const found = unlistedKeys(documentOf(source));
+        expect(found.map(({ path }) => path)).toEqual([['x', 1, ''], ['x', 1, 'NaN'], undefined]);
+        expect(Object.keys(value.x[1])).toEqual(['', 'NaN']);
+        // The one whose value is lost.
+        expect(found[2].pair.value).toMatchObject({ value: 'a' });
     });
 });
