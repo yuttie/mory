@@ -37,7 +37,10 @@
                     </template>
                 </v-sheet>
                 <template v-if="useSimpleEditor">
+                    <!-- Made anew for another text: a textarea keeps what it can undo and redo for as
+                         long as it lasts. -->
                     <textarea
+                        v-bind:key="textId"
                         v-bind:value="modelValue"
                         v-bind:readonly="aiActionRunning"
                         v-on:input="onEditorChange($event.target.value)"
@@ -51,6 +54,7 @@
                     v-show="!useSimpleEditor"
                     v-bind:key="language"
                     v-bind:value="modelValue"
+                    v-bind:text-id="textId"
                     v-bind:mode="language"
                     v-bind:readonly="aiActionRunning"
                     v-bind:line-wrapping="lineWrapping"
@@ -123,6 +127,9 @@ import { renderMarkdown } from '@/markdown';
 // Props
 const props = withDefaults(defineProps<{
     modelValue: string;
+    // Which text that is, for an owner that puts one in the place of another, as the next note
+    // opened. Undo goes back within one, over its own saves and reloads, and never into another.
+    textId?: number;
     // The repository path of the note the text is, which its links to other files are read from.
     path?: string;
     language?: string;
@@ -130,6 +137,7 @@ const props = withDefaults(defineProps<{
     viewerVisible: boolean;
     lockScroll?: boolean;
 }>(), {
+    textId: undefined,
     path: undefined,
     language: 'markdown',
     lockScroll: false,
@@ -943,6 +951,14 @@ watch(useSimpleEditor, async (simple) => {
         richEditorStarted.value = true;
         await nextTick();
         richEditor.value?.resize();
+    }
+});
+
+watch(() => props.textId, async () => {
+    // Still the textarea of the text before, which had the focus or was given it just now.
+    if (simpleEditor.value !== null && document.activeElement === simpleEditor.value) {
+        await nextTick();
+        simpleEditor.value?.focus();
     }
 });
 
