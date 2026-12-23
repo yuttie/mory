@@ -10,7 +10,7 @@ import type { EventRepeat } from '@/api';
 import { isMapping, valueAt, type MetadataPath } from '@/metadata-shape';
 import { type Present, daysAfter, nextHour, presentIn } from '@/present';
 import { expandRule, parseWallClock } from '@/recurrence';
-import { withOffset } from '@/urgency';
+import { taskInstant, withOffset } from '@/urgency';
 
 export interface FrontmatterExample {
     title: string;
@@ -93,8 +93,8 @@ export function eventExamples(present: Present, taken: readonly string[] = []): 
     ];
 }
 
-/// The occurrences an event's rule generates over a span of days, as a note names one. `zone` is
-/// moried's, where a time in a note is read.
+/// The occurrences an event's rule generates over a span of days, as a note names one, but those the
+/// event leaves out already. `zone` is moried's, where a time in a note is read.
 export function occurrencesOf(event: unknown, from: string, to: string, zone: string): string[] {
     if (!isMapping(event) || typeof event.start !== 'string') {
         return [];
@@ -115,7 +115,9 @@ export function occurrencesOf(event: unknown, from: string, to: string, zone: st
         ? occurrence
         : repeat.tz ? withOffset(presentIn(zone, dayjs(occurrence).valueOf()).now, zone)
             : withOffset(occurrence.length === 16 ? `${occurrence}:00` : occurrence, zone));
-    return generated.map(written);
+    // By instant, since one may be spelt without its offset.
+    const excluded = new Set(Array.isArray(event.exclusions) ? event.exclusions.map((exclusion) => taskInstant(exclusion, zone)) : []);
+    return generated.map(written).filter((occurrence) => !excluded.has(taskInstant(occurrence, zone)));
 }
 
 /// What may be said of an event once it is there: when it rings and, of one that repeats, that its

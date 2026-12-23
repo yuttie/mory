@@ -15,7 +15,7 @@ import { type Present, daysAfter, nextHour } from '@/present';
 import { parseWallClock } from '@/recurrence';
 import { isTaskPath } from '@/task-forest';
 import TIME_ZONES from '@/time-zones.json';
-import { withOffset } from '@/urgency';
+import { taskInstant, withOffset } from '@/urgency';
 
 /// What of the note and the repository the offers draw on.
 export type FrontmatterContext = Pick<FrontmatterNote, 'path' | 'tags' | 'categories'>;
@@ -235,7 +235,10 @@ type Moment = Value & { value: string };
 function momentsAt(place: FrontmatterPlace, present: Present): Moment[] {
     const { path, typed } = place;
     const key = path.findLast((step) => typeof step === 'string');
-    const generated = key === 'at' || key === 'exclusions' ? occurrencesFor(place, present) : [];
+    if (key === 'at' || key === 'exclusions') {
+        // Any other moment is no occurrence to change or to leave out.
+        return occurrencesFor(place, present);
+    }
     const { today, now, zone } = present;
     const likely = key === 'until'
         ? [
@@ -252,7 +255,7 @@ function momentsAt(place: FrontmatterPlace, present: Present): Moment[] {
                 { value: nextHour(present), detail: 'the next hour' },
             ];
     return [
-        ...(generated.length > 0 ? generated : likely).filter(({ value }) => value.startsWith(typed)),
+        ...likely.filter(({ value }) => value.startsWith(typed)),
         ...spelledOut(typed, present),
     ];
 }
@@ -275,16 +278,26 @@ function spelledOut(typed: string, { zone }: Present): Moment[] {
 const MAX_OCCURRENCES = 50;
 
 // The occurrences the event's rule generates, which are what an exclusion or an override names: over
-// the year from a month ago, or the year typed.
-function occurrencesFor({ path, typed, metadata }: FrontmatterPlace, { today, zone }: Present): Moment[] {
-    const event = eventPathOf(path);
-    const year = /^(\d{4})/.exec(typed)?.[1];
+// the year from a month ago, or the year typed. Neither one left out already nor, for an override,
+// one that another changes, which would undo the other.
+function occurrencesFor({ path, typed, metadata }: FrontmatterPlace, present: Present): Moment[] {
+    const { today, zone } = present;
+    const eventPath = eventPathOf(path);
+    if (eventPath === null) {
+        return [];
+    }
+    const event = valueAt(eventPath, metadata);
+    const year = /^\d{4}/.exec(typed)?.[0];
     // A rule in another zone counts its days there, up to one apart from moried's.
     const [from, to] = year === undefined
         ? [daysAfter(today, -31), daysAfter(today, 365)]
         : [daysAfter(`${year}-01-01`, -1), daysAfter(`${year}-12-31`, 1)];
-    return (event === null ? [] : occurrencesOf(valueAt(event, metadata), from, to, zone))
-        .filter((occurrence) => occurrence.startsWith(typed))
+    const overrides = path.at(-1) === 'at' ? valueAt([...eventPath, 'overrides'], metadata) : undefined;
+    const changed = new Set(Array.isArray(overrides) ? overrides.map((override) => taskInstant(Object(override).at, zone)) : []);
+    // An hour typed as `9` is `09:00:00` in an occurrence.
+    const whole = spelledOut(typed, present)[0]?.value;
+    return occurrencesOf(event, from, to, zone)
+        .filter((occurrence) => (occurrence.startsWith(typed) || occurrence === whole) && !changed.has(taskInstant(occurrence, zone)))
         .slice(0, MAX_OCCURRENCES)
         .map((value) => ({ value, detail: dayjs(value.slice(0, 10)).format('dddd') }));
 }
