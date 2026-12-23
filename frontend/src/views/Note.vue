@@ -239,6 +239,7 @@
             <EditableViewer
                 v-model="text"
                 v-bind:text-id="textId"
+                v-bind:being-replaced="isLoading"
                 v-bind:path="notePath"
                 v-bind:language="editorMode"
                 v-bind:editor-visible="editorIsVisible"
