@@ -279,7 +279,7 @@ onMounted(async () => {
     // Add language support, and for a note what helps with its frontmatter
     const [langExtension, help] = await Promise.all([
         getLangExtension(props.mode),
-        props.mode === 'markdown' && props.frontmatter !== undefined ? import('@/editor-frontmatter') : null,
+        getFrontmatterHelp(),
     ]);
     if (disposed) {
         return;
@@ -512,6 +512,21 @@ async function getLangExtension(lang: string): Promise<Extension | null> {
     }
 
     return null;
+}
+
+// What helps write a note's frontmatter; `null` for any other text, and where it does not load, which
+// leaves the note to be edited without it.
+async function getFrontmatterHelp(): Promise<typeof import('@/editor-frontmatter') | null> {
+    if (props.mode !== 'markdown' || props.frontmatter === undefined) {
+        return null;
+    }
+    try {
+        return await import('@/editor-frontmatter');
+    }
+    catch (err) {
+        console.error(err);
+        return null;
+    }
 }
 
 async function getThemeExtension(theme: string): Promise<Extension | null> {

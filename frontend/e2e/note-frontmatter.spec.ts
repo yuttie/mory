@@ -203,6 +203,18 @@ test('leaves Vim\'s insert mode at the first Escape, with something offered or n
     await expect(page.locator('.cm-line').nth(1)).toHaveText('t');
 });
 
+// As in a page still open when a newer version of the app is deployed, which takes the file away.
+test('opens a note in the editor where what helps with its frontmatter does not load', async ({ context, page }) => {
+    await mockBackend(context, { 'a.md': '---\ntags: [work]\n---\n# A\n' });
+    await page.route(/editor-frontmatter/, (route) => route.abort());
+    await openEditor(page, 'a.md');
+    await clickLine(page, 1);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' # typed <');
+    await expect(page.locator('.cm-line').nth(1)).toHaveText('tags: [work] # typed <');
+    await expect(offers(page)).toHaveCount(0);
+});
+
 test('offers nothing where a text has no frontmatter to write', async ({ context, page }) => {
     await mockBackend(context, { [`.tasks/${uuid(1)}.md`]: '---\ntask:\n  status:\n    kind: todo\n---\n# T\n\nText\n' });
     await page.goto(`/tasks-next/_/descendants/status?task=${uuid(1)}`);
