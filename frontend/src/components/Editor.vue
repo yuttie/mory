@@ -59,6 +59,11 @@ let themeRevision = 0;
 let keybindingRevision = 0;
 let lastKnownScrollTop = 0;
 let onFrontmatterNoteChange: ((view: EditorView) => void) | null = null;
+let setMade: () => void;
+// Until then, what the editor is asked to change is lost.
+const made = new Promise<void>((resolve) => {
+    setMade = resolve;
+});
 
 // `scrollTo()` applies its scroll asynchronously over one or more measure
 // cycles, and a scroll that moves nothing never produces an event at all, so a
@@ -319,7 +324,7 @@ onMounted(async () => {
 
     applyFont();
     applyTheme();
-    applyKeybinding();
+    applyKeybinding().finally(setMade);
     // Asked for while this loaded, and not gone elsewhere since.
     if (document.activeElement === editorEl.value) {
         editor.focus();
@@ -350,6 +355,11 @@ function focus() {
 
 function blur() {
     (editor?.contentDOM ?? editorEl.value)?.blur();
+}
+
+// Resolves once there is an editor to change, its key bindings loaded: never, where it cannot be made.
+function whenMade(): Promise<void> {
+    return made;
 }
 
 function resize() {
@@ -478,7 +488,6 @@ function replaceRange(from: number, to: number, newText: string, select?: { from
 
 // Take what is typed next in place of the selection. Vim's normal mode would run it as commands.
 async function typeOverSelection() {
-    editor?.focus();
     if (keybinding.value !== 'vim') {
         return;
     }
@@ -663,6 +672,7 @@ watch(() => props.mode, (_mode: string) => {
 defineExpose({
     focus,
     blur,
+    whenMade,
     resize,
     getSelection,
     replaceSelection,

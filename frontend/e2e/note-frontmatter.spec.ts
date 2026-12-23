@@ -295,6 +295,35 @@ for (const binding of ['default', 'vim']) {
     });
 }
 
+// The editor is made once what helps with the frontmatter is loaded, and the example asked for before.
+for (const binding of ['default', 'vim']) {
+    test(`puts an example in the note once its editor is made, with ${binding} key bindings`, async ({ context, page }) => {
+        await useBinding(context, binding);
+        await mockBackend(context, { 'a.md': '# A\n' });
+        const { promise, resolve: release } = Promise.withResolvers<void>();
+        await page.route(/editor-frontmatter/, async (route) => {
+            await promise;
+            await route.fallback();
+        });
+        // Firefox counts the page as loading for as long.
+        await page.goto('/note/a.md', { waitUntil: 'commit' });
+        await expect(page.getByRole('heading', { name: 'A', exact: true })).toBeVisible();
+        await openSyntax(page);
+        const insert = page.getByRole('region', { name: 'A whole day' }).getByRole('button', { name: 'Insert' });
+        await insert.click();
+        await expect(page.getByRole('button', { name: 'Editor and viewer', exact: true })).toHaveClass(/v-btn--active/);
+        await expect(page.locator('.cm-content')).toHaveCount(0);
+        // As a reader does who saw nothing come of it.
+        await insert.click();
+        release();
+        await expect(page.locator('.cm-content')).toBeFocused();
+        await expect(page.locator('.cm-content')).toContainText('New event:');
+        await page.keyboard.type('Holiday');
+        await expect(page.locator('.cm-line').nth(2)).toHaveText('  Holiday:');
+        await expect(page.locator('.cm-line').filter({ hasText: 'events:' })).toHaveCount(1);
+    });
+}
+
 test('puts an example in the note in the simple editor', async ({ context, page }) => {
     await context.addInitScript(() => {
         window.localStorage.setItem('use-simple-editor', 'true');
