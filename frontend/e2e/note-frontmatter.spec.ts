@@ -1,7 +1,8 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { mockBackend, uuid } from './backend';
 
-// The occurrences of a rule are offered on the reader's clock.
+// An occurrence is offered in moried's zone and, as the calendar draws a rule, marked on the reader's
+// clock.
 test.use({ timezoneId: 'Asia/Tokyo' });
 
 const CALENDARS = `categories:
