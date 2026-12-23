@@ -295,3 +295,37 @@ test('asks no more about writing over a note left', async ({ context, page }) =>
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(saves).toEqual(['/api/notes/plan.md']);
 });
+
+// Renamed by moried while the answer is on its way, the note is not found at its old path by a
+// reader who left it and came back meanwhile.
+for (const back of ['found gone', 'being read']) {
+    test(`reads a note renamed, left and come back to where it now is, ${back}`, async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.goto('/note/plan.md');
+        await expect(page).toHaveTitle(/^Plan /);
+        const answer = await hold(page, 'v2/renames');
+        await page.route(`${API_URL}v2/renames`, async (route) => {
+            // Only the rename itself is held, not the questions about the name typed.
+            await (route.request().postDataJSON().dry_run ? route.fulfill({ json: { renames: [{ from: 'plan.md', to: 'project.md' }], commit: null } }) : route.fallback());
+        });
+        await page.getByRole('button', { name: 'Rename' }).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByRole('textbox', { name: 'New name' }).fill('project.md');
+        await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
+        await open(page, 'Other');
+
+        await page.route(`${API_URL}v2/files/plan.md`, (route) => route.fulfill({ status: 404, json: {} }));
+        const read = back === 'being read' ? await hold(page, 'v2/files/plan.md') : undefined;
+        await push(page, '/note/plan.md');
+        await expect(page).toHaveURL(/plan\.md$/);
+        if (read === undefined) {
+            await expect(page.getByRole('heading', { name: 'Not Found' })).toBeVisible();
+        }
+        answer();
+        await expect(page).toHaveURL(/project\.md$/);
+        read?.();
+        await expect(page).toHaveTitle(/^Plan /);
+        await expect(page.getByRole('heading', { name: 'Plan', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Not Found' })).toHaveCount(0);
+    });
+}
