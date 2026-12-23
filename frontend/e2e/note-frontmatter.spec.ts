@@ -44,6 +44,12 @@ async function clickLine(page: Page, index: number): Promise<void> {
     }).toPass();
 }
 
+async function openMetadata(page: Page): Promise<Locator> {
+    await page.getByRole('button', { name: 'Show metadata and contents' }).click();
+    await page.getByRole('button', { name: 'Metadata', exact: true }).click();
+    return page.locator('.v-expansion-panel.metadata');
+}
+
 test('marks a mistake in the frontmatter where it is, and says it beside the note', async ({ context, page }) => {
     await mockBackend(context, { 'weekly.md': NOTE, '.mory/calendars.yaml': CALENDARS }, { zone: 'Asia/Tokyo' });
     await openEditor(page, 'weekly.md');
@@ -55,8 +61,7 @@ test('marks a mistake in the frontmatter where it is, and says it beside the not
     await page.locator('.cm-lintRange-error').hover();
     await expect(page.locator('.cm-tooltip-lint')).toHaveText('Invalid category "metting" of "Weekly". Did you mean meeting?');
 
-    await page.getByRole('button', { name: 'Show metadata and contents' }).click();
-    await page.getByRole('button', { name: 'Metadata', exact: true }).click();
+    await openMetadata(page);
     await expect(page.locator('.problems li')).toHaveText([
         'Line 6: categori is no key mory reads here.',
         'Line 7: Invalid category "metting" of "Weekly". Did you mean meeting?',
@@ -73,12 +78,32 @@ test('marks a mistake in the frontmatter where it is, and says it beside the not
 });
 
 test('marks nothing in a file that is no note', async ({ context, page }) => {
-    await mockBackend(context, { 'settings.yaml': '---\ntag: a\nevents: 5\n---\n' });
+    await mockBackend(context, { 'settings.yaml': '---\ntag: a\nevents: 5\n---\nmore: 1\n' });
     await page.goto('/note/settings.yaml');
     await expect(page.locator('.cm-content')).toContainText('events: 5');
     // Longer than the editor waits before it checks.
     await page.waitForTimeout(1000);
     await expect(page.locator('.cm-lintRange')).toHaveCount(0);
+
+    // Nor is it said to hold no mistakes, as nothing looked for any.
+    const panel = await openMetadata(page);
+    await expect(panel.locator('.metadata-content')).toContainText('"events": 5');
+    await expect(panel.locator('.v-expansion-panel-title .text-success')).toHaveCount(0);
+});
+
+test('says beside a file that is no note that its YAML does not read', async ({ context, page }) => {
+    await mockBackend(context, { 'settings.yaml': '---\ntag: [a\n---\nmore: 1\n' });
+    await page.goto('/note/settings.yaml');
+    const panel = await openMetadata(page);
+    await expect(panel).toContainText('Flow sequence in block collection must be');
+    await expect(panel.locator('.v-expansion-panel-title .text-error')).toBeVisible();
+});
+
+test('says beside the note that its frontmatter is never closed', async ({ context, page }) => {
+    await mockBackend(context, { 'open.md': '---\ntags: [work]\n\n# Open\n' });
+    await page.goto('/note/open.md');
+    await openMetadata(page);
+    await expect(page.locator('.problems li')).toHaveText(['Line 1: The frontmatter has no --- line to end it, so nothing reads it.']);
 });
 
 // The editor's text up to the cursor, which is where what is offered goes.
