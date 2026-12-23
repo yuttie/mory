@@ -59,6 +59,12 @@ describe('insertionOf', () => {
             .toBe('---\nevents:\n  A:\n    start: 2026-12-01\n  |New|:\n    start: 2027-01-01\n\n\ntags: [a]\n---\n');
     });
 
+    it('leaves the end of the line before it as it is, where two spaces break a line of Markdown', () => {
+        const event = '---\nevents:\n  A:\n    start: 2026-12-01\n    note: |\n      one  \n      two  \n';
+        expect(inserted(`${event}---\n`, ['events'], EVENT)).toBe(`${event}  |New|:\n    start: 2027-01-01\n---\n`);
+        expect(inserted('---\nevents:  \n---\n', ['events'], EVENT)).toBe('---\nevents:  \n  |New|:\n    start: 2027-01-01\n---\n');
+    });
+
     it('is refused where it would not be read as asked, saying why', () => {
         expect(inserted('---\ntags: [a\n---\n', ['events'], EVENT)).toBe('The frontmatter has a mistake in it that has to be fixed first.');
         expect(inserted('---\nwords\n---\n', ['events'], EVENT)).toBe('The frontmatter is not a mapping.');
