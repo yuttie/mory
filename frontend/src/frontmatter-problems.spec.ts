@@ -186,6 +186,20 @@ describe('frontmatterProblems', () => {
         expect(marked(event('time: 10:00'))).toEqual(['5 ? [time] time is no key mory reads here.']);
     });
 
+    it('looks again only at what bears on it', () => {
+        const text = '---\ntags: 5\n---\n\n# A\n';
+        const first = frontmatterProblems(text, note, present);
+        expect(frontmatterProblems(`${text}More.`, note, { ...present, now: '2026-12-23 14:20:35' })).toBe(first);
+        expect(frontmatterProblems(text.replace('5', '[a]'), note, present)).toEqual([]);
+        expect(frontmatterProblems(text, note, present)).toEqual(first);
+        // As the categories arrive, and as the day turns.
+        const meeting = `---\n${event('category: meeting')}\n---\n`;
+        expect(frontmatterProblems(meeting, note, present)).toEqual([]);
+        expect(frontmatterProblems(meeting, { ...note, categories: new Map() }, present)).toHaveLength(1);
+        const yearly = `---\n${event('repeat: { freq: yearly }', 'exclusions: [2028-06-01]')}\n---\n`;
+        expect(frontmatterProblems(yearly, note, present)).not.toBe(frontmatterProblems(yearly, note, { ...present, today: '2027-12-23' }));
+    });
+
     it('reads through an alias, and survives one that names nothing', () => {
         expect(marked('events:\n  A: &a\n    start: soon\n  B: *a')[0]).toBe('4 ! [soon] Invalid start "soon" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00');
         expect(marked('events: *none')).toEqual(['2 ! [*none] Unresolved alias (the anchor must be set before the alias): none']);
