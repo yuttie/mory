@@ -108,6 +108,11 @@ export function shapesAt(path: MetadataPath, metadata: unknown): MetadataShape[]
     return shapes;
 }
 
+/// The shapes an item of a list of this shape may take.
+export function itemShapes({ schema }: MetadataShape): MetadataShape[] {
+    return schema.items === undefined ? [] : expand(schema.items, undefined);
+}
+
 /// The value at `path` in `metadata`, or `undefined` where there is none.
 export function valueAt(path: MetadataPath, metadata: unknown): unknown {
     return path.reduce<unknown>(childOf, metadata);

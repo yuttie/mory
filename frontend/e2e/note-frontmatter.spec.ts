@@ -211,3 +211,103 @@ test('offers nothing where a text has no frontmatter to write', async ({ context
     await page.waitForTimeout(300);
     await expect(offers(page)).toHaveCount(0);
 });
+
+const syntax = (page: Page): Locator => page.locator('.frontmatter-syntax');
+
+async function openSyntax(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'Show metadata and contents' }).click();
+    await page.getByRole('button', { name: 'Frontmatter syntax' }).click();
+    await expect(syntax(page)).toBeVisible();
+    // The sidebar slides in over a moment, and the editor is as wide as it leaves.
+    await expect.poll(() => page.locator('.sidebar').evaluate((sidebar) => sidebar.getAnimations({ subtree: true }).length)).toBe(0);
+}
+
+test('shows how to write the place the cursor is at, and any other looked up there', async ({ context, page }) => {
+    // Room for all of the note's lines, so that a click on one scrolls none.
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await mockBackend(context, { 'weekly.md': NOTE }, { zone: 'Asia/Tokyo' });
+    await openEditor(page, 'weekly.md');
+    await openSyntax(page);
+    const place = page.getByRole('navigation', { name: 'Place in the frontmatter' });
+    await expect(place).toHaveText('Frontmatter');
+
+    await page.locator('.cm-line').filter({ hasText: 'start:' }).click();
+    await expect(place).toHaveText('Frontmatter › events › Weekly');
+    await expect(page.getByRole('region', { name: 'At the cursor' })).toContainText('A rule repeats from here.');
+
+    await syntax(page).getByRole('button', { name: 'repeat' }).click();
+    await expect(place).toHaveText('Frontmatter › events › Weekly › repeat');
+    await expect(syntax(page).locator('dt').first()).toContainText('freq required');
+    await place.getByRole('button', { name: 'Frontmatter' }).click();
+    await expect(syntax(page).locator('dt')).toHaveText(['tags', 'events ›']);
+
+    // The cursor is followed again once it goes elsewhere.
+    await page.locator('.cm-line').filter({ hasText: 'tags:' }).click();
+    await expect(page.getByRole('region', { name: 'At the cursor' })).toContainText('What the note is about');
+});
+
+for (const binding of ['default', 'vim']) {
+    test(`puts an example in the note, to be typed over, with ${binding} key bindings`, async ({ context, page }) => {
+        await useBinding(context, binding);
+        await mockBackend(context, { 'a.md': '# A\n' }, { zone: 'Asia/Tokyo' });
+        await page.clock.install({ time: new Date('2026-12-23T05:20:00Z') });
+        // From the viewer alone, which makes way for the editor.
+        await page.goto('/note/a.md');
+        await expect(page.getByRole('heading', { name: 'A', exact: true })).toBeVisible();
+        await openSyntax(page);
+        await page.getByRole('region', { name: 'Every week' }).getByRole('button', { name: 'Insert' }).click();
+        await expect(page.locator('.cm-content')).toBeFocused();
+        await expect(page.locator('.cm-content')).toContainText('New event:');
+        await page.keyboard.type('Standup');
+        await expect(page.locator('.cm-line')).toHaveText([
+            '---',
+            'events:',
+            '  Standup:',
+            '    start: 2026-12-23 15:00:00+09:00',
+            '    end: +1h',
+            '    repeat:',
+            '      freq: weekly',
+            '      byday: [wed]',
+            '---',
+            '',
+            '# A',
+            '',
+        ]);
+        // The cursor is at the event's name, whose rule is there already once it is in the event.
+        await page.locator('.cm-line').filter({ hasText: 'end:' }).click();
+        await expect(page.getByRole('region', { name: 'Every day' }).getByRole('button', { name: 'Insert' })).toBeDisabled();
+        await page.getByRole('region', { name: 'One occurrence left out' }).getByRole('button', { name: 'Insert' }).click();
+        await expect(page.locator('.cm-line').nth(9)).toHaveText('      - 2026-12-23 15:00:00+09:00');
+        await expect(page.locator('.cm-lintRange')).toHaveCount(0);
+    });
+}
+
+test('puts an example in the note in the simple editor', async ({ context, page }) => {
+    await context.addInitScript(() => {
+        window.localStorage.setItem('use-simple-editor', 'true');
+    });
+    await mockBackend(context, { 'a.md': '---\ntags: [work]\n---\n# A\n' });
+    await page.goto('/note/a.md');
+    await expect(page.getByRole('heading', { name: 'A', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Editor and viewer' }).click();
+    await openSyntax(page);
+    await expect(page.getByRole('region', { name: 'Tags' }).getByRole('button', { name: 'Insert' })).toBeDisabled();
+    await page.getByRole('region', { name: 'A whole day' }).getByRole('button', { name: 'Insert' }).click();
+    await page.keyboard.type('Holiday');
+    await expect(page.locator('textarea.simple-editor')).toHaveValue(/^---\ntags: \[work\]\nevents:\n {2}Holiday:\n {4}start: \d{4}-\d{2}-\d{2}\n---\n# A\n$/);
+    await expect(page.getByRole('region', { name: 'At the cursor' })).toHaveCount(0);
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('region', { name: 'At the cursor' })).toContainText('start');
+});
+
+test('gives way to the note on a phone once an example is put in', async ({ context, page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await mockBackend(context, { 'a.md': '# A\n' });
+    await page.goto('/note/a.md');
+    await expect(page.getByRole('heading', { name: 'A', exact: true })).toBeVisible();
+    await openSyntax(page);
+    await page.getByRole('region', { name: 'A whole day' }).getByRole('button', { name: 'Insert' }).click();
+    await expect(page.locator('.cm-content')).toBeVisible();
+    await expect(syntax(page)).not.toBeInViewport();
+    await expect(page.locator('.cm-content')).toContainText('New event:');
+});

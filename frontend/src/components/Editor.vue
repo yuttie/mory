@@ -48,6 +48,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
     (e: 'change', value: string): void;
     (e: 'scroll', lineNumber: number): void;
+    // Where the cursor is, as an offset, after a change of the text has been told of.
+    (e: 'cursor', offset: number): void;
 }>();
 
 // Non-reactive state
@@ -258,6 +260,9 @@ onMounted(async () => {
             if (update.docChanged) {
                 emit('change', update.state.doc.toString());
             }
+            if (update.docChanged || update.selectionSet) {
+                emit('cursor', update.state.selection.main.head);
+            }
         }),
         // Report scrolling from the DOM event rather than from the update
         // listener: CodeMirror only produces an update when a scroll moves its
@@ -455,8 +460,9 @@ function getSelectionRange(): { from: number, to: number } {
 
 // Replace an explicitly given range rather than the current selection, for
 // callers that captured a range before an await and must not act on wherever
-// the user has since moved the cursor.
-function replaceRange(from: number, to: number, newText: string) {
+// the user has since moved the cursor. Leaves the cursor after the new text, or
+// `select` selected.
+function replaceRange(from: number, to: number, newText: string, select?: { from: number, to: number }) {
     if (!editor) return;
 
     // The document may have been edited since the range was captured.
@@ -465,8 +471,28 @@ function replaceRange(from: number, to: number, newText: string) {
     const end = Math.min(Math.max(to, start), length);
     editor.dispatch({
         changes: { from: start, to: end, insert: newText },
-        selection: { anchor: start + newText.length }
+        selection: select ? { anchor: select.from, head: select.to } : { anchor: start + newText.length },
+        scrollIntoView: select !== undefined,
     });
+}
+
+// Take what is typed next in place of the selection. Vim's normal mode would run it as commands.
+async function typeOverSelection() {
+    editor?.focus();
+    if (keybinding.value !== 'vim') {
+        return;
+    }
+    const { Vim, getCM } = await import('@replit/codemirror-vim');
+    const cm = editor && getCM(editor);
+    if (!editor || !cm || cm.state.vim?.insertMode) {
+        return;
+    }
+    const { selection } = editor.state;
+    if (cm.state.vim?.visualMode) {
+        Vim.handleKey(cm, '<Esc>', 'user');
+    }
+    Vim.handleKey(cm, 'i', 'user');
+    editor.dispatch({ selection });
 }
 
 async function getLangExtension(lang: string): Promise<Extension | null> {
@@ -627,6 +653,7 @@ defineExpose({
     replaceSelection,
     getSelectionRange,
     replaceRange,
+    typeOverSelection,
     scrollTo,
 });
 </script>
