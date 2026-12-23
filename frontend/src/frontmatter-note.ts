@@ -7,6 +7,8 @@ export interface FrontmatterNote {
     path: string;
     /// The zone a time in it is read in, which is moried's.
     zone: string;
+    /// The tags in use, most used first.
+    tags: readonly string[];
     /// The categories an event may name; `undefined` until they are known, which checks none.
     categories: EventCategories | undefined;
     alarmDefaults: AlarmDefaults | undefined;

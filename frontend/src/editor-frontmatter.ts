@@ -1,10 +1,14 @@
 // What the editor adds for a note's frontmatter, as extensions of CodeMirror.
 
+import { type Completion, type CompletionContext, type CompletionResult, autocompletion, snippet, startCompletion } from '@codemirror/autocomplete';
+import { indentService } from '@codemirror/language';
 import { linter, setDiagnosticsEffect } from '@codemirror/lint';
 import { type Extension, RangeSetBuilder, StateEffect, StateField, type RangeSet, type Text } from '@codemirror/state';
 import { EditorView, GutterMarker, gutterLineClass } from '@codemirror/view';
 
+import { type FrontmatterOption, completionsAt } from '@/frontmatter-completion';
 import { type FrontmatterNote, takesFrontmatter } from '@/frontmatter-note';
+import { frontmatterSpan, isInFrontmatter } from '@/frontmatter-place';
 import { frontmatterProblems } from '@/frontmatter-problems';
 import { presentIn } from '@/present';
 
@@ -77,3 +81,49 @@ export function frontmatterMarks(noteOf: () => FrontmatterNote | undefined): Ext
         }),
     ];
 }
+
+/// Offers what may be written at the cursor, in the frontmatter alone: this takes the place of what
+/// the language itself would offer, which for Markdown is every HTML tag at each `<`.
+export function frontmatterCompletion(noteOf: () => FrontmatterNote | undefined): Extension {
+    const offered = ({ state, pos, explicit }: CompletionContext): CompletionResult | null => {
+        const note = noteOf();
+        if (note === undefined || !takesFrontmatter(note.path)) {
+            return null;
+        }
+        const found = completionsAt(state.doc.toString(), pos, explicit, note, presentIn(note.zone));
+        return found === null
+            ? null
+            : { from: found.from, to: found.to, options: found.options.map(completionOf), filter: found.narrows };
+    };
+    return [autocompletion({ override: [offered] }), indentUnderKey];
+}
+
+const COMPLETION_TYPES = { key: 'property', value: 'constant', example: 'text' } as const;
+
+function completionOf({ label, detail, info, kind, insert, goesOn }: FrontmatterOption, index: number): Completion {
+    // Without a field a snippet leaves the cursor in front of what it inserts.
+    const apply = snippet(insert.includes('${') ? insert : `${insert}\${}`);
+    return {
+        label,
+        detail,
+        info,
+        type: COMPLETION_TYPES[kind],
+        // In the order they are listed, which is the schema's, where what is typed prefers none.
+        sortText: String(index).padStart(4, '0'),
+        apply: (view, completion, from, to) => {
+            apply(view, completion, from, to);
+            if (goesOn) {
+                startCompletion(view);
+            }
+        },
+    };
+}
+
+// A line begun under a key that has no value yet is indented, as whatever goes there is.
+const indentUnderKey = indentService.of((context, pos) => {
+    if (context.simulatedBreak !== pos || !isInFrontmatter(frontmatterSpan(context.state.doc.toString()), pos)) {
+        return undefined;
+    }
+    const key = /^((?:[ ]|- )*)[^ #].*:[ ]*$/.exec(context.state.doc.lineAt(pos).text.slice(0, pos - context.state.doc.lineAt(pos).from));
+    return key === null ? undefined : key[1].length + context.unit;
+});

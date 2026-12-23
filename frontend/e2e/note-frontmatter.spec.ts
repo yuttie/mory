@@ -1,5 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
-import { mockBackend } from './backend';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { mockBackend, uuid } from './backend';
+
+// The occurrences of a rule are offered on the reader's clock.
+test.use({ timezoneId: 'Asia/Tokyo' });
 
 const CALENDARS = `categories:
   meeting:
@@ -25,6 +28,19 @@ async function openEditor(page: Page, path: string): Promise<void> {
     await expect(page.getByRole('progressbar')).toBeHidden();
     await page.getByRole('button', { name: 'Editor and viewer' }).click();
     await expect(page.locator('.cm-content')).toBeVisible();
+}
+
+// The panes are still taking their places as an editor opens, and a line that moves between the press
+// and the release makes a selection of the click, which Vim takes for its visual mode.
+async function clickLine(page: Page, index: number): Promise<void> {
+    await expect(async () => {
+        await page.locator('.cm-line').nth(index).click();
+        const cursor = await page.locator('.cm-content').evaluate((content) => {
+            const { state } = (content as unknown as { cmTile: { root: { view: { state: { doc: { lineAt(at: number): { number: number } }, selection: { main: { head: number, empty: boolean } } } } } } }).cmTile.root.view;
+            return state.selection.main.empty ? state.doc.lineAt(state.selection.main.head).number - 1 : null;
+        });
+        expect(cursor).toBe(index);
+    }).toPass();
 }
 
 test('marks a mistake in the frontmatter where it is, and says it beside the note', async ({ context, page }) => {
@@ -62,4 +78,136 @@ test('marks nothing in a file that is no note', async ({ context, page }) => {
     // Longer than the editor waits before it checks.
     await page.waitForTimeout(1000);
     await expect(page.locator('.cm-lintRange')).toHaveCount(0);
+});
+
+// The editor's text up to the cursor, which is where what is offered goes.
+function beforeCursor(page: Page): Promise<string> {
+    return page.locator('.cm-content').evaluate((content) => {
+        const { state } = (content as unknown as { cmTile: { root: { view: { state: { doc: { sliceString(from: number, to: number): string }, selection: { main: { head: number } } } } } } }).cmTile.root.view;
+        return state.doc.sliceString(0, state.selection.main.head);
+    });
+}
+
+const offers = (page: Page): Locator => page.locator('.cm-tooltip-autocomplete li .cm-completionLabel');
+
+async function pressOnOffers(page: Page, key: string): Promise<void> {
+    // CodeMirror gives the list no key for a moment after it comes up, so as not to catch one typed.
+    await page.waitForTimeout(100);
+    await page.keyboard.press(key);
+}
+
+async function take(page: Page, label: string): Promise<void> {
+    await expect(page.locator('.cm-tooltip-autocomplete li[aria-selected] .cm-completionLabel')).toHaveText(label);
+    await pressOnOffers(page, 'Enter');
+}
+
+async function useBinding(context: BrowserContext, binding: string): Promise<void> {
+    await context.addInitScript((value) => {
+        window.localStorage.setItem('editor-keybinding', JSON.stringify(value));
+    }, binding);
+}
+
+for (const binding of ['default', 'vim', 'emacs']) {
+    test(`writes an event from what is offered, with ${binding} key bindings`, async ({ context, page }) => {
+        await useBinding(context, binding);
+        await mockBackend(context, { 'a.md': '---\ntags: [work]\n\n---\n\n# A\n', '.mory/calendars.yaml': CALENDARS }, { zone: 'Asia/Tokyo' });
+        await page.clock.install({ time: new Date('2026-12-23T05:20:00Z') });
+        await openEditor(page, 'a.md');
+        await clickLine(page, 2);
+        if (binding === 'vim') {
+            // Loaded once the editor is made, and until then `i` is a letter like any other.
+            await expect(page.locator('.cm-scroller')).toHaveClass(/cm-vimMode/);
+            await page.keyboard.press('i');
+        }
+
+        await page.keyboard.type('ev');
+        await take(page, 'events');
+        await expect(offers(page)).toHaveText(['An event at a time', 'A whole day', 'Several days', 'Every week', 'A few dates, listed']);
+        await take(page, 'An event at a time');
+        await page.keyboard.type('Standup');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await page.keyboard.type('+30m');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('cat');
+        await take(page, 'category');
+        await expect(offers(page)).toHaveText(['meeting', 'holiday']);
+        await take(page, 'meeting');
+        await page.keyboard.press('Enter');
+        // Made for the event's own start, a Wednesday.
+        await page.keyboard.type('every other');
+        await take(page, 'repeat every other week on Wednesday');
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Backspace');
+        await page.keyboard.type('exc');
+        await take(page, 'exclusions');
+        // The rule's own occurrences.
+        await expect(offers(page).nth(1)).toHaveText('2027-01-06 15:00:00+09:00');
+        await pressOnOffers(page, 'ArrowDown');
+        await take(page, '2027-01-06 15:00:00+09:00');
+        expect(await beforeCursor(page)).toBe(`---
+tags: [work]
+events:
+  Standup:
+    start: 2026-12-23 15:00:00+09:00
+    end: +30m
+    category: meeting
+    repeat:
+      freq: weekly
+      interval: 2
+      byday: [wed]
+    exclusions:
+      - 2027-01-06 15:00:00+09:00`);
+    });
+}
+
+test('offers the tags in use, most used first, and none in the text of the note', async ({ context, page }) => {
+    await mockBackend(context, {
+        'a.md': '---\ntags:\n  - \n---\n\n# A\n\n',
+        'b.md': '---\ntags: [work, home]\n---\n# B\n',
+        'c.md': '---\ntags: [work, 2026 plans]\n---\n# C\n',
+    });
+    await openEditor(page, 'a.md');
+    await clickLine(page, 2);
+    await page.keyboard.press('End');
+    await page.keyboard.press('Control+Space');
+    await expect(offers(page)).toHaveText(['work', 'home', '2026 plans']);
+    await page.keyboard.press('Escape');
+    await expect(offers(page)).toHaveCount(0);
+
+    await page.locator('.cm-line').last().click();
+    for (const typed of ['<', 'di', '\ntags: ', '\n- wo', '\nevents']) {
+        await page.keyboard.type(typed);
+        // Longer than a list takes to come up.
+        await page.waitForTimeout(300);
+        await expect(offers(page)).toHaveCount(0);
+    }
+    await page.keyboard.press('Control+Space');
+    await page.waitForTimeout(300);
+    await expect(offers(page)).toHaveCount(0);
+});
+
+test('leaves Vim\'s insert mode at the first Escape, with something offered or not', async ({ context, page }) => {
+    await useBinding(context, 'vim');
+    await mockBackend(context, { 'a.md': '---\n\n---\n' });
+    await openEditor(page, 'a.md');
+    await clickLine(page, 1);
+    await expect(page.locator('.cm-scroller')).toHaveClass(/cm-vimMode/);
+    await page.keyboard.press('i');
+    await page.keyboard.type('ta');
+    await expect(offers(page)).toHaveText(['tags']);
+    await page.keyboard.press('Escape');
+    await expect(offers(page)).toHaveCount(0);
+    await page.keyboard.press('x');
+    await expect(page.locator('.cm-line').nth(1)).toHaveText('t');
+});
+
+test('offers nothing where a text has no frontmatter to write', async ({ context, page }) => {
+    await mockBackend(context, { [`.tasks/${uuid(1)}.md`]: '---\ntask:\n  status:\n    kind: todo\n---\n# T\n\nText\n' });
+    await page.goto(`/tasks-next/_/descendants/status?task=${uuid(1)}`);
+    await page.locator('.cm-line').last().click();
+    await page.keyboard.type('<div');
+    await page.keyboard.press('Control+Space');
+    await page.waitForTimeout(300);
+    await expect(offers(page)).toHaveCount(0);
 });
