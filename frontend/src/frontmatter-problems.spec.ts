@@ -111,6 +111,11 @@ describe('frontmatterProblems', () => {
         expect(marked('events:\n  A:\n    instances: [{ end: 11:00 }]')).toEqual(["4 ! [end] instances: must have required property 'start'"]);
     });
 
+    it('marks tags where search leaves them out', () => {
+        expect(marked('tags: [a]', { path: '.mory/a.md' })).toEqual(['2 ? [tags] Its tags are in the tag tree and moried\'s tools, but text and semantic search leave .mory/ out.']);
+        expect(marked('tags: []', { path: '.mory/a.md' })).toEqual([]);
+    });
+
     it('marks what the calendar says of a rule beside what the schema says, unless it is the same', () => {
         const rule = (...lines: string[]) => marked(event('repeat:', ...lines.map((line) => `  ${line}`))).map((line) => line.slice(0, 74));
         expect(rule('freq: daily', 'wkst: noday', 'until: 2020-01-01')).toEqual([
