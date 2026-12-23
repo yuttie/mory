@@ -3,6 +3,7 @@
 
 import YAML from 'yaml';
 
+import { MORIED_SCALARS } from '@/frontmatter';
 import type { MetadataPath } from '@/metadata-shape';
 
 /// The span of a note's frontmatter between its fences, from the start of its first line. `to` is
@@ -65,6 +66,9 @@ export interface FrontmatterPlace {
     metadata: unknown;
 }
 
+// Whatever can be read of it, and that as moried reads it: `007` is text, a tag or an event's name.
+const LENIENTLY = { strict: false, uniqueKeys: false, ...MORIED_SCALARS };
+
 // Stands for the cursor in the text parsed: a character no note writes, of the kind that may be
 // anywhere in a plain scalar.
 const CURSOR = '\uE000';
@@ -115,7 +119,7 @@ function find(node: unknown, path: (string | number)[], keyEnd: number | null, f
 /// What frontmatter holds, as far as it reads; `null` where it does not.
 export function valuesOf(source: string): unknown {
     try {
-        return YAML.parseDocument(source, { strict: false, uniqueKeys: false }).toJS();
+        return YAML.parseDocument(source, LENIENTLY).toJS();
     }
     catch {
         // An alias that names nothing, or too many of them.
@@ -157,7 +161,7 @@ export function placeAt(text: string, offset: number): FrontmatterPlace | null {
     }
     const cursor = offset - span.from;
     const source = text.slice(span.from, offset) + CURSOR + text.slice(offset, span.to);
-    const document = YAML.parseDocument(source, { strict: false, uniqueKeys: false });
+    const document = YAML.parseDocument(source, LENIENTLY);
     const found = find(document.contents, [], null, false);
     const range = found?.scalar.range;
     if (found === null || !range) {

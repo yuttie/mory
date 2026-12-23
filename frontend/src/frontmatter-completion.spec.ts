@@ -166,6 +166,14 @@ describe('completionsAt, values', () => {
         expect(complete(inEvent('    category: |\n'), false, { ...context, categories: undefined })).toBeNull();
     });
 
+    it('takes a tag the note has for what moried takes it for', () => {
+        const numeric = { ...context, tags: ['007', '0b101'] };
+        const offered = (tags: string) => complete(`---\ntags: [${tags}, |]\n---\n`, false, numeric)!.options.map(({ insert }) => insert);
+        // Text as it stands, and the number 5 without its quotes.
+        expect(offered('007')).toEqual(['\'0b101\'']);
+        expect(offered('0b101')).toEqual(['007', '\'0b101\'']);
+    });
+
     it('offers the tags in use that the note does not have, quoted where they would read as something else', () => {
         expect(complete('---\ntags:\n  - work\n  - |\n---\n')!.options.map(({ insert }) => insert)).toEqual(['\'a: b\'', '\'2026\'', '日記']);
         expect(complete('---\ntags: [|]\n---\n')!.options.map(({ insert }) => insert)).toEqual(['work', '\'a: b\'', '\'2026\'', '日記']);

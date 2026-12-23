@@ -2,7 +2,7 @@
 
 import YAML from 'yaml';
 
-import { columnOf } from '@/frontmatter';
+import { MORIED_SCALARS, columnOf } from '@/frontmatter';
 import { frontmatterSpan } from '@/frontmatter-place';
 
 /// A change that puts an example in a note, and what of it to select, for its reader to type over.
@@ -44,7 +44,7 @@ export function insertionOf(text: string, path: readonly string[], body: string,
 }
 
 function placeFor(source: string, path: readonly string[], body: string, unit: string): { at: number; column: number; missing: readonly string[] } | { refusal: string } {
-    const document = YAML.parseDocument(source);
+    const document = YAML.parseDocument(source, MORIED_SCALARS);
     if (document.errors.length > 0) {
         return { refusal: 'The frontmatter has a mistake in it that has to be fixed first.' };
     }
