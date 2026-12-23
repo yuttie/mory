@@ -771,6 +771,10 @@ const lockScroll = useConfigValue('lock-scroll', false);
 const taskAssessment = ref<TaskAssessmentResponse | null>(null);
 const assessmentLoading = ref(false);
 let assessmentTimeout: number | null = null;
+// Counts the assessments asked for and the tasks opened, for one overtaken to be dropped: it is of
+// another task, or of this one as it no longer reads. Nothing is lost with it, as each task is
+// assessed again when it is opened.
+let latestAssessment = 0;
 const assessmentMaxHeight = ref<number>();
 // The room Vuetify keeps clear of each edge of the window, given to the assessment's menu here
 // because its cap counts it too.
@@ -1031,6 +1035,7 @@ function getNewTaskTitle(): string {
 
 function resetFromTask(t?: Task | undefined | null): void {
     // Clear task assessment when switching tasks
+    latestAssessment += 1;
     taskAssessment.value = null;
     assessmentLoading.value = false;
     if (assessmentTimeout) {
@@ -1333,8 +1338,10 @@ function statusEqual(a: Status, b: Status): boolean {
 
 // Task assessment functions
 async function performTaskAssessment(title: string) {
+    const asked = ++latestAssessment;
     if (!title || title.length < 3) {
         taskAssessment.value = null;
+        assessmentLoading.value = false;
         return;
     }
 
@@ -1352,13 +1359,22 @@ async function performTaskAssessment(title: string) {
             note: form.note,
         };
         const instructions = await assessmentPrompt.current();
+        if (asked !== latestAssessment) {
+            return;
+        }
         const response = await assessTask(taskForAssessment, ancestorTitles.value, instructions);
-        taskAssessment.value = response;
+        if (asked === latestAssessment) {
+            taskAssessment.value = response;
+        }
     } catch (error) {
         console.warn('Failed to assess task:', error);
-        taskAssessment.value = null;
+        if (asked === latestAssessment) {
+            taskAssessment.value = null;
+        }
     } finally {
-        assessmentLoading.value = false;
+        if (asked === latestAssessment) {
+            assessmentLoading.value = false;
+        }
     }
 }
 
