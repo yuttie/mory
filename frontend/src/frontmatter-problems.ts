@@ -9,10 +9,12 @@ import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@
 import { MORIED_SCALARS, sameValue } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { frontmatterSpan } from '@/frontmatter-place';
-import { LEGACY_TASK_KEYS, eventErrorMessage, isUnusableStart, metadataProblems, unreadTaskValues } from '@/metadata-problems';
+import { WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { type MetadataPath, isMapping, shapesAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
 import { readDatetime } from '@/recurrence';
+import { readStatus } from '@/task';
+import { taskUuidOf } from '@/task-forest';
 
 export interface FrontmatterProblem {
     /// Its span in the note's text.
@@ -85,9 +87,8 @@ export function frontmatterProblems(
         add('error', (error as Error).message, unnamed ?? [0, source.split('\n', 1)[0].length]);
         return finished(text, found);
     }
-    if (metadata === null || metadata === undefined) {
-        return [];
-    }
+    // With nothing in it, it says nothing wrong, but a task's says no status either.
+    metadata ??= {};
     if (!isMapping(metadata)) {
         add('error', 'The frontmatter must be a mapping: a key, a colon and its value on each line.', [0, source.trimEnd().length]);
         return finished(text, found);
@@ -105,11 +106,20 @@ export function frontmatterProblems(
     }
     nextCheck();
     if (isMapping(metadata.task)) {
-        for (const key of LEGACY_TASK_KEYS.filter((legacy) => Object.hasOwn(metadata.task as object, legacy))) {
-            add('warning', `${key} is what the older task model stored.`, at.keyAt(['task', key]));
+        for (const key of legacyTaskKeys(metadata.task)) {
+            add('warning', `${key === 'importance' ? 'importance as a number' : key} is what the older task model stored.`, at.keyAt(['task', key]));
         }
         for (const { key, message } of unreadTaskValues(metadata.task)) {
             add('error', message, at.valueAt(['task', key]));
+        }
+    }
+    else {
+        // A note in the task tree is a task by its path alone. The schema asks for no `task:` in any
+        // note, and one that is no mapping it has refused.
+        const status = note.path.endsWith('.md') && taskUuidOf(note.path) !== null ? readStatus(metadata) : {};
+        if ('missing' in status) {
+            const fence: [number, number] = [-span.from, 3 - span.from];
+            add('warning', `${status.missing} ${WITHOUT_STATUS}`, Object.hasOwn(metadata, 'task') ? at.keyAt(['task']) : fence);
         }
     }
     const entry = { path: note.path, size: 0, mime_type: 'text/markdown', metadata, title: 'this task', time: '' } as ListEntry2;

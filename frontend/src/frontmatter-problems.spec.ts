@@ -143,6 +143,18 @@ describe('frontmatterProblems', () => {
             '9 ! [-400d] Invalid alarms "-400d" of "this task"',
         ]);
         expect(of('progress: 30')).toEqual(['5 ? [progress] progress is what the older task model stored.']);
+        expect(of('importance: 3')).toEqual(['5 ? [importance] importance as a number is what the older task model stored.']);
+        expect(of('importance: urgent')).toEqual(['5 ! [urgent] importance: must be one of low, medium, high']);
+    });
+
+    // A task by its path, which no reader finds a status in.
+    it('marks a note in the task tree that holds no task', () => {
+        const said = 'Has no task: block. The task tree draws it as Backlog; list_tasks gives it no status.';
+        expect(marked('tags: [a]', task)).toEqual([`1 ? [---] ${said}`]);
+        expect(marked('', task)).toEqual([`1 ? [---] ${said}`]);
+        expect(marked('tags: [a]\ntask:', task)).toEqual([`3 ? [task] ${said}`]);
+        expect(marked('task: todo', task)).toEqual(['2 ! [todo] task: must be object']);
+        expect(marked('tags: [a]', { path: '.tasks/notes.md' })).toEqual([]);
     });
 
     // Each met in real notes, where nothing said so.

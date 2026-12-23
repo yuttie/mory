@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { helpFor, metadataOf, scopeAt } from '@/frontmatter-help';
 import { insertionOf } from '@/frontmatter-insertion';
 import { frontmatterProblems } from '@/frontmatter-problems';
+import { WITHOUT_STATUS } from '@/metadata-problems';
 
 const present = { zone: 'Asia/Tokyo', today: '2026-12-23', now: '2026-12-23 14:20:05' };
 const TASK = '.tasks/00000001-0000-4000-8000-000000000000.md';
@@ -138,7 +139,10 @@ describe('helpFor', () => {
             }
             const written = text.slice(0, found.at) + found.insert + text.slice(found.at);
             expect(() => YAML.parse(written.split('---\n')[1])).not.toThrow();
-            return frontmatterProblems(written, { path }, present).map(({ message }) => `${title}: ${message}`);
+            return frontmatterProblems(written, { path }, present)
+                // Said of a note in the task tree until its task is in it, whatever else is.
+                .filter(({ message }) => title === 'A task' || !message.endsWith(WITHOUT_STATUS))
+                .map(({ message }) => `${title}: ${message}`);
         });
         expect(examples.length).toBeGreaterThan(2);
         expect(results).toEqual([]);
