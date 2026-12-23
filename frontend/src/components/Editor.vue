@@ -495,7 +495,7 @@ async function getKeybindingExtension(keybinding: string): Promise<Extension | n
         return vim();
     }
     else if (keybinding === 'emacs') {
-        const { emacs } = await import('@replit/codemirror-emacs');
+        const { emacs } = await import('@/editor-emacs');
         return emacs();
     }
     // 'sublime' and 'vscode' keybindings are not available in CodeMirror 6
