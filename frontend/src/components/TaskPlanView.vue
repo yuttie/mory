@@ -608,6 +608,7 @@ import { usePlansStore } from '@/stores/plans';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { useZoneStore } from '@/stores/zone';
 import { HIDDEN_CALENDARS_STORAGE_KEY, HIDDEN_CATEGORIES_STORAGE_KEY, useCalendarsStore } from '@/stores/calendars';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { useLocalStorage } from '@/composables/localStorage';
 import { LENT_FIELDS, usePlanCandidates } from '@/composables/planCandidates';
 
@@ -653,6 +654,10 @@ const nowMinutes = computed(() => present.value.hour() * 60 + present.value.minu
 const cursor = ref(dayjs().format('YYYY-MM-DD'));
 const busy = ref(false);
 const error = ref('');
+function showError(message: string): void {
+    error.value = message;
+}
+const { tellFailure } = useFailureNotice(showError);
 const draggedFrom = ref<string | null>(null);
 const logDate = ref<string | null>(null);
 const logTask = ref<string | null>(null);
@@ -942,7 +947,7 @@ function onContextMenu(event: MouseEvent): void {
 function onClone(event: { clone: HTMLElement }): void {
     event.clone.classList.add('vacated');
 }
-async function run(operation: () => Promise<void>): Promise<void> {
+async function run(operation: () => Promise<void>, tell = tellFailure): Promise<void> {
     if (busy.value) {
         return;
     }
@@ -952,7 +957,7 @@ async function run(operation: () => Promise<void>): Promise<void> {
         await operation();
     }
     catch (failure) {
-        error.value = failure instanceof Error ? failure.message : String(failure);
+        tell(failure instanceof Error ? failure.message : String(failure));
     }
     finally {
         busy.value = false;
@@ -1033,6 +1038,9 @@ async function collect(): Promise<void> {
 // alike, since a task in the backlog is no candidate and would vanish as it is added.
 const added = ref('');
 const addError = ref('');
+const { tellFailure: tellAddFailure } = useFailureNotice((message) => {
+    addError.value = message;
+});
 const adding = ref(false);
 async function add(): Promise<void> {
     const line = added.value.replace(/\s*\n\s*/g, ' ').trim();
@@ -1055,7 +1063,7 @@ async function add(): Promise<void> {
         added.value = '';
     }
     catch (failure) {
-        addError.value = failure instanceof Error ? failure.message : String(failure);
+        tellAddFailure(failure instanceof Error ? failure.message : String(failure));
     }
     finally {
         adding.value = false;
@@ -1064,7 +1072,7 @@ async function add(): Promise<void> {
 
 // Read when the months shown change, not at every step, as the Schedule view reads them.
 const shownMonths = computed(() => [...new Set(dates.value.map((date) => date.slice(0, 7)))]);
-watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value)); }, { immediate: true });
+watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value), showError); }, { immediate: true });
 watch([eventWindow, () => calendars.subscriptionRevision], ([window]) => {
     calendars.load(window.from, window.to).catch((failure) => {
         // A calendar that fails is reported per calendar in the response; this is the request

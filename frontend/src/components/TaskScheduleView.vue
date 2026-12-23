@@ -276,6 +276,7 @@ import { useTasksStore } from '@/stores/tasks';
 import { usePlansStore } from '@/stores/plans';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { statusGround } from '@/status-color';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { LENT_FIELDS, usePlanCandidates } from '@/composables/planCandidates';
 
 const props = defineProps<{
@@ -292,6 +293,10 @@ const week = ref(dayjs().startOf('day'));
 const dates = computed(() => Array.from({ length: 7 }, (_, index) => week.value.add(index, 'day').format('YYYY-MM-DD')));
 const busy = ref(false);
 const error = ref('');
+function showError(message: string): void {
+    error.value = message;
+}
+const { tellFailure } = useFailureNotice(showError);
 const draggedFrom = ref<string | null>(null);
 const logDate = ref<string | null>(null);
 const logTask = ref<string | null>(null);
@@ -325,7 +330,7 @@ function onContextMenu(event: MouseEvent): void {
 function onClone(event: { clone: HTMLElement }): void {
     event.clone.classList.add('vacated');
 }
-async function run(operation: () => Promise<void>): Promise<void> {
+async function run(operation: () => Promise<void>, tell = tellFailure): Promise<void> {
     if (busy.value) {
         return;
     }
@@ -335,7 +340,7 @@ async function run(operation: () => Promise<void>): Promise<void> {
         await operation();
     }
     catch (failure) {
-        error.value = String(failure);
+        tell(String(failure));
     }
     finally {
         busy.value = false;
@@ -386,7 +391,7 @@ async function collect(): Promise<void> {
 // round trip, so a day at a time it would drop the next click on nearly every step, and the store
 // already reads each month it holds again at every commit.
 const shownMonths = computed(() => [...new Set(dates.value.map((date) => date.slice(0, 7)))]);
-watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value)); }, { immediate: true });
+watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value), showError); }, { immediate: true });
 onMounted(() => { void plans.loadAll().catch((failure) => { error.value = String(failure); }); });
 </script>
 
