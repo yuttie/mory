@@ -111,6 +111,24 @@ describe('frontmatterProblems', () => {
         expect(marked('events:\n  A:\n    instances: [{ end: 11:00 }]')).toEqual(["4 ! [end] instances: must have required property 'start'"]);
     });
 
+    it('marks what the calendar says of a rule beside what the schema says, unless it is the same', () => {
+        const rule = (...lines: string[]) => marked(event('repeat:', ...lines.map((line) => `  ${line}`))).map((line) => line.slice(0, 74));
+        expect(rule('freq: daily', 'wkst: noday', 'until: 2020-01-01')).toEqual([
+            '5 ! [repeat] The rule of "A": until "2020-01-01" is before start "2026-12-',
+            '7 ! [noday] wkst: must be one of sun, mon, tue, wed, thu, fri, sat',
+        ]);
+        expect(rule('freq: daily', 'until: 2020-01-01', 'count: 3')).toEqual([
+            '5 ! [repeat] repeat: must not have both until and count',
+            '5 ! [repeat] The rule of "A": until "2020-01-01" is before start "2026-12-',
+        ]);
+        // One mistake, in the words of the schema alone.
+        expect(rule('freq: daily', 'interval: 0')).toEqual(['7 ! [0] interval: must be >= 1']);
+        expect(rule('freq: daily', 'until:')).toEqual(['7 ! [until] until: must be string']);
+        expect(rule('freq: daily', 'until: 2027-01-01', 'count: 3')).toEqual(['5 ! [repeat] repeat: must not have both until and count']);
+        expect(rule('freq: often', 'until: 2020-01-01')).toEqual(['6 ! [often] freq: must be one of daily, weekly, monthly, yearly']);
+        expect(rule('until: 2020-01-01')).toEqual(["5 ! [repeat] repeat: must have required property 'freq'"]);
+    });
+
     // As a list is typed, its next item is empty for a while.
     it('marks an empty item of a list at its dash', () => {
         expect(marked('created_at: 2026-10-04 14:05:12+09:00\ntags:\n  - a\n  -')).toEqual(['5 ! [-] tags: must be string']);

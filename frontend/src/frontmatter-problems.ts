@@ -58,10 +58,11 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
         check += 1;
     };
     const marked = new Map<string, { check: number; messages: Set<string> }>();
-    const add = (severity: FrontmatterProblem['severity'], message: string, [from, to]: [number, number]) => {
+    // `isAnother` is of a mistake known to be other than what an earlier check said there.
+    const add = (severity: FrontmatterProblem['severity'], message: string, [from, to]: [number, number], isAnother = false) => {
         const place = `${from}-${to}`;
         const mark = marked.get(place) ?? { check, messages: new Set() };
-        if (mark.check === check && !mark.messages.has(message)) {
+        if ((mark.check === check || isAnother) && !mark.messages.has(message)) {
             marked.set(place, mark);
             mark.messages.add(message);
             found.push({ from: span.from + from, to: span.from + to, severity, message });
@@ -118,11 +119,12 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
     }
 
     const at = new Places(document, source);
-    const refusedRules = new Set<string>();
+    // The keys of each rule that the schema refuses something of.
+    const refusedRules = new Map<string, Set<string>>();
     for (const { at: pointer, key, message } of metadataProblems(metadata)) {
         const path = pointer.split('/').slice(1).map((step) => step.replace(/~1/g, '/').replace(/~0/g, '~'));
         if (path[0] === 'events' && path[2] === 'repeat') {
-            refusedRules.add(path[1]);
+            refusedRules.set(path[1], (refusedRules.get(path[1]) ?? new Set()).add(path[3] ?? key ?? ''));
         }
         const name = at.nameOf(path);
         add('error', name === undefined ? message : `${name}: ${message}`, key === undefined ? at.valueAt(path) : at.keyAt([...path, key]));
@@ -152,6 +154,20 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
         ...eventsFromEntries([entry], days, note).errors.map((error) => ({ error, isTask: false })),
         ...taskDatesFromEntries([entry], days, note).errors.map((error) => ({ error, isTask: true })),
     ];
+    // Whether the calendar says as much of a rule without the keys the schema refuses, and so of a
+    // mistake of its own. A rule without its `freq` is none to ask about.
+    const saysWithout = (refused: ReadonlySet<string>, name: string, said: unknown): boolean => {
+        const event = isMapping(metadata) && isMapping(metadata.events) ? metadata.events[name] : undefined;
+        if (!isMapping(event) || !isMapping(event.repeat) || !Object.hasOwn(event.repeat, 'freq') || refused.has('freq')) {
+            return false;
+        }
+        const { repeat } = event;
+        // Of `until` and `count`, which may not stand together, either alone would do.
+        const isBoundedTwice = Object.hasOwn(repeat, 'until') && Object.hasOwn(repeat, 'count');
+        const rest = Object.fromEntries(Object.entries(repeat).filter(([key]) => !refused.has(key) && !(isBoundedTwice && key === 'count')));
+        const without = { ...entry, metadata: { events: { [name]: { start: event.start, repeat: rest } } } } as unknown as ListEntry2;
+        return eventsFromEntries([without], days).errors.some(([property, value]) => property === 'repeat' && value === said);
+    };
     nextCheck();
     // A series meets one mistake again at each of its occurrences, and every place that holds it is
     // marked the first time.
@@ -163,10 +179,11 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
         }
         met.add(refusal);
         const isStart = isUnusableStart(property, value);
-        // Said already, in the schema's words: what is missing, and a rule it refuses a part of. It has
+        // Said already, in the schema's words: what is missing, and what it refuses of a rule. It has
         // nothing to say of a list with no occurrence in it.
         const isEmpty = value === undefined && !isTask && listsNothing(metadata.events, name);
-        if ((value === undefined && !isEmpty) || (property === 'repeat' && !isStart && refusedRules.has(name))) {
+        const refused = property === 'repeat' && !isStart ? refusedRules.get(name) : undefined;
+        if ((value === undefined && !isEmpty) || (refused !== undefined && !saysWithout(refused, name, value))) {
             continue;
         }
         let places: [number, number][];
@@ -185,7 +202,7 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
         for (const place of places) {
             add('error', isUnmet
                 ? `The rule of "${name}" has no occurrence at "${value}"`
-                : eventErrorMessage(property, value, name) + hintFor(isStart ? 'start' : property, value, note), place);
+                : eventErrorMessage(property, value, name) + hintFor(isStart ? 'start' : property, value, note), place, refused !== undefined);
         }
     }
     nextCheck();
