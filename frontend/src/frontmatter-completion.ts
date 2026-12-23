@@ -327,6 +327,10 @@ function spelt(value: unknown, { quote, flow }: FrontmatterPlace): string {
         document.contents.flow = true;
     }
     const written = document.toString({ lineWidth: 0, singleQuote: true, flowCollectionPadding: false }).trimEnd();
+    if (written.includes('\n')) {
+        // As `---` is, in a block, which a comment further on the line would become part of.
+        return JSON.stringify(value);
+    }
     return flow ? written.slice(1, -1) : written;
 }
 
