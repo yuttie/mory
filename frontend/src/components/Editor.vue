@@ -1,6 +1,10 @@
 <template>
     <div class="editor">
-        <div ref="editorEl"></div>
+        <!-- Focusable until the editor is made in it, to hold the focus asked for meanwhile. -->
+        <div
+            ref="editorEl"
+            tabindex="-1"
+        ></div>
     </div>
 </template>
 
@@ -39,8 +43,6 @@ let disposed = false;
 let themeRevision = 0;
 let keybindingRevision = 0;
 let lastKnownScrollTop = 0;
-// Where the focus was as it was asked for, while what the editor is made of was still loading.
-let focusAskedFrom: Element | null = null;
 
 // `scrollTo()` applies its scroll asynchronously over one or more measure
 // cycles, and a scroll that moves nothing never produces an event at all, so a
@@ -276,10 +278,11 @@ onMounted(async () => {
     applyFont();
     applyTheme();
     applyKeybinding();
-    // Not from a field or a dialog the reader has gone to since.
-    if (focusAskedFrom !== null && [focusAskedFrom, document.body].includes(document.activeElement ?? document.body)) {
+    // Asked for while this loaded, and not gone elsewhere since.
+    if (document.activeElement === editorEl.value) {
         editor.focus();
     }
+    editorEl.value.removeAttribute('tabindex');
 });
 
 onBeforeUnmount(() => {
@@ -296,15 +299,15 @@ function focus() {
         editor.focus();
     }
     else {
-        focusAskedFrom = document.activeElement ?? document.body;
+        // Moved at once, to where the editor will be, rather than remembered: whatever takes the
+        // focus from an editor then takes it from there, and whatever leaves it to one does so too,
+        // as a menu closing does, which gives it back to the item that opened it from anywhere else.
+        editorEl.value?.focus({ preventScroll: true });
     }
 }
 
 function blur() {
-    focusAskedFrom = null;
-    if (editor?.contentDOM) {
-        editor.contentDOM.blur();
-    }
+    (editor?.contentDOM ?? editorEl.value)?.blur();
 }
 
 function resize() {
@@ -578,6 +581,7 @@ defineExpose({
         // scroll sideways instead of CodeMirror, taking the line numbers along
         // and leaving a cursor at the end of a long line out of sight.
         min-width: 0;
+        outline: none;
     }
 
     :deep(.cm-editor) {
