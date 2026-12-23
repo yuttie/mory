@@ -237,11 +237,11 @@
                     "$ref": "#/definitions/event-text"
                 },
                 "name": {
-                    "description": "What it is called, in place of its key.",
+                    "description": "What it is called, in place of its key. Only a start without a rule takes it: an occurrence of a rule or a list has the key, or a name of its own.",
                     "$ref": "#/definitions/event-text"
                 },
                 "finished": {
-                    "description": "Whether it is over and done with. A finished event does not ring.",
+                    "description": "Whether it is over and done with. A finished event does not ring. Only a start without a rule takes it: each occurrence of a rule or a list has its own.",
                     "type": "boolean"
                 },
                 "exclusions": {
