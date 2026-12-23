@@ -86,21 +86,28 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
     let metadata: unknown;
     try {
         metadata = document.toJS();
+        // Refuses a value with no end, which no check below would come to the end of either.
+        JSON.stringify(metadata);
     }
     catch (error) {
-        // An alias that names nothing, the first of them, which is not said where. Too many of them are
-        // at no one place.
-        let unnamed: [number, number] | undefined;
+        // An alias that names nothing, or what it is inside of: the first of them, which is not said
+        // where. Too many of them are at no one place.
+        let { message } = error as Error;
+        let place: [number, number] = [0, source.split('\n', 1)[0].length];
         YAML.visit(document, {
-            Alias(_key, alias) {
-                if (alias.range && alias.resolve(document) === undefined) {
-                    unnamed = [alias.range[0], alias.range[1]];
-                    return YAML.visit.BREAK;
+            Alias(_key, alias, above) {
+                const named = alias.resolve(document);
+                if (!alias.range || (named !== undefined && !above.includes(named))) {
+                    return undefined;
                 }
-                return undefined;
+                place = [alias.range[0], alias.range[1]];
+                if (named !== undefined) {
+                    message = `*${alias.source} is inside what it names, so it has no end, and moried reads no frontmatter that holds one`;
+                }
+                return YAML.visit.BREAK;
             },
         });
-        add('error', (error as Error).message, unnamed ?? [0, source.split('\n', 1)[0].length]);
+        add('error', message, place);
         return finished(text, found);
     }
     // With nothing in it, it says nothing wrong, but a task's says no status either.
