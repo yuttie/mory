@@ -144,14 +144,19 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
     nextCheck();
     for (const { error: [property, value, name], isTask } of refusals) {
         const isStart = isUnusableStart(property, value);
-        // Said already, in the schema's words: what is missing, and a rule it refuses a part of.
-        if (value === undefined || (property === 'repeat' && !isStart && refusedRules.has(name))) {
+        // Said already, in the schema's words: what is missing, and a rule it refuses a part of. It has
+        // nothing to say of a list with no occurrence in it.
+        const isEmpty = value === undefined && !isTask && listsNothing(metadata.events, name);
+        if ((value === undefined && !isEmpty) || (property === 'repeat' && !isStart && refusedRules.has(name))) {
             continue;
         }
         let places: [number, number][];
         if (isTask) {
             // Of an alarm it is not said which of the two dates it is for.
             places = property === 'alarms' ? at.holding(['task', 'alarms'], ['due_by', 'deadline'], value) : [at.valueAt(['task', property])];
+        }
+        else if (isEmpty) {
+            places = [at.keyAt(['events', name])];
         }
         else {
             places = isStart ? [at.valueAt(['events', name, 'start'])] : at.holding(['events', name], [property], value);
@@ -169,6 +174,13 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
         add('warning', message, at.keyAt(path));
     }
     return finished(text, found);
+}
+
+// Whether an event gives its occurrences in a list alone, and the list is empty.
+function listsNothing(events: unknown, name: string): boolean {
+    const event = isMapping(events) ? events[name] : undefined;
+    const lists = isMapping(event) ? [event.instances, event.times].filter((list) => list !== undefined) : [];
+    return lists.length > 0 && lists.every((list) => Array.isArray(list) && list.length === 0);
 }
 
 // Where the text is not YAML. A mistake is often at a single letter, or at none, which would mark next
