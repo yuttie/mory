@@ -7,16 +7,13 @@
 
 import type { AlarmDefaults } from '@/alarms';
 import type { ImageSearchReport, ListEntry2 } from '@/api';
-import { eventsFromEntries, isCalendarReadable, taskDatesFromEntries, toWallClock } from '@/events';
+import { eventsFromEntries, taskDatesFromEntries } from '@/events';
 import type { EventCategories, EventError, EventWindow } from '@/events';
-import { estimateMinutes } from '@/estimate';
-import { LEGACY_TASK_KEYS, describeValue, metadataProblems } from '@/metadata-problems';
+import { LEGACY_TASK_KEYS, eventErrorMessage, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { planMonthOf } from '@/plans';
-import { readDatetime } from '@/recurrence';
 import { tagsOf } from '@/tags';
 import { isTaskPath, taskDirectoryOf, taskUuidOf } from '@/task-forest';
 import { readStatus } from '@/task';
-import { taskInstant } from '@/urgency';
 
 export type HealthSeverity = 'error' | 'warning';
 
@@ -190,10 +187,7 @@ export function eventChecks(
     // A bad `end` on a series is met once per occurrence, and is one mistake to fix.
     const seen = new Set<string>();
     for (const [property, value, eventName, path] of errors) {
-        // A rule's error is a sentence of its own rather than the value at fault.
-        const message = property === 'repeat'
-            ? `The rule of "${eventName}": ${describeValue(value)}`
-            : `Invalid ${property} "${describeValue(value)}" of "${eventName}"`;
+        const message = eventErrorMessage(property, value, eventName);
         const key = `${path}\0${message}`;
         if (seen.has(key)) {
             continue;
@@ -208,28 +202,6 @@ export function eventChecks(
         check.problems.push({ severity: 'error', message, path });
     }
     return checks;
-}
-
-// The dates a task's urgency is worked out from, which `taskInstant` must read.
-const TASK_DATE_KEYS = ['due_by', 'deadline', 'available_from'];
-
-// Who reads a task date in the years 0 to 99 as one in the 1900s, which urgency reads as written:
-// `Date` takes a year below 100 so, and `dayjs` reads through it. The task editor's date field reads
-// any such value so, its offset set aside; the calendar and moried's alarms (`make_date`) one
-// without an offset, as they read a due_by or deadline at all, and one with its offset as written.
-// `null` for a date in a later year.
-function centuryMisreadBy(key: string, value: string): string | null {
-    const text = value.trim();
-    const year = Number(text.slice(0, 4));
-    if (!(year < 100)) {
-        return null;
-    }
-    const offset = text.length > 10 && /(?:Z|[+-][0-9]{2}:[0-9]{2})$/i.test(text);
-    const calendar = (key === 'due_by' || key === 'deadline')
-        && readDatetime(value) !== null && isCalendarReadable(toWallClock(value));
-    const asWritten = calendar && offset ? 'urgency, the calendar and moried\'s alarms read it so' : 'urgency reads it so';
-    const misread = calendar && !offset ? 'the calendar, moried\'s alarms and the task editor read it' : 'the task editor reads it';
-    return `${key} "${value}" is in the year ${year}: ${asWritten}, while ${misread} as ${1900 + year}.`;
 }
 
 /// Files under `.tasks/` the task tree leaves out or places other than where they are, and tasks
@@ -327,26 +299,8 @@ export function taskChecks(entries: readonly ListEntry2[]): HealthCheck[] {
             if (keys.length > 0) {
                 legacy.push({ severity: 'warning', message: `Holds ${keys.join(', ')}.`, path: entry.path });
             }
-            for (const key of TASK_DATE_KEYS) {
-                const value = record[key];
-                // Whether a value is read does not depend on the zone, only the instant it names.
-                if (value === undefined || value === null) {
-                    continue;
-                }
-                if (taskInstant(value, 'UTC') === undefined) {
-                    unreadDates.push({ severity: 'error', message: `${key} "${describeValue(value)}" is not read.`, path: entry.path });
-                    continue;
-                }
-                // `taskInstant` reads only text.
-                const misread = centuryMisreadBy(key, value as string);
-                if (misread !== null) {
-                    unreadDates.push({ severity: 'error', message: misread, path: entry.path });
-                }
-            }
-            // The schema's pattern takes any number of digits, where the readers stop at what
-            // JavaScript holds exactly, so only the reader itself finds every one it refuses.
-            if (record.estimate !== undefined && record.estimate !== null && estimateMinutes(record.estimate) === undefined) {
-                unreadEstimates.push({ severity: 'error', message: `estimate "${describeValue(record.estimate)}" is not read.`, path: entry.path });
+            for (const { message, isEstimate } of unreadTaskValues(record)) {
+                (isEstimate ? unreadEstimates : unreadDates).push({ severity: 'error', message, path: entry.path });
             }
         }
     }

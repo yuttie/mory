@@ -6,7 +6,11 @@
 import Ajv from 'ajv';
 import type { DefinedError } from 'ajv';
 
+import { estimateMinutes } from '@/estimate';
+import { isCalendarReadable, toWallClock } from '@/events';
 import metadataSchema from '@/metadata-schema.json';
+import { readDatetime } from '@/recurrence';
+import { taskInstant } from '@/urgency';
 
 /// One mistake.
 export interface MetadataProblem {
@@ -174,4 +178,61 @@ export function metadataProblems(metadata: unknown): MetadataProblem[] {
         errors = errors.filter((error) => !isAtOrUnder(error.instancePath, '/task/status'));
     }
     return [...readableErrors(errors, [...legacy, ...(status ?? [])]), ...(status ?? [])];
+}
+
+/// What the calendar says of an event it refuses something of, `property` and `value` as an
+/// `EventError` gives them. A rule's error is a sentence of its own rather than the value at fault.
+export function eventErrorMessage(property: string, value: unknown, eventName: string): string {
+    return property === 'repeat'
+        ? `The rule of "${eventName}": ${describeValue(value)}`
+        : `Invalid ${property} "${describeValue(value)}" of "${eventName}"`;
+}
+
+// The dates a task's urgency is worked out from, which `taskInstant` must read.
+const TASK_DATE_KEYS = ['due_by', 'deadline', 'available_from'];
+
+// Who reads a task date in the years 0 to 99 as one in the 1900s, which urgency reads as written:
+// `Date` takes a year below 100 so, and `dayjs` reads through it. The task editor's date field reads
+// any such value so, its offset set aside; the calendar and moried's alarms (`make_date`) one
+// without an offset, as they read a due_by or deadline at all, and one with its offset as written.
+// `null` for a date in a later year.
+function centuryMisreadBy(key: string, value: string): string | null {
+    const text = value.trim();
+    const year = Number(text.slice(0, 4));
+    if (!(year < 100)) {
+        return null;
+    }
+    const offset = text.length > 10 && /(?:Z|[+-][0-9]{2}:[0-9]{2})$/i.test(text);
+    const calendar = (key === 'due_by' || key === 'deadline')
+        && readDatetime(value) !== null && isCalendarReadable(toWallClock(value));
+    const asWritten = calendar && offset ? 'urgency, the calendar and moried\'s alarms read it so' : 'urgency reads it so';
+    const misread = calendar && !offset ? 'the calendar, moried\'s alarms and the task editor read it' : 'the task editor reads it';
+    return `${key} "${value}" is in the year ${year}: ${asWritten}, while ${misread} as ${1900 + year}.`;
+}
+
+/// A task's dates and estimate that some reader of them does not take, or takes for another.
+export function unreadTaskValues(task: Readonly<Record<string, unknown>>): { key: string; message: string; isEstimate: boolean }[] {
+    const unread: { key: string; message: string; isEstimate: boolean }[] = [];
+    for (const key of TASK_DATE_KEYS) {
+        const value = task[key];
+        // Whether a value is read does not depend on the zone, only the instant it names.
+        if (value === undefined || value === null) {
+            continue;
+        }
+        if (taskInstant(value, 'UTC') === undefined) {
+            unread.push({ key, message: `${key} "${describeValue(value)}" is not read.`, isEstimate: false });
+            continue;
+        }
+        // `taskInstant` reads only text.
+        const misread = centuryMisreadBy(key, value as string);
+        if (misread !== null) {
+            unread.push({ key, message: misread, isEstimate: false });
+        }
+    }
+    // The schema's pattern takes any number of digits, where the readers stop at what JavaScript
+    // holds exactly, so only the reader itself finds every one it refuses.
+    if (task.estimate !== undefined && task.estimate !== null && estimateMinutes(task.estimate) === undefined) {
+        unread.push({ key: 'estimate', message: `estimate "${describeValue(task.estimate)}" is not read.`, isEstimate: true });
+    }
+    return unread;
 }
