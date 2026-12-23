@@ -9,7 +9,7 @@ import type { AlarmDefaults } from '@/alarms';
 import type { ImageSearchReport, ListEntry2 } from '@/api';
 import { eventsFromEntries, taskDatesFromEntries } from '@/events';
 import type { EventCategories, EventError, EventWindow } from '@/events';
-import { LEGACY_TASK_KEYS, eventErrorMessage, metadataProblems, unreadTaskValues } from '@/metadata-problems';
+import { LEGACY_TASK_KEYS, eventErrorMessage, isUnusableStart, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { planMonthOf } from '@/plans';
 import { tagsOf } from '@/tags';
 import { isTaskPath, taskDirectoryOf, taskUuidOf } from '@/task-forest';
@@ -195,8 +195,7 @@ export function eventChecks(
         seen.add(key);
         // A property no check names yet is still a problem the calendar met, and lands with the
         // times rather than nowhere.
-        // A series whose start cannot be read fails in the rule, but the start is what to fix.
-        const check = property === 'repeat' && typeof value === 'string' && value.startsWith('Unusable start')
+        const check = isUnusableStart(property, value)
             ? checks[0]
             : checkOf.get(property) ?? checks[0];
         check.problems.push({ severity: 'error', message, path });
