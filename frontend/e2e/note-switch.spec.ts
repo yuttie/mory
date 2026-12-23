@@ -198,3 +198,59 @@ test('saves nothing at the address gone back to from a login a save asked for', 
     await page.waitForTimeout(300);
     expect(repository.writes).toEqual([]);
 });
+
+// Coming back to the window compares the note shown with what is upstream, and a click on an event
+// alarm does both at once: it brings the window up and moves to the alarm's note.
+async function comeBack(page: Page): Promise<void> {
+    await page.evaluate(() => window.dispatchEvent(new FocusEvent('focus')));
+}
+
+// As it stands, since what is said of a comparison goes away by itself in a second.
+async function comparisonsTold(page: Page): Promise<string[]> {
+    await page.waitForTimeout(300);
+    return page.locator('.v-snackbar').allInnerTexts();
+}
+
+test('says nothing of the note moved to from a comparison of the one before', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    // Changed elsewhere since.
+    await page.route(`${API_URL}v2/files/plan.md`, (route) => route.fulfill({ body: '# Plan B\n', contentType: 'text/plain' }));
+    const release = await hold(page, 'v2/files/plan.md');
+    await comeBack(page);
+    await open(page, 'Other');
+    const compared = page.waitForResponse(/v2\/files\/plan\.md$/);
+    release();
+    await compared;
+    expect(await comparisonsTold(page)).toEqual([]);
+
+    // One of the note moved to is still told.
+    await comeBack(page);
+    expect(await comparisonsTold(page)).toEqual(['This is the latest version.']);
+});
+
+test('compares a note being read with nothing of the one before', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    // The read that shows the note, let through only after any made to compare it.
+    let asked = 0;
+    let release = (): void => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/files/other.md`, async (route) => {
+        asked += 1;
+        if (asked === 1) {
+            await released;
+        }
+        await route.fallback();
+    });
+    await push(page, '/note/other.md');
+    await expect.poll(() => asked).toBe(1);
+    await comeBack(page);
+    expect(await comparisonsTold(page)).toEqual([]);
+    release();
+    await expect(page).toHaveTitle(/^Other /);
+});

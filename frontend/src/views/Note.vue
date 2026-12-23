@@ -935,16 +935,24 @@ function updatePageTitle() {
     document.title = `${title.value} | ${import.meta.env.VITE_APP_NAME}`;
 }
 
-// How the note upstream compares with the one this text was read as, and its version there.
-function checkUpstreamState(): Promise<'same' | 'different' | 'deleted'> {
+// How the note upstream compares with the one this text was read as, and its version there, or
+// `null` where the view has gone on to another note meanwhile, whose text this one's says nothing of.
+function checkUpstreamState(): Promise<'same' | 'different' | 'deleted' | null> {
     const path = notePath.value;
+    const read = latestRead;
     return files.readVersion(path, noteHasUpstream.value ? baseVersion : undefined)
         .then(({ content, etag }) => {
+            if (read !== latestRead) {
+                return null;
+            }
             upstreamVersion = etag;
             // Not sent again when it is still the version read.
             return content === null || content === initialText.value ? 'same' : 'different';
         })
         .catch(error => {
+            if (read !== latestRead) {
+                return null;
+            }
             if (error.response?.status === 404) {
                 upstreamVersion = 'absent';
                 return 'deleted';
@@ -1174,9 +1182,14 @@ function focusOrBlurEditor() {
 }
 
 function notifyUpstreamState(e: FocusEvent) {
+    // A note being read has no text here yet to compare, as when a click on an event alarm brings
+    // the window up and moves to the alarm's note at once. What the read finds is the latest.
+    if (isLoading.value) {
+        return;
+    }
     checkUpstreamState()
         .then(state => {
-            if (noteHasUpstream.value || state === 'different') {
+            if (state !== null && (noteHasUpstream.value || state === 'different')) {
                 upstreamState.value = state;
                 showUpstreamState.value = true;
             }
@@ -1400,7 +1413,7 @@ function save(expected: string | undefined): void {
             // there was none -- or read without one. Nothing was written, and whether to write over
             // it is the reader's to say, knowing which.
             const state = await checkUpstreamState();
-            if (read !== latestRead) {
+            if (state === null) {
                 return;
             }
             if (upstreamVersion === undefined) {
