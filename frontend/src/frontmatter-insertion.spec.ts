@@ -72,6 +72,12 @@ describe('insertionOf', () => {
                 .toBe('events is not written on lines of its own, so nothing can be added under it.');
         }
     });
+
+    it('is refused in a block that nothing ends, which is no frontmatter yet', () => {
+        for (const open of ['---\ntags: [a]\n\n# A\n', '---\n\n# A\n', '---\n']) {
+            expect(inserted(open, ['events'], EVENT), open).toBe('The frontmatter has no --- line to end it.');
+        }
+    });
 });
 
 describe('plainText', () => {
