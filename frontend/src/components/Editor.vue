@@ -39,6 +39,8 @@ let disposed = false;
 let themeRevision = 0;
 let keybindingRevision = 0;
 let lastKnownScrollTop = 0;
+// Where the focus was as it was asked for, while what the editor is made of was still loading.
+let focusAskedFrom: Element | null = null;
 
 // `scrollTo()` applies its scroll asynchronously over one or more measure
 // cycles, and a scroll that moves nothing never produces an event at all, so a
@@ -274,6 +276,10 @@ onMounted(async () => {
     applyFont();
     applyTheme();
     applyKeybinding();
+    // Not from a field or a dialog the reader has gone to since.
+    if (focusAskedFrom !== null && [focusAskedFrom, document.body].includes(document.activeElement ?? document.body)) {
+        editor.focus();
+    }
 });
 
 onBeforeUnmount(() => {
@@ -286,10 +292,16 @@ onBeforeUnmount(() => {
 
 // Methods
 function focus() {
-    editor?.focus();
+    if (editor) {
+        editor.focus();
+    }
+    else {
+        focusAskedFrom = document.activeElement ?? document.body;
+    }
 }
 
 function blur() {
+    focusAskedFrom = null;
     if (editor?.contentDOM) {
         editor.contentDOM.blur();
     }
