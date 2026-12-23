@@ -99,6 +99,15 @@ describe('frontmatterProblems', () => {
         expect(marked(event('repeat:', '  freq: weekly', 'overrides:', '  - at: 2026-12-31', '    name: b'))).toEqual(['8 ! [2026-12-31] The rule of "A" has no occurrence at "2026-12-31"']);
     });
 
+    it('marks an event whose list has no occurrence in it', () => {
+        expect(marked('events:\n  A:\n    instances: []')).toEqual([
+            '3 ! [A] Invalid start "(missing)" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00',
+        ]);
+        expect(marked(event('instances: []'))).toEqual([]);
+        // Of one with an item that says no start, the schema has said so.
+        expect(marked('events:\n  A:\n    instances: [{ end: 11:00 }]')).toEqual(["4 ! [end] instances: must have required property 'start'"]);
+    });
+
     // As a list is typed, its next item is empty for a while.
     it('marks an empty item of a list at its dash', () => {
         expect(marked('created_at: 2026-10-04 14:05:12+09:00\ntags:\n  - a\n  -')).toEqual(['5 ! [-] tags: must be string']);
