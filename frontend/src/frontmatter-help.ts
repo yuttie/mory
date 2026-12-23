@@ -1,10 +1,8 @@
 // What the panel beside a note says of its frontmatter: how to write what the cursor is at, the keys
 // that may stand there, and examples to put in.
 
-import YAML from 'yaml';
-
 import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrenceExamples, ruleExamples } from '@/frontmatter-examples';
-import { frontmatterSpan, placeAt } from '@/frontmatter-place';
+import { frontmatterSpan, placeAt, valuesOf } from '@/frontmatter-place';
 import { type MetadataPath, type MetadataShape, isKeyed, isMapping, itemShapes, keysOf, shapesAt, valueAt } from '@/metadata-shape';
 import type { Present } from '@/present';
 import { isTaskPath } from '@/task-forest';
@@ -37,16 +35,7 @@ const SOME_EVENT = '…';
 /// What a note's frontmatter holds, as far as it reads.
 export function metadataOf(text: string): unknown {
     const span = frontmatterSpan(text);
-    if (span === null) {
-        return null;
-    }
-    try {
-        return YAML.parseDocument(text.slice(span.from, span.to), { strict: false, uniqueKeys: false }).toJS();
-    }
-    catch {
-        // An alias that names nothing, or too many of them.
-        return null;
-    }
+    return span === null ? null : valuesOf(text.slice(span.from, span.to));
 }
 
 /// The mapping the cursor is in, which is what its reader is helped with, and the key of it the

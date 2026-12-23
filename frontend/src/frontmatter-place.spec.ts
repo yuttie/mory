@@ -93,10 +93,19 @@ describe('placeAt', () => {
         expect(at('---\nevents:\n  A:\n    st|\n---\n')).toMatchObject({ hasColon: false });
     });
 
+    it('holds the key on the line below one being typed', () => {
+        const event = { start: '2026-12-24', end: '+1h' };
+        for (const typed of ['|', 're|', 're|\n', 're|\n    # Later']) {
+            expect(at(`---\nevents:\n  A:\n    ${typed}\n    start: 2026-12-24\n    end: +1h\n---\n`)!.metadata, typed).toEqual({ events: { A: event } });
+        }
+        expect(at('---\nev|\n"tags": [a]\n---\n')!.metadata).toEqual({ tags: ['a'] });
+        expect(at('---\nevents:\n  A|\n  2026:\n    start: 2026-12-24\n---\n')!.metadata).toEqual({ events: { 2026: { start: '2026-12-24' } } });
+    });
+
     it('holds what the frontmatter says, the text at the cursor aside', () => {
         expect(at('---\ntags: [a]\nevents:\n  A:\n    start: 2026-12-24\n    co|\n---\n')!.metadata)
             .toEqual({ tags: ['a'], events: { A: { start: '2026-12-24' } } });
         expect(at('---\ntask:\n  status:\n    kind: to|do\n---\n')!.metadata)
-            .toEqual({ task: { status: { kind: undefined } } });
+            .toEqual({ task: { status: { kind: null } } });
     });
 });
