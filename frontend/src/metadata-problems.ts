@@ -198,6 +198,12 @@ export function eventErrorMessage(property: string, value: unknown, eventName: s
         : `Invalid ${property} "${describeValue(value)}" of "${eventName}"`;
 }
 
+/// Whether an error is of a series whose start cannot be read: it is met in the rule, but the start is
+/// what to fix.
+export function isUnusableStart(property: string, value: unknown): boolean {
+    return property === 'repeat' && typeof value === 'string' && value.startsWith('Unusable start');
+}
+
 // The dates a task's urgency is worked out from, which `taskInstant` must read.
 const TASK_DATE_KEYS = ['due_by', 'deadline', 'available_from'];
 

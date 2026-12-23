@@ -94,6 +94,20 @@ describe('frontmatterProblems', () => {
         expect(marked(event('repeat:', '  freq: weekly', 'overrides:', '  - at: 2026-12-31', '    name: b'))).toEqual(['8 ! [2026-12-31] The rule of "A" has no occurrence at "2026-12-31"']);
     });
 
+    it('marks the start a rule cannot be read from, not the rule', () => {
+        expect(marked('events:\n  A:\n    start: tomorrow\n    end: +1h\n    repeat:\n      freq: daily')).toEqual([
+            '4 ! [tomorrow] The rule of "A": Unusable start "tomorrow". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00',
+        ]);
+    });
+
+    it('marks a value that is a mapping or an alias where the event holds it, and once', () => {
+        expect(marked('events:\n  A:\n    start: { at: 5 }')).toEqual(['4 ! [start] start: must be string']);
+        expect(marked(event('alarms: { at: -5m }'))).toEqual(['5 ! [alarms] alarms: must be string or array']);
+        expect(marked('when: &when never\nevents:\n  A:\n    start: *when')).toEqual([
+            '5 ! [*when] Invalid start "never" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00',
+        ]);
+    });
+
     it('marks each listed occurrence at fault, and not those beside it', () => {
         expect(marked('events:\n  A:\n    instances:\n      - start: 2026-12-24\n      - start: 2026/13/45\n      - start: 2026-12-26')).toEqual([
             '6 ! [2026/13/45] Invalid start "2026/13/45" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00',
@@ -106,6 +120,11 @@ describe('frontmatterProblems', () => {
         expect(of('deadline: 2026-12-24 10:00:00.5+09:00')).toEqual(['5 ! [2026-12-24 10:00:00.5+09:00] Invalid deadline "2026-12-24 10:00:00.5+09:00" of "this task". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00']);
         expect(of('available_from: soon')).toEqual(['5 ! [soon] available_from "soon" is not read.']);
         expect(of('estimate: 99999999999999999999h')).toEqual(['5 ! [99999999999999999999h] estimate "99999999999999999999h" is not read.']);
+        // What the schema refuses of an alarm is said there alone, and what only its reader refuses too.
+        expect(of('due_by: 2026-12-24', 'deadline: 2026-12-25', 'alarms:', '  due_by: [10m]', '  deadline: -400d')).toEqual([
+            '8 ! [10m] due_by: is not in the form it should be, such as -10m or -1h: "10m"',
+            '9 ! [-400d] Invalid alarms "-400d" of "this task"',
+        ]);
         expect(of('progress: 30')).toEqual(['5 ? [progress] progress is what the older task model stored.']);
     });
 

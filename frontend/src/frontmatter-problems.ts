@@ -9,7 +9,7 @@ import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@
 import { MORIED_SCALARS, sameValue } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { frontmatterSpan } from '@/frontmatter-place';
-import { LEGACY_TASK_KEYS, eventErrorMessage, metadataProblems, unreadTaskValues } from '@/metadata-problems';
+import { LEGACY_TASK_KEYS, eventErrorMessage, isUnusableStart, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { type MetadataPath, isMapping, shapesAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
 import { parseWallClock } from '@/recurrence';
@@ -84,7 +84,7 @@ export function frontmatterProblems(
         return finished(text, found);
     }
 
-    const at = new Places(document.contents, source);
+    const at = new Places(document, source);
     const refusedRules = new Set<string>();
     for (const { at: pointer, key, message } of metadataProblems(metadata)) {
         const path = pointer.split('/').slice(1).map((step) => step.replace(/~1/g, '/').replace(/~0/g, '~'));
@@ -107,24 +107,30 @@ export function frontmatterProblems(
     // The span of days the health page checks a series over.
     const days = { from: daysAfter(present.today, -365), to: daysAfter(present.today, 365) };
     const refusals = [
-        ...eventsFromEntries([entry], days, note).errors.map((error) => ({ error, under: ['events', error[2]] })),
-        ...taskDatesFromEntries([entry], days, note).errors.map((error) => ({ error, under: ['task'] })),
+        ...eventsFromEntries([entry], days, note).errors.map((error) => ({ error, isTask: false })),
+        ...taskDatesFromEntries([entry], days, note).errors.map((error) => ({ error, isTask: true })),
     ];
     nextCheck();
-    for (const { error: [property, value, name], under } of refusals) {
+    for (const { error: [property, value, name], isTask } of refusals) {
+        const isStart = isUnusableStart(property, value);
         // Said already, in the schema's words: what is missing, and a rule it refuses a part of.
-        if (value === undefined || (property === 'repeat' && refusedRules.has(name))) {
+        if (value === undefined || (property === 'repeat' && !isStart && refusedRules.has(name))) {
             continue;
         }
-        if ((property === 'exclusions' || property === 'at') && parseWallClock(value) !== null) {
-            // Written as it should be, and naming nothing.
-            for (const place of at.holding(under, property, value)) {
-                add('error', `The rule of "${name}" has no occurrence at "${value}"`, place);
-            }
-            continue;
+        let places: [number, number][];
+        if (isTask) {
+            // Of an alarm it is not said which of the two dates it is for.
+            places = property === 'alarms' ? at.holding(['task', 'alarms'], ['due_by', 'deadline'], value) : [at.valueAt(['task', property])];
         }
-        for (const place of at.holding(under, property, value)) {
-            add('error', eventErrorMessage(property, value, name) + hintFor(property, value, note), place);
+        else {
+            places = isStart ? [at.valueAt(['events', name, 'start'])] : at.holding(['events', name], [property], value);
+        }
+        // Written as it should be, and naming nothing.
+        const isUnmet = (property === 'exclusions' || property === 'at') && parseWallClock(value) !== null;
+        for (const place of places) {
+            add('error', isUnmet
+                ? `The rule of "${name}" has no occurrence at "${value}"`
+                : eventErrorMessage(property, value, name) + hintFor(isStart ? 'start' : property, value, note), place);
         }
     }
     nextCheck();
@@ -153,12 +159,12 @@ function hintFor(property: string, value: unknown, { categories }: { categories?
 
 // Where the keys and values of a document are written, as spans of its source.
 class Places {
-    constructor(private readonly root: unknown, private readonly source: string) {}
+    constructor(private readonly document: YAML.Document, private readonly source: string) {}
 
     private pairAt(path: readonly string[]): { key: unknown; value: unknown } {
-        let found: { key: unknown; value: unknown } = { key: null, value: this.root };
+        let found: { key: unknown; value: unknown } = { key: null, value: this.document.contents };
         for (const step of path) {
-            const node = resolved(found.value, this.root);
+            const node = YAML.isAlias(found.value) ? found.value.resolve(this.document) : found.value;
             if (YAML.isMap(node)) {
                 const pair = node.items.find(({ key }) => String(YAML.isScalar(key) ? key.value : key) === step);
                 if (pair === undefined) {
@@ -181,7 +187,7 @@ class Places {
     // The nearest key or value of its own a pair has: a value in full where it is one text, as a
     // whole mapping or list would mark every line of it.
     private span({ key, value }: { key: unknown; value: unknown }, isKey = false): [number, number] {
-        for (const node of isKey ? [key, value] : [YAML.isScalar(value) ? value : null, key, value]) {
+        for (const node of isKey ? [key, value] : [YAML.isScalar(value) || YAML.isAlias(value) ? value : null, key, value]) {
             const range = YAML.isNode(node) ? node.range : null;
             if (range && range[1] > range[0]) {
                 // Its first line, of a text of several.
@@ -202,21 +208,25 @@ class Places {
         return this.span(this.pairAt(path));
     }
 
-    /// Each place under `path` where `property` holds `value`, alone or in a list; the key `path`
-    /// ends with where there is none, as for a start that is missing.
-    holding(path: readonly string[], property: string, value: unknown): [number, number][] {
+    /// Each place under `path` where one of `properties` holds `value`, alone or in a list; the key
+    /// `path` ends with where there is none, as for a value inherited through an alias.
+    holding(path: readonly string[], properties: readonly string[], value: unknown): [number, number][] {
         const found: [number, number][] = [];
         const root = this.pairAt(path);
+        const holds = (node: unknown) => sameValue(YAML.isNode(node) ? node.toJS(this.document) : node, value);
         const visit = (node: unknown): void => {
             if (YAML.isMap(node)) {
                 for (const pair of node.items) {
-                    if (YAML.isScalar(pair.key) && pair.key.value === property) {
-                        const items = YAML.isSeq(pair.value) ? pair.value.items : [];
+                    if (YAML.isScalar(pair.key) && properties.includes(String(pair.key.value))) {
+                        const { key, value: held } = pair;
                         // What is said of a rule is a sentence, and about the whole of it.
-                        if (property === 'repeat' || (YAML.isScalar(pair.value) && sameValue(pair.value.value, value))) {
-                            found.push(this.span(pair, property === 'repeat'));
+                        const isRule = key.value === 'repeat';
+                        if (isRule || holds(held)) {
+                            found.push(this.span(pair, isRule));
                         }
-                        found.push(...items.filter((item) => YAML.isNode(item) && sameValue(item.toJSON(), value)).map((item) => this.span({ key: pair.key, value: item })));
+                        else if (YAML.isSeq(held)) {
+                            found.push(...held.items.filter(holds).map((item) => this.span({ key, value: item })));
+                        }
                     }
                     visit(pair.value);
                 }
@@ -228,21 +238,6 @@ class Places {
         visit(root.value);
         return found.length > 0 ? found : [this.span(root, true)];
     }
-}
-
-function resolved(node: unknown, root: unknown): unknown {
-    if (!YAML.isAlias(node)) {
-        return node;
-    }
-    let source: unknown;
-    YAML.visit(root as YAML.Node, {
-        Node(_key, one) {
-            if (!YAML.isAlias(one) && one.anchor === node.source) {
-                source = one;
-            }
-        },
-    });
-    return source;
 }
 
 // The keys of mappings the schema describes that it does not know, and leaves be: `categori`. At the
