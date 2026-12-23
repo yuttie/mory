@@ -288,6 +288,13 @@ describe('completionsAt, values', () => {
         expect(labels('---\ntask:\n  estimate: 2|\n---\n', false, task).slice(0, 2)).toEqual(['2h', '2m']);
     });
 
+    it('offers an event only where an event goes', () => {
+        expect(labels('---\nevents:\n  |\n---\n', true)).toContain('A whole day');
+        for (const list of ['exclusions', 'overrides', 'instances', 'repeat:\n      byday']) {
+            expect(labels(inEvent(`    ${list}:\n        |\n`), true), list).toEqual([]);
+        }
+    });
+
     it('writes over the text at the cursor and nothing after it', () => {
         const replaced = (written: string, label: string) => {
             const { from, to, options } = complete(written)!;
