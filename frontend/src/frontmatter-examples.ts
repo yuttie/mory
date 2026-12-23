@@ -8,7 +8,7 @@ import dayjs from 'dayjs';
 
 import type { EventRepeat } from '@/api';
 import { isMapping, valueAt, type MetadataPath } from '@/metadata-shape';
-import { type Present, daysAfter, nextHour } from '@/present';
+import { type Present, daysAfter, nextHour, presentIn } from '@/present';
 import { expandRule, parseWallClock } from '@/recurrence';
 import { withOffset } from '@/urgency';
 
@@ -93,27 +93,35 @@ export function eventExamples(present: Present, taken: readonly string[] = []): 
     ];
 }
 
-/// The occurrences an event's rule generates over a span of days, as a note names one.
-export function occurrencesOf(event: unknown, from: string, to: string): string[] {
+/// The occurrences an event's rule generates over a span of days, as a note names one. `zone` is
+/// moried's, where a time in a note is read.
+export function occurrencesOf(event: unknown, from: string, to: string, zone: string): string[] {
     if (!isMapping(event) || typeof event.start !== 'string') {
         return [];
     }
+    const repeat = event.repeat as EventRepeat;
     let generated: string[];
     try {
-        generated = expandRule(event.repeat as EventRepeat, event.start, from, to);
+        generated = expandRule(repeat, event.start, from, to);
     }
     catch {
         // No rule, or one the calendar refuses, which is marked where it is written.
         return [];
     }
-    // In the reader's zone, as they are matched.
-    return generated.map((occurrence) => (parseWallClock(occurrence)?.hasTime === true ? dayjs(occurrence).format('YYYY-MM-DD HH:mm:ssZ') : occurrence));
+    // An occurrence comes on the reader's clock where the rule names a zone, and otherwise on the
+    // clock its times are written by, which is moried's wherever the reader is: with the offset of
+    // another, moried would find no such occurrence, and go on ringing for it.
+    const written = (occurrence: string) => (parseWallClock(occurrence)?.hasTime !== true
+        ? occurrence
+        : repeat.tz ? withOffset(presentIn(zone, dayjs(occurrence).valueOf()).now, zone)
+            : withOffset(occurrence.length === 16 ? `${occurrence}:00` : occurrence, zone));
+    return generated.map(written);
 }
 
 /// What may be said of an event once it is there: when it rings and, of one that repeats, that its
 /// next occurrence is off, or is called something else.
-export function occurrenceExamples(event: unknown, { today }: Present): FrontmatterExample[] {
-    const [next] = occurrencesOf(event, today, daysAfter(today, 731));
+export function occurrenceExamples(event: unknown, { today, zone }: Present): FrontmatterExample[] {
+    const [next] = occurrencesOf(event, today, daysAfter(today, 731), zone);
     return [
         { title: 'an alarm 10 minutes before', body: 'alarms: [${-10m}]' },
         ...(next === undefined
