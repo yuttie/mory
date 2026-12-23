@@ -223,6 +223,12 @@ describe('frontmatterProblems', () => {
         expect(frontmatterProblems(yearly, note, present)).not.toBe(frontmatterProblems(yearly, note, { ...present, today: '2027-12-23' }));
     });
 
+    it('marks an alias inside what it names, whose value has no end', () => {
+        const said = (name: string) => `${name} is inside what it names, so it has no end, and moried reads no frontmatter that holds one`;
+        expect(marked('tags: &a [*a]')).toEqual([`2 ! [*a] ${said('*a')}`]);
+        expect(marked('x: &x\n  y: &y { z: 1 }\n  a: [*y, *x]')).toEqual([`4 ! [*x] ${said('*x')}`]);
+    });
+
     it('reads through an alias, and survives one that names nothing', () => {
         expect(marked('events:\n  A: &a\n    start: soon\n  B: *a')[0]).toBe('4 ! [soon] Invalid start "soon" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00');
         expect(marked('events: *none')).toEqual(['2 ! [*none] Unresolved alias (the anchor must be set before the alias): none']);
