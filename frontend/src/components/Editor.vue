@@ -23,7 +23,7 @@ import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, r
 import { defaultHighlightStyle, syntaxHighlighting, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
 import { defaultKeymap, emacsStyleKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
-import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
 
 // Props
 const props = withDefaults(defineProps<{
@@ -259,6 +259,9 @@ onMounted(async () => {
             ...historyKeymap,
             ...foldKeymap,
             ...completionKeymap,
+            // Input methods take Ctrl+Space, to be turned on and off with. Emacs' bindings list with
+            // this one already.
+            { key: 'Alt-/', run: startCompletion },
             indentWithTab,
         ]),
         EditorView.updateListener.of((update) => {
@@ -560,8 +563,11 @@ async function getThemeExtension(theme: string): Promise<Extension | null> {
 
 async function getKeybindingExtension(keybinding: string): Promise<Extension | null> {
     if (keybinding === 'vim') {
-        const { vim } = await import('@replit/codemirror-vim');
-        return vim();
+        const { vim, getCM } = await import('@replit/codemirror-vim');
+        // Vim leaves the key alone in every mode, and something taken from the list outside insert
+        // mode would be typed there.
+        const listOnlyInInsertMode = keymap.of([{ key: 'Alt-/', run: (view) => getCM(view)?.state.vim?.insertMode === false }]);
+        return [vim(), listOnlyInInsertMode];
     }
     else if (keybinding === 'emacs') {
         const { emacs } = await import('@/editor-emacs');
