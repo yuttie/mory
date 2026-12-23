@@ -591,6 +591,7 @@
                     </div>
                     <EditableViewer
                         v-model="form.note"
+                        v-bind:text-id="noteTextId"
                         v-bind:path="taskPath"
                         v-bind:editor-visible="notePanes !== 'viewer'"
                         v-bind:viewer-visible="notePanes !== 'editor'"
@@ -743,6 +744,8 @@ const form = reactive<EditableTask>({
     deadline_alarms: null,
     note: '',
 });
+// Counts the tasks the form has been filled from, for undo in the note to stay within one.
+const noteTextId = ref(0);
 const uiValid = ref(true);
 // The path of the task the form was last filled from, which tells a move of that task from a
 // switch to another.
@@ -1042,6 +1045,7 @@ function resetFromTask(t?: Task | undefined | null): void {
     emitted = null;
     formEtag = t?.etag;
     formSource = t?.source;
+    noteTextId.value += 1;
     Object.assign(form, formOf(t));
 
     // Automatically assess the task for existing tasks

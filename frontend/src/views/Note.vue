@@ -238,6 +238,7 @@
             </v-dialog>
             <EditableViewer
                 v-model="text"
+                v-bind:text-id="textId"
                 v-bind:path="notePath"
                 v-bind:language="editorMode"
                 v-bind:editor-visible="editorIsVisible"
@@ -484,6 +485,12 @@ const notePath = computed<string>(() => notePathOf(route));
 // Reactive states
 const text = ref('');
 const initialText = ref('');
+// Counts the texts the view has held, for undo to stay within one. Not the note's path, which a
+// rename changes under the text it leaves in place, and a move to another note before that note's
+// text is read.
+const textId = ref(0);
+// The path of the note the text is of, or `null` where it is no note's.
+let textPath: string | null = null;
 const upstreamState = ref('same');
 // The version of the note that `initialText` is: the one read, or the one last saved. A save
 // replaces that version and no other, and moried checks it as it writes, so what was saved
@@ -719,13 +726,12 @@ async function loadNoteFromRoute() {
             await loadTemplate(route.query.template as string);
         }
         else {
-            text.value = `---
+            showText(`---
 tags:
 events:
 ---
 
-# ${notePath.value}`;
-            initialText.value = text.value;
+# ${notePath.value}`, notePath.value);
             // Overtakes a read still under way, which would put the note before over this one.
             latestRead += 1;
             isLoading.value = false;
@@ -945,8 +951,7 @@ async function load(path: string) {
         if (read !== latestRead) {
             return;
         }
-        text.value = content ?? '';
-        initialText.value = text.value;
+        showText(content ?? '', path);
         baseVersion = etag;
         upstreamState.value = 'same';
         noteHasUpstream.value = true;
@@ -984,7 +989,7 @@ async function load(path: string) {
                 loadFailed.value = false;
             }
             else {
-                failLoad();
+                failLoad(path);
                 error.value = true;
                 errorText.value = err.toString();
                 isLoading.value = false;
@@ -992,7 +997,7 @@ async function load(path: string) {
             }
         }
         else {
-            failLoad();
+            failLoad(path);
             error.value = true;
             errorText.value = err.toString();
             isLoading.value = false;
@@ -1001,10 +1006,20 @@ async function load(path: string) {
     });
 }
 
-function failLoad() {
+// Puts the text of the note at `path` in the view, or one that is no note's for `null`.
+function showText(content: string, path: string | null) {
+    // The same note read again keeps what was typed in it within reach of an undo.
+    if (path === null || path !== textPath) {
+        textId.value += 1;
+    }
+    textPath = path;
+    text.value = content;
+    initialText.value = content;
+}
+
+function failLoad(path: string) {
     loadFailed.value = true;
-    text.value = '';
-    initialText.value = '';
+    showText('', path === textPath ? path : null);
 }
 
 async function loadTemplate(path: string) {
@@ -1015,8 +1030,7 @@ async function loadTemplate(path: string) {
         if (read !== latestRead) {
             return;
         }
-        text.value = content;
-        initialText.value = text.value;
+        showText(content, notePath.value);
         editableViewer.value?.focus();
 
         await editableViewer.value?.whenRendered();
@@ -1473,6 +1487,7 @@ async function relocate(from: string, run: () => Promise<string | null>) {
         // under way has its text in the view now, which would be shown as the renamed note's.
         if (to !== null && notePath.value === from) {
             skipNextPathWatch = true;
+            textPath = to;
             ownNavigation = true;
             // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
             void router.replace({
