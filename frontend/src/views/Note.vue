@@ -461,6 +461,7 @@ import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboar
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
 import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
+import { useAppStore } from '@/stores/app';
 
 const ajv = new Ajv();
 const validateMetadata = ajv.compile(metadataSchema);
@@ -473,6 +474,7 @@ const emit = defineEmits<{
 // Composables
 const router = useRouter();
 const route = useRoute();
+const appStore = useAppStore();
 const files = useFilesStore();
 
 // The repeatable :path* route parameter is an array of path segments in Vue Router 4
@@ -557,6 +559,7 @@ let stopWaitingToStay: (() => void) | null = null;
 // still loading to another, leaves the view to the later one rather than putting its text there.
 // What is tried again after a login goes by it too, as Back leaves for another note from there.
 let latestRead = 0;
+let unmounted = false;
 
 // Template Refs
 const editableViewer = ref<InstanceType<typeof EditableViewer> | null>(null);
@@ -775,6 +778,10 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+    // Whatever is still to come is of a note left, as on a move to another.
+    unmounted = true;
+    latestRead += 1;
+
     breadcrumbResizeObserver.disconnect();
 
     window.removeEventListener('focus', notifyUpstreamState);
@@ -1396,13 +1403,15 @@ function save(expected: string | undefined): void {
             });
         }
     }).catch(async (failure) => {
-        // Left without saving, as its reader agreed to: nothing to retry or ask about here.
+        // Left meanwhile: nothing to retry or ask about here.
         if (read !== latestRead) {
+            tellOfNoteLeft(path, 'saved', failure, content);
             return;
         }
         if (failure.response?.status === 401) {
             emit('tokenExpired', () => {
                 if (read !== latestRead) {
+                    tellOfNoteLeft(path, 'saved', failure, content);
                     return;
                 }
                 save(expected);
@@ -1415,6 +1424,7 @@ function save(expected: string | undefined): void {
             // it is the reader's to say, knowing which.
             const state = await checkUpstreamState();
             if (state === null) {
+                tellOfNoteLeft(path, 'saved', failure, content);
                 return;
             }
             if (upstreamVersion === undefined) {
@@ -1444,6 +1454,17 @@ function save(expected: string | undefined): void {
     }).finally(() => {
         isSaving.value = false;
     });
+}
+
+// Says of a note its reader has left since that what they had asked of it failed, over whatever is
+// shown by then. They pressed the button for it, and are not asked about leaving a new note nothing
+// was typed in, so they would take it for done. `content` is the text a save did not write.
+function tellOfNoteLeft(path: string, asked: 'saved' | 'renamed' | 'moved', failure: unknown, content?: string) {
+    const status = axios.isAxiosError(failure) ? failure.response?.status : undefined;
+    const why = status === 401 ? 'the session had expired.'
+        : status === 412 ? 'it was changed elsewhere since it was read.'
+            : refusalOf(failure) ?? String(failure);
+    appStore.lateAnswers.push({ message: `"${path}", left meanwhile, was not ${asked}: ${why}`, content });
 }
 
 function onNewNameKeydown(e: KeyboardEvent) {
@@ -1513,7 +1534,7 @@ function rename() {
     // again there would ask for the same rename over, which moried answers with 404 once the first
     // has renamed the note.
     if (renameDialogIsVisible.value && canRenameTo.value) {
-        void relocate(oldPath, async () => (await files.rename(oldPath, name))[0]?.[1] ?? null);
+        void relocate(oldPath, 'renamed', async () => (await files.rename(oldPath, name))[0]?.[1] ?? null);
     }
 }
 
@@ -1521,12 +1542,12 @@ function rename() {
 // under it: moried lays the move out and makes it in one commit.
 function move(folder: string) {
     const oldPath = notePath.value;
-    void relocate(oldPath, async () => (await files.moveNote(oldPath, folder))[0]?.[1] ?? null);
+    void relocate(oldPath, 'moved', async () => (await files.moveNote(oldPath, folder))[0]?.[1] ?? null);
 }
 
 // Gives the note at `from` another path, as `run` does, which resolves to it, or to `null` where
 // the note stays, and takes the view along.
-async function relocate(from: string, run: () => Promise<string | null>) {
+async function relocate(from: string, asked: 'renamed' | 'moved', run: () => Promise<string | null>) {
     isRenaming.value = true;
     try {
         const to = await run();
@@ -1548,13 +1569,17 @@ async function relocate(from: string, run: () => Promise<string | null>) {
         }
     }
     catch (err) {
-        if (axios.isAxiosError(err) && err.response?.status === 401) {
+        if (!unmounted && axios.isAxiosError(err) && err.response?.status === 401) {
             // Unauthorized: nothing was renamed, so it is asked for again once the reader has
             // logged in again.
             emit('tokenExpired', () => {
-                void relocate(from, run);
+                void relocate(from, asked, run);
                 focusOrBlurEditor();
             });
+            return;
+        }
+        if (notePath.value !== from) {
+            tellOfNoteLeft(from, asked, err);
             return;
         }
         error.value = true;
