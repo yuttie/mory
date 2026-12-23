@@ -223,6 +223,7 @@ let latestRender: Promise<void> = Promise.resolve();
 // the change is typing, whose render is already scheduled; any other value is the owner replacing
 // the text, such as loading a note, which is shown at once.
 let lastEmittedValue: string | null = null;
+let examplesAsked = 0;
 
 // Resolver of the promise `askForInput()` is waiting on, held while the input
 // dialog is open.
@@ -476,6 +477,18 @@ async function insertExample({ at, insert, select }: Insertion) {
         simpleEditor.value.focus();
         simpleEditor.value.setSelectionRange(select.from, select.to);
         reportCursor();
+        return;
+    }
+    // Focused before the editor may be there, so that a reader who goes elsewhere until it is made
+    // is left there.
+    richEditor.value?.focus();
+    const text = props.modelValue;
+    examplesAsked += 1;
+    const asked = examplesAsked;
+    await richEditor.value?.whenMade();
+    // Another note's text by now, or a newer one, which the place was not found in; or asked for again
+    // by a reader who saw nothing come of it, who wants one.
+    if (props.modelValue !== text || asked !== examplesAsked) {
         return;
     }
     richEditor.value?.replaceRange(at, at, insert, select);
