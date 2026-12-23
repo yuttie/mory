@@ -4,6 +4,7 @@ import YAML from 'yaml';
 
 import { MORIED_SCALARS, columnOf } from '@/frontmatter';
 import { frontmatterSpan } from '@/frontmatter-place';
+import { parseWallClock } from '@/recurrence';
 
 /// A change that puts an example in a note, and what of it to select, for its reader to type over.
 export interface Insertion {
@@ -71,6 +72,9 @@ function placeFor(source: string, path: readonly string[], body: string, unit: s
         const pair = node.items.find((item) => YAML.isScalar(item.key) && String(item.key.value) === next);
         if (key === null && pair !== undefined) {
             return { refusal: `${name ?? 'The note'} has ${next} already.` };
+        }
+        if (key === null && next === 'repeat' && parseWallClock((node.get('start', true) as YAML.Node | undefined)?.toJS(document)) === null) {
+            return { refusal: `${name} has no start that a rule could repeat.` };
         }
         if (pair === undefined) {
             return { at: endOfLines(node.range![2]), column, missing: path.slice(level) };
