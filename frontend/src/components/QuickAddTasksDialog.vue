@@ -242,6 +242,7 @@ import { type OutlineTask, countTasks, parseOutline, writesOf } from '@/task-out
 import { statusColor } from '@/status-color';
 import { statusIcon } from '@/status-icon';
 import { isTasksRoute, listViewModeOf, taskRoute, tasksRoute, treeViewOf } from '@/task-route';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
@@ -283,6 +284,9 @@ const parent = ref<UUID | null>(null);
 const parentDialogIsVisible = ref(false);
 const saving = ref(false);
 const errorText = ref('');
+const { tellFailure } = useFailureNotice((message) => {
+    errorText.value = message;
+});
 const successMessage = ref(false);
 const successText = ref('');
 // The UUIDs the outline's tasks are asked for under, in the order `writesOf` names them, kept from
@@ -409,7 +413,7 @@ async function add(): Promise<void> {
     }
     catch (e) {
         if (!(e instanceof SavedUnlisted)) {
-            errorText.value = `Could not add ${writes.length === 1 ? `"${writes[0].title}"` : `the ${writes.length} tasks`}: ${e instanceof Error ? e.message : String(e)}`;
+            tellFailure(`Could not add ${writes.length === 1 ? `"${writes[0].title}"` : `the ${writes.length} tasks`}: ${e instanceof Error ? e.message : String(e)}`, text.value);
             return;
         }
         // Made all the same, so they are not offered to be made again.

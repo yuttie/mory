@@ -452,6 +452,7 @@ import {
 } from 'vue-router';
 import type { VDialog } from 'vuetify/components';
 import { useDisplay } from 'vuetify';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { useLocalStorage } from '@/composables/localStorage';
 import AppBarContent from '@/components/AppBarContent.vue';
 import TaskTreeSearch from '@/components/TaskTreeSearch.vue';
@@ -527,6 +528,9 @@ const newTaskDialogIsVisible = ref(false);
 // from a row's own button, that row's task.
 const newTaskStart = ref<UUID | null>(null);
 const error = ref<string | null>(null);
+const { tellFailure } = useFailureNotice((message) => {
+    error.value = message;
+});
 // The statuses the tree leaves out, by name rather than by those it shows, so a status added
 // later is shown until it is unticked.
 const hiddenTreeStatuses = useLocalStorage<string[]>('task-tree-hidden-statuses', hiddenBySwitch());
@@ -1378,13 +1382,13 @@ async function onEditedTaskSave(task: Task, close: boolean) {
     catch (e) {
         if (!(e instanceof SavedUnlisted)) {
             // The editor stays open with what was typed, so it can be tried again.
-            error.value = `Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`;
+            tellFailure(`Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`, `# ${task.title}\n\n${task.note}`);
             saving.delete(node.uuid);
             return;
         }
         // Saved all the same, so the editor counts its next change from this write.
         written = e.written;
-        error.value = `Saved "${task.title}", but ${e.message}`;
+        tellFailure(`Saved "${task.title}", but ${e.message}`);
     }
     // Closed once written, where that was asked for, unless something was typed while the save ran,
     // which the editor left open keeps, unsaved, as it does after a save that leaves it open; or
@@ -1421,7 +1425,7 @@ async function onTaskStatusChange(task: TaskNode, status: Status) {
         await store.setStatus(task.path, status, task.version);
     }
     catch (e) {
-        error.value = `Could not move "${task.title}" to ${STATUS_LABEL[status.kind]}: ${e instanceof Error ? e.message : String(e)}`;
+        tellFailure(`Could not move "${task.title}" to ${STATUS_LABEL[status.kind]}: ${e instanceof Error ? e.message : String(e)}`);
     }
     finally {
         droppedStatuses.delete(task.uuid);
@@ -1444,7 +1448,7 @@ async function onEditedTaskDelete(path: string, version: string) {
     }
     catch (e) {
         // The task deleted, not one opened since, as the listing has it by then.
-        error.value = `Could not delete "${store.node(uuid)?.title || named || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`;
+        tellFailure(`Could not delete "${store.node(uuid)?.title || named || 'Untitled'}": ${e instanceof Error ? e.message : String(e)}`);
         return;
     }
     finally {
@@ -1483,7 +1487,7 @@ async function onParentChosen(newParentUuid: UUID | null) {
         await showMoved(id);
     } catch (e) {
         console.error('Failed to move task:', e);
-        error.value = e instanceof Error ? e.message : 'Failed to move task';
+        tellFailure(e instanceof Error ? e.message : 'Failed to move task');
     } finally {
         moving.delete(id);
     }
@@ -1497,7 +1501,7 @@ async function onTaskMove(id: UUID, parent: UUID | null) {
         await showMoved(id);
     }
     catch (e) {
-        error.value = `Could not move "${title}": ${e instanceof Error ? e.message : String(e)}`;
+        tellFailure(`Could not move "${title}": ${e instanceof Error ? e.message : String(e)}`);
     }
 }
 

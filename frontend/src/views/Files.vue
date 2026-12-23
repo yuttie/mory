@@ -229,6 +229,7 @@ import { compareUrgency, URGENCY_LABEL } from '@/urgency';
 import type { Urgency } from '@/urgency';
 import AppBarContent from '@/components/AppBarContent.vue';
 import MediaGrid from '@/components/MediaGrid.vue';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { FILE_TABS, tabShowsTags, useFileRows } from '@/composables/fileRows';
 import type { FileRow } from '@/composables/fileRows';
 import { useLocalStorage } from '@/composables/localStorage';
@@ -265,6 +266,10 @@ const queryText = ref('');
 const isLoading = ref(false);
 const error = ref(false);
 const errorText = ref('');
+const { tellFailure, isLeft } = useFailureNotice((message) => {
+    errorText.value = message;
+    error.value = true;
+});
 const selected = ref([] as string[]);
 // While the selection is being deleted, which a second press would ask to delete again.
 const deleting = ref(false);
@@ -579,8 +584,7 @@ async function deleteEach(paths: string[]) {
             // Either store drops the entry from the shared list and invalidates its cache.
             const deleted = await (id === undefined ? files.remove(path) : tasks.remove(path));
             if (!deleted) {
-                error.value = true;
-                errorText.value = `Something wrong happened when deleting ${path}`;
+                tellFailure(`Something wrong happened when deleting ${path}`);
             }
             else {
                 // Gone, so a second press would only ask to delete it again, and be refused.
@@ -588,15 +592,14 @@ async function deleteEach(paths: string[]) {
             }
         }
         catch (err) {
-            if (axios.isAxiosError(err) && err.response?.status === 401) {
+            if (!isLeft() && axios.isAxiosError(err) && err.response?.status === 401) {
                 // Unauthorized. What is left is still selected, for the retry to delete.
                 emit('tokenExpired', () => deleteSelected());
                 return;
             }
-            error.value = true;
-            errorText.value = id === undefined
+            tellFailure(id === undefined
                 ? String(err)
-                : `Could not delete "${tasks.node(id)?.title || 'Untitled'}": ${err instanceof Error ? err.message : String(err)}`;
+                : `Could not delete "${tasks.node(id)?.title || 'Untitled'}": ${err instanceof Error ? err.message : String(err)}`);
         }
     }
 }
