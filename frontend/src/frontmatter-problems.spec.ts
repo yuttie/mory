@@ -171,6 +171,8 @@ describe('frontmatterProblems', () => {
         expect(marked(event('categori: meeting'))).toEqual(['5 ? [categori] categori is no key mory reads here. Did you mean category?']);
         expect(marked(event('desc: a'))).toEqual(['5 ? [desc] desc is no key mory reads here.']);
         expect(marked('events:\n  A:\n    times:\n      - start: 2026-12-24\n        skipped: true')).toEqual(['6 ? [skipped] skipped is no key mory reads here.']);
+        // Of an override alone, whatever the schema refuses of it elsewhere.
+        expect(marked('events:\n  A:\n    times:\n      - start: 2026-12-24\n        at: 2026-12-24')).toEqual(['6 ? [at] at is no key mory reads here.']);
         expect(marked(event('times: []', 'ical: { uid: a, calender: b }'))).toEqual(['6 ? [calender] calender is no key mory reads here. Did you mean calendar?']);
     });
 

@@ -86,6 +86,7 @@ describe('frontmatterChecks', () => {
         // Text holds no keys, so `not` alone took it for a rule holding both.
         ['a rule that is no mapping', { events: { e: { start: '2026-01-01', repeat: 'weekly' } } }, ['/events/e/repeat: must be object']],
         ['a rule not yet written', { events: { e: { start: '2026-01-01', repeat: null } } }, ['/events/e/repeat: must be object']],
+        ['an at no occurrence listed by itself takes', { events: { e: { times: [{ start: '2026-01-01', at: 5 }] } } }, ['/events/e/times/0/at: must be string']],
         ['an importance', { task: { status: { kind: 'todo' }, importance: 'urgent' } }, ['/task/importance: must be one of low, medium, high']],
     ])('reports %s in one line', (_name, metadata, expected) => {
         expect(problemsOf(frontmatterChecks([entry('bad.md', metadata)]))['frontmatter-schema']).toEqual(

@@ -193,7 +193,12 @@
         "event-instance": {
             "allOf": [
                 { "$ref": "#/definitions/event-occurrence" },
-                { "type": "object", "required": ["start"] }
+                {
+                    "$comment": "An `at` is an override's, and no reader reads one here: checked by a pattern, it is refused as ever where it is not text, and is no key to offer.",
+                    "type": "object",
+                    "patternProperties": { "^at$": { "type": "string" } },
+                    "required": ["start"]
+                }
             ]
         },
         "event": {
