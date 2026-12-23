@@ -1,12 +1,15 @@
 // Events and rules written out in full, to put in a note and change rather than write from nothing:
-// what the editor completes to, and what its syntax panel shows.
+// what the editor completes to, and what the panel beside it shows.
 //
 // Each is made for the day it is asked for, and a rule for the event it is put in, so what is
 // inserted is already right about the weekday.
 
+import dayjs from 'dayjs';
+
+import type { EventRepeat } from '@/api';
 import { isMapping, valueAt, type MetadataPath } from '@/metadata-shape';
 import { type Present, daysAfter, nextHour } from '@/present';
-import { parseWallClock } from '@/recurrence';
+import { expandRule, parseWallClock } from '@/recurrence';
 import { withOffset } from '@/urgency';
 
 export interface FrontmatterExample {
@@ -87,6 +90,38 @@ export function eventExamples(present: Present, taken: readonly string[] = []): 
         event('Several days', `start: \${${present.today}}`, `end: \${${daysAfter(present.today, 2)}}`),
         event('Every week', `start: \${${start}}`, 'end: ${+1h}', ...weekly.body.split('\n')),
         event('A few dates, listed', 'end: ${+1h}', 'instances:', ...[0, 1].map((weeks) => `\t- start: \${${later(weeks)}}`)),
+    ];
+}
+
+/// The occurrences an event's rule generates over a span of days, as a note names one.
+export function occurrencesOf(event: unknown, from: string, to: string): string[] {
+    if (!isMapping(event) || typeof event.start !== 'string') {
+        return [];
+    }
+    let generated: string[];
+    try {
+        generated = expandRule(event.repeat as EventRepeat, event.start, from, to);
+    }
+    catch {
+        // No rule, or one the calendar refuses, which is marked where it is written.
+        return [];
+    }
+    // In the reader's zone, as they are matched.
+    return generated.map((occurrence) => (parseWallClock(occurrence)?.hasTime === true ? dayjs(occurrence).format('YYYY-MM-DD HH:mm:ssZ') : occurrence));
+}
+
+/// What may be said of an event once it is there: when it rings and, of one that repeats, that its
+/// next occurrence is off, or is called something else.
+export function occurrenceExamples(event: unknown, { today }: Present): FrontmatterExample[] {
+    const [next] = occurrencesOf(event, today, daysAfter(today, 731));
+    return [
+        { title: 'an alarm 10 minutes before', body: 'alarms: [${-10m}]' },
+        ...(next === undefined
+            ? []
+            : [
+                { title: 'one occurrence left out', body: `exclusions:\n\t- \${${next}}` },
+                { title: 'one occurrence changed', body: `overrides:\n\t- at: \${${next}}\n\t  name: \${Another name}` },
+            ]),
     ];
 }
 

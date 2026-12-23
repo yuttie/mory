@@ -248,6 +248,7 @@
                 v-bind:frontmatter="frontmatter"
                 v-on:rendered="onRendered"
                 v-on:viewer-scroll="highlightVisibleTOCItems"
+                v-on:cursor="cursor = $event"
                 ref="editableViewer"
             ></EditableViewer>
             <!-- Ordered after the app bar, so the bar spans the whole width above it: layout
@@ -262,7 +263,7 @@
                 location="end"
                 v-bind:permanent="$vuetify.display.mdAndUp"
                 v-bind:temporary="$vuetify.display.smAndDown"
-                width="256"
+                v-bind:width="syntaxIsOpen ? 340 : 256"
                 order="1"
                 class="sidebar"
             >
@@ -318,6 +319,23 @@
                                     v-if="rendered.metadata.parseError === null"
                                     class="metadata-content"
                                 >{{ JSON.stringify(rendered.metadata.value, null, 2) }}</pre>
+                            </v-expansion-panel-text>
+                        </v-expansion-panel>
+                        <v-expansion-panel
+                            v-if="takesFrontmatter(notePath)"
+                            value="syntax"
+                        >
+                            <v-expansion-panel-title>
+                                Frontmatter syntax
+                            </v-expansion-panel-title>
+                            <v-expansion-panel-text>
+                                <FrontmatterSyntax
+                                    v-bind:active="sidebarIsVisible && syntaxIsOpen"
+                                    v-bind:text="text"
+                                    v-bind:cursor="editorIsVisible ? cursor : null"
+                                    v-bind:frontmatter="frontmatter"
+                                    v-on:insert="insertExample"
+                                />
                             </v-expansion-panel-text>
                         </v-expansion-panel>
                         <v-expansion-panel
@@ -429,10 +447,12 @@ import {
 
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import type { RouteLocationNormalized } from 'vue-router';
+import { useDisplay } from 'vuetify';
 
 import axios from 'axios';
 import AppBarContent from '@/components/AppBarContent.vue';
 import EditableViewer from '@/components/EditableViewer.vue';
+import FrontmatterSyntax from '@/components/FrontmatterSyntax.vue';
 import NoteParentDialog from '@/components/NoteParentDialog.vue';
 import { ReadWithoutVersion, refusalOf, renameNote } from '@/api';
 import { withoutCreationTime } from '@/note-copy';
@@ -440,6 +460,7 @@ import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboar
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
 import { useFrontmatterNote } from '@/composables/frontmatterNote';
+import type { Insertion } from '@/frontmatter-insertion';
 import { takesFrontmatter } from '@/frontmatter-note';
 import { frontmatterProblems } from '@/frontmatter-problems';
 import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
@@ -463,6 +484,7 @@ function notePathOf(location: RouteLocationNormalized): string {
     return Array.isArray(path) ? path.join('/') : (path ?? '');
 }
 
+const display = useDisplay();
 const notePath = computed<string>(() => notePathOf(route));
 const frontmatter = useFrontmatterNote(() => notePath.value);
 
@@ -496,6 +518,9 @@ const editorIsVisible = ref(false);
 const viewerIsVisible = ref(true);
 const sidebarIsVisible = ref(false);
 const sidebarPanelState = ref(["toc"]);
+// Its lines of YAML are wider than a table of contents.
+const syntaxIsOpen = computed(() => sidebarPanelState.value.includes('syntax') && takesFrontmatter(notePath.value));
+const cursor = ref<number | null>(null);
 const renameDialogIsVisible = ref(false);
 const moveDialogIsVisible = ref(false);
 const newName = ref(null as null | string);
@@ -1071,6 +1096,18 @@ async function reload() {
 function setMode(mode: number) {
     editorIsVisible.value = mode !== 0;
     viewerIsVisible.value = mode !== 2;
+}
+
+// Beside the note as it is written. On a phone the sidebar lies over the note, and gives way to it.
+async function insertExample(insertion: Insertion) {
+    if (display.smAndDown.value) {
+        sidebarIsVisible.value = false;
+    }
+    if (!editorIsVisible.value) {
+        setMode(display.smAndDown.value ? 2 : 1);
+        await nextTick();
+    }
+    await editableViewer.value?.insertExample(insertion);
 }
 
 function toggleEditor() {

@@ -6,14 +6,13 @@ import dayjs from 'dayjs';
 import YAML from 'yaml';
 
 import { describeAlarmText } from '@/alarms';
-import type { EventRepeat } from '@/api';
 import { MORIED_SCALARS } from '@/frontmatter';
-import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, ruleExamples } from '@/frontmatter-examples';
+import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrencesOf, ruleExamples } from '@/frontmatter-examples';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterPlace, frontmatterSpan, placeAt } from '@/frontmatter-place';
 import { type MetadataKey, type MetadataShape, isKeyed, isMapping, keysOf, shapesAt, valueAt } from '@/metadata-shape';
 import { type Present, daysAfter, nextHour } from '@/present';
-import { expandRule, parseWallClock } from '@/recurrence';
+import { parseWallClock } from '@/recurrence';
 import { isTaskPath } from '@/task-forest';
 import TIME_ZONES from '@/time-zones.json';
 import { withOffset } from '@/urgency';
@@ -277,23 +276,9 @@ const MAX_OCCURRENCES = 50;
 // the year from a month ago, or the year typed.
 function occurrencesFor({ path, typed, metadata }: FrontmatterPlace, { today }: Present): Moment[] {
     const event = eventPathOf(path);
-    const detail = event === null ? undefined : valueAt(event, metadata);
-    if (!isMapping(detail) || typeof detail.start !== 'string') {
-        return [];
-    }
     const year = /^(\d{4})/.exec(typed)?.[1];
     const [from, to] = year === undefined ? [daysAfter(today, -31), daysAfter(today, 365)] : [`${year}-01-01`, `${year}-12-31`];
-    let generated: string[];
-    try {
-        generated = expandRule(detail.repeat as EventRepeat, detail.start, from, to);
-    }
-    catch {
-        // No rule, or one the calendar refuses, which is marked where it is written.
-        return [];
-    }
-    return generated
-        // In the reader's zone, as they are matched.
-        .map((occurrence) => (parseWallClock(occurrence)?.hasTime === true ? dayjs(occurrence).format('YYYY-MM-DD HH:mm:ssZ') : occurrence))
+    return (event === null ? [] : occurrencesOf(valueAt(event, metadata), from, to))
         .filter((occurrence) => occurrence.startsWith(typed))
         .slice(0, MAX_OCCURRENCES)
         .map((value) => ({ value, detail: dayjs(value.slice(0, 10)).format('dddd') }));

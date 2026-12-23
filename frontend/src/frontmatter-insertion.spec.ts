@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+
+import { insertionOf, plainText } from '@/frontmatter-insertion';
+
+const EVENT = '${New}:\n\tstart: ${2027-01-01}';
+
+// The note with the example in it, what is selected of it between bars.
+function inserted(text: string, path: string[], body: string, unit?: string): string {
+    const found = insertionOf(text, path, body, unit);
+    if ('refusal' in found) {
+        return found.refusal;
+    }
+    const { at, insert, select } = found;
+    const written = text.slice(0, at) + insert + text.slice(at);
+    return `${written.slice(0, select.from)}|${written.slice(select.from, select.to)}|${written.slice(select.to)}`;
+}
+
+describe('insertionOf', () => {
+    it('writes the frontmatter around it in a note without any', () => {
+        expect(inserted('# A\n', ['events'], EVENT)).toBe('---\nevents:\n  |New|:\n    start: 2027-01-01\n---\n\n# A\n');
+        expect(inserted('', [], 'tags:\n\t- ${tag}')).toBe('---\ntags:\n  - |tag|\n---\n');
+        expect(inserted('\n# A\n', [], 'tags:\n\t- ${tag}')).toBe('---\ntags:\n  - |tag|\n---\n\n# A\n');
+    });
+
+    it('goes after what its mapping holds, and before what follows it', () => {
+        expect(inserted('---\ntags: [a]\n---\n# A\n', ['events'], EVENT))
+            .toBe('---\ntags: [a]\nevents:\n  |New|:\n    start: 2027-01-01\n---\n# A\n');
+        expect(inserted('---\nevents:\n  A:\n    start: 2026-12-01\ntags: [a]\n---\n', ['events'], EVENT))
+            .toBe('---\nevents:\n  A:\n    start: 2026-12-01\n  |New|:\n    start: 2027-01-01\ntags: [a]\n---\n');
+        expect(inserted('---\nevents:\n  A:\n    start: 2026-12-01\n  B:\n    start: 2026-12-02\n---\n', ['events', 'A'], 'repeat:\n\tfreq: ${daily}'))
+            .toBe('---\nevents:\n  A:\n    start: 2026-12-01\n    repeat:\n      freq: |daily|\n  B:\n    start: 2026-12-02\n---\n');
+    });
+
+    it('goes under a key written with nothing under it, as a new note has', () => {
+        expect(inserted('---\ntags:\nevents:\n---\n\n# A', ['events'], EVENT))
+            .toBe('---\ntags:\nevents:\n  |New|:\n    start: 2027-01-01\n---\n\n# A');
+        expect(inserted('---\nevents: # none yet\ntags:\n---\n', ['events'], EVENT))
+            .toBe('---\nevents: # none yet\n  |New|:\n    start: 2027-01-01\ntags:\n---\n');
+    });
+
+    it('goes in frontmatter with nothing in it but a comment, or not at all', () => {
+        expect(inserted('---\n---\n', ['events'], EVENT)).toBe('---\nevents:\n  |New|:\n    start: 2027-01-01\n---\n');
+        expect(inserted('---\n# Later\n---\n', [], 'tags:\n\t- ${tag}')).toBe('---\n# Later\ntags:\n  - |tag|\n---\n');
+    });
+
+    it('lines up with the keys beside it, however far they are indented', () => {
+        expect(inserted('---\nevents:\n    A:\n        start: 2026-12-01\n---\n', ['events', 'A'], 'repeat:\n\tfreq: ${daily}', '    '))
+            .toBe('---\nevents:\n    A:\n        start: 2026-12-01\n        repeat:\n            freq: |daily|\n---\n');
+    });
+
+    it('leaves the blank lines and the comments after its mapping where they are', () => {
+        expect(inserted('---\nevents:\n  A:\n    start: 2026-12-01\n\n\ntags: [a]\n---\n', ['events'], EVENT))
+            .toBe('---\nevents:\n  A:\n    start: 2026-12-01\n  |New|:\n    start: 2027-01-01\n\n\ntags: [a]\n---\n');
+    });
+
+    it('is refused where it would not be read as asked, saying why', () => {
+        expect(inserted('---\ntags: [a\n---\n', ['events'], EVENT)).toBe('The frontmatter has a mistake in it that has to be fixed first.');
+        expect(inserted('---\nwords\n---\n', ['events'], EVENT)).toBe('The frontmatter is not a mapping.');
+        expect(inserted('---\ntags: [a]\n---\n', [], 'tags:\n\t- ${tag}')).toBe('The note has tags already.');
+        expect(inserted('---\nevents:\n  A:\n    repeat: { freq: daily }\n---\n', ['events', 'A'], 'repeat:\n\tfreq: ${daily}')).toBe('A has repeat already.');
+        expect(inserted('---\nevents: { A: { start: 2026-12-01 } }\n---\n', ['events'], EVENT))
+            .toBe('events is not written on lines of its own, so nothing can be added under it.');
+    });
+});
+
+describe('plainText', () => {
+    it('shows an example as it reads in a note', () => {
+        expect(plainText('instances:\n\t- start: ${2027-01-01}\n\t  name: ${A}', '    ')).toBe('instances:\n    - start: 2027-01-01\n      name: A');
+    });
+});
