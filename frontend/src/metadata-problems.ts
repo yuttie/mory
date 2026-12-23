@@ -108,6 +108,15 @@ function isAtOrUnder(path: string, at: string): boolean {
     return path === at || path.startsWith(`${at}/`);
 }
 
+// Every path a path is at or under: `/tags/0`, `/tags` and the whole.
+function pathsAbove(path: string): string[] {
+    const paths: string[] = [];
+    for (let end = path.length; end > 0; end = path.lastIndexOf('/', end - 1)) {
+        paths.push(path.slice(0, end));
+    }
+    return [...paths, ''];
+}
+
 // The errors as a reader needs them, by path.
 //
 // Where a value may take one of several shapes, Ajv reports how it fails each: `tags: a` must be
@@ -117,36 +126,68 @@ function isAtOrUnder(path: string, at: string): boolean {
 // one and that error says what is wrong with it. When only type mismatches are left, they become
 // one line naming the shapes. An `anyOf` of required keys becomes one line naming them. `known`
 // are errors found apart from these, which count as being below an alternative as these do.
+//
+// The editor asks as its reader types, of a list as long as the note holds, so the errors are looked
+// up by path rather than gone through again for each alternative.
 function readableErrors(
     errors: readonly DefinedError[],
     known: readonly { at: string }[] = [],
 ): MetadataProblem[] {
     const dropped = new Set<DefinedError>();
     const added: MetadataProblem[] = [];
+    const byPath = new Map<string, DefinedError[]>();
+    // How many are at each path or below it, of those not dropped, those added and those known.
+    const counts = new Map<string, number>();
+    const count = (path: string, by: 1 | -1) => {
+        for (const above of pathsAbove(path)) {
+            counts.set(above, (counts.get(above) ?? 0) + by);
+        }
+    };
+    const drop = (error: DefinedError) => {
+        if (!dropped.has(error)) {
+            dropped.add(error);
+            count(error.instancePath, -1);
+        }
+    };
+    const add = (at: string, message: string) => {
+        added.push({ at, message });
+        count(at, 1);
+    };
+    for (const error of errors) {
+        const here = byPath.get(error.instancePath);
+        if (here === undefined) {
+            byPath.set(error.instancePath, [error]);
+        }
+        else {
+            here.push(error);
+        }
+        count(error.instancePath, 1);
+    }
+    known.forEach(({ at }) => count(at, 1));
     for (const alternative of errors) {
         if (alternative.keyword !== 'oneOf' && alternative.keyword !== 'anyOf') {
             continue;
         }
-        dropped.add(alternative);
+        drop(alternative);
         const at = alternative.instancePath;
         // Two events come to the same `anyOf` in the schema, and each is told of its own.
-        const branches = errors.filter((error) => error.instancePath === at && error.schemaPath.startsWith(`${alternative.schemaPath}/`));
+        const here = byPath.get(at) ?? [];
+        const branches = here.filter((error) => error.schemaPath.startsWith(`${alternative.schemaPath}/`));
         if (branches.length > 0 && branches.every((error) => error.keyword === 'required')) {
-            branches.forEach((error) => dropped.add(error));
+            branches.forEach(drop);
             const keys = branches.map((error) => (error.keyword === 'required' ? error.params.missingProperty : ''));
-            added.push({ at, message: `must have one of ${keys.join(', ')}` });
+            add(at, `must have one of ${keys.join(', ')}`);
             continue;
         }
-        const types = errors.filter((error) => error.keyword === 'type' && error.instancePath === at);
-        types.forEach((error) => dropped.add(error));
+        const types = here.filter((error) => error.keyword === 'type');
+        types.forEach(drop);
         // What an alternative within this one became counts as well, whichever was met first.
-        const deeper = errors.some((error) => !dropped.has(error) && isAtOrUnder(error.instancePath, at))
-            || [...added, ...known].some((error) => isAtOrUnder(error.at, at));
+        const deeper = (counts.get(at) ?? 0) > 0;
         if (!deeper && types.length > 0) {
             const names = [...new Set(types.map((error) => (error.keyword === 'type' ? String(error.params.type) : '')))];
             // Null is how an empty value reads, which says nothing about what to write.
             const shapes = names.length > 1 ? names.filter((name) => name !== 'null') : names;
-            added.push({ at, message: `must be ${shapes.join(' or ')}` });
+            add(at, `must be ${shapes.join(' or ')}`);
         }
     }
     return [

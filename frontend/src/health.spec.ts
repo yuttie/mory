@@ -94,6 +94,15 @@ describe('frontmatterChecks', () => {
             expected.map((message) => ({ path: 'bad.md', message })));
     });
 
+    // Each alternative was held against every error of the note, which took 3000 such occurrences
+    // seven seconds, past what a test is given.
+    it('reads the mistakes of a long list in time', () => {
+        const times = Array.from({ length: 3000 }, () => ({ start: '2026-01-01', note: 5, color: 5, url: 5 }));
+        const problems = problemsOf(frontmatterChecks([entry('bad.md', { events: { e: { times } } })]))['frontmatter-schema'];
+        expect(problems).toHaveLength(9000);
+        expect(problems.at(-1)?.message).toBe('/events/e/times/2999/url: must be string');
+    });
+
     it('names every property at fault, not only the first', () => {
         const messages = problemsOf(frontmatterChecks([entry('bad.md', { created_at: 'x', tags: 'a', events: { e: { start: 1 } } })]))['frontmatter-schema']
             .map((problem) => problem.message);
