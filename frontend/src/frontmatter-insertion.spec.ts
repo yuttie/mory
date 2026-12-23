@@ -85,6 +85,12 @@ describe('insertionOf', () => {
         }
     });
 
+    it('is refused for a list, which has no place for a name', () => {
+        for (const events of ['\n  - start: 2026-12-24', ' [{ start: 2026-12-24 }]']) {
+            expect(inserted(`---\nevents:${events}\n---\n`, ['events'], EVENT), events).toBe('events is a list, so nothing can be added to it by name.');
+        }
+    });
+
     it('is refused for a rule in an event without a start, which it would repeat', () => {
         const event = (keys: string) => `---\nevents:\n  A:\n    ${keys}\n---\n`;
         for (const keys of ['end: +1h', 'instances:\n      - start: 2026-12-01', 'start: 2026/12/24']) {

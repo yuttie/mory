@@ -79,6 +79,9 @@ function placeFor(source: string, path: readonly string[], body: string, unit: s
     const wanted = [...path, null];
     for (const [level, key] of wanted.entries()) {
         const name = path[level - 1];
+        if (YAML.isSeq(node) && name !== undefined) {
+            return { refusal: `${name} is a list, so nothing can be added to it by name.` };
+        }
         if (!YAML.isMap(node) || node.flow === true) {
             return { refusal: name === undefined ? 'The frontmatter is not a mapping.' : `${name} is not written on lines of its own, so nothing can be added under it.` };
         }
