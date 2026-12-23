@@ -91,7 +91,7 @@ export function frontmatterProblems(
         if (path[0] === 'events' && path[2] === 'repeat') {
             refusedRules.add(path[1]);
         }
-        const name = path.findLast((step) => !/^\d+$/.test(step));
+        const name = at.nameOf(path);
         add('error', name === undefined ? message : `${name}: ${message}`, key === undefined ? at.valueAt(path) : at.keyAt([...path, key]));
     }
     nextCheck();
@@ -157,25 +157,45 @@ function hintFor(property: string, value: unknown, { categories }: { categories?
     return examples.length === 0 ? '' : `. Write it as ${examples.slice(0, -1).join(', ')} or ${examples.at(-1)}`;
 }
 
+// Where one step of a path into a document is written.
+interface Written {
+    key: unknown;
+    value: unknown;
+    /// The key as the path names it; absent for an item of a list, which has none of its own.
+    name?: string;
+    /// The dash of an item, which is all there is of an empty one.
+    dash?: [number, number];
+    /// What it is in.
+    above?: Written;
+}
+
 // Where the keys and values of a document are written, as spans of its source.
 class Places {
     constructor(private readonly document: YAML.Document, private readonly source: string) {}
 
-    private pairAt(path: readonly string[]): { key: unknown; value: unknown } {
-        let found: { key: unknown; value: unknown } = { key: null, value: this.document.contents };
+    private pairAt(path: readonly string[]): Written {
+        let found: Written = { key: null, value: this.document.contents };
         for (const step of path) {
             const node = YAML.isAlias(found.value) ? found.value.resolve(this.document) : found.value;
             if (YAML.isMap(node)) {
-                const pair = node.items.find(({ key }) => String(YAML.isScalar(key) ? key.value : key) === step);
+                // A null key is an empty text to JavaScript.
+                const pair = node.items.find(({ key }) => String(YAML.isScalar(key) ? key.value ?? '' : key) === step);
                 if (pair === undefined) {
                     return found;
                 }
-                found = pair;
+                found = { key: pair.key, value: pair.value, name: step, above: found };
             }
             else if (YAML.isSeq(node) && node.items[Number(step)] !== undefined) {
                 // An item has no key of its own, and is known by its first one.
                 const item = node.items[Number(step)];
-                found = { key: YAML.isMap(item) ? item.items[0]?.key ?? null : null, value: item };
+                const range = YAML.isNode(item) ? item.range : null;
+                const dash = range && node.flow !== true ? this.source.lastIndexOf('-', range[0] - 1) : -1;
+                found = {
+                    key: YAML.isMap(item) ? item.items[0]?.key ?? null : null,
+                    value: item,
+                    dash: dash === -1 ? undefined : [dash, dash + 1],
+                    above: found,
+                };
             }
             else {
                 return found;
@@ -186,7 +206,7 @@ class Places {
 
     // The nearest key or value of its own a pair has: a value in full where it is one text, as a
     // whole mapping or list would mark every line of it.
-    private span({ key, value }: { key: unknown; value: unknown }, isKey = false): [number, number] {
+    private span({ key, value, dash, above }: Written, isKey = false): [number, number] {
         for (const node of isKey ? [key, value] : [YAML.isScalar(value) || YAML.isAlias(value) ? value : null, key, value]) {
             const range = YAML.isNode(node) ? node.range : null;
             if (range && range[1] > range[0]) {
@@ -195,7 +215,16 @@ class Places {
                 return [range[0], range[0] + line.length];
             }
         }
-        return [0, 0];
+        return dash ?? (above === undefined ? [0, 0] : this.span(above, true));
+    }
+
+    /// The nearest key on a path, from its end: `alarms` for one of a list of them.
+    nameOf(path: readonly string[]): string | undefined {
+        let found: Written | undefined = this.pairAt(path);
+        while (found !== undefined && found.name === undefined) {
+            found = found.above;
+        }
+        return found?.name;
     }
 
     /// The key a path ends with, or the nearest above it that is written.
