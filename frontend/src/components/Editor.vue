@@ -239,7 +239,6 @@ onMounted(async () => {
         syntaxHighlighting(defaultHighlightStyle),
         bracketMatching(),
         closeBrackets(),
-        autocompletion(),
         rectangularSelection(),
         crosshairCursor(),
         highlightActiveLine(),
@@ -272,24 +271,30 @@ onMounted(async () => {
         EditorView.scrollHandler.of(scrollWithinEditor),
     ];
 
-    // Add language support
-    const langExtension = await getLangExtension(props.mode);
+    // Add language support, and for a note what helps with its frontmatter
+    const [langExtension, help] = await Promise.all([
+        getLangExtension(props.mode),
+        props.mode === 'markdown' && props.frontmatter !== undefined ? import('@/editor-frontmatter') : null,
+    ]);
     if (disposed) {
         return;
     }
     if (langExtension) {
         extensions.push(langExtension);
     }
-    if (props.frontmatter !== undefined) {
-        const { frontmatterMarks, frontmatterNoteChanged } = await import('@/editor-frontmatter');
-        if (disposed) {
-            return;
-        }
-        extensions.push(frontmatterMarks(() => props.frontmatter));
-        onFrontmatterNoteChange = (view) => view.dispatch({ effects: frontmatterNoteChanged.of(null) });
+    if (props.mode !== 'markdown') {
+        extensions.push(autocompletion());
+    }
+    else if (help === null) {
+        // Markdown offers nothing but HTML tags, which come up at every `<` typed in a text.
+        extensions.push(autocompletion({ override: [] }));
+    }
+    else {
+        extensions.push(help.frontmatterCompletion(() => props.frontmatter), help.frontmatterMarks(() => props.frontmatter));
+        onFrontmatterNoteChange = (view) => view.dispatch({ effects: help.frontmatterNoteChanged.of(null) });
     }
 
-    // Pushed after the awaits above rather than declared with the rest, so the
+    // Pushed after the await above rather than declared with the rest, so the
     // editor starts in whatever lock and wrapping state holds once it is
     // actually created.
     extensions.push(editableCompartment.of(editableExtension(props.readonly === true)));
