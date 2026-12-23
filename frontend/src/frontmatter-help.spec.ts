@@ -42,6 +42,13 @@ describe('scopeAt', () => {
         ['a key of an event', NOTE.replace('start', 'sta|rt'), ['events', 'Weekly'], 'start'],
         ['a value of an event', NOTE.replace('2026-12-23', '2026-|12-23'), ['events', 'Weekly'], 'start'],
         ['a weekday of a rule', NOTE.replace('[wed', '[we|d'), ['events', 'Weekly', 'repeat'], 'byday'],
+        ['the end of a line that ends with its key', NOTE.replace('repeat:', 'repeat:|'), ['events', 'Weekly'], 'repeat'],
+        ['a colon with a value after it', NOTE.replace('start:', 'start:|'), ['events', 'Weekly'], 'start'],
+        ['the colon of the last key', NOTE.replace('- start:', '- start:|'), ['events', 'Weekly', 'instances', 0], 'start'],
+        ['the start of an indented line', NOTE.replace('      byday', '|      byday'), ['events', 'Weekly', 'repeat'], 'byday'],
+        ['the middle of an indentation', NOTE.replace('    repeat', '  |  repeat'), ['events', 'Weekly'], 'repeat'],
+        ['an item before its dash', NOTE.replace('      - start', '  |    - start'), ['events', 'Weekly', 'instances', 0], 'start'],
+        ['a line with nothing on it yet', NOTE.replace('    repeat', '    |\n    repeat'), ['events', 'Weekly'], ''],
         ['an event named as moried reads it', NOTE.replace('Weekly:', '007:').replace('start', 'sta|rt'), ['events', '007'], 'start'],
         ['a listed occurrence', NOTE.replace('2026-12-25', '2026-|12-25'), ['events', 'Weekly', 'instances', 0], 'start'],
     ])('finds the mapping and the key at %s', (_name, text, scope, key) => {
