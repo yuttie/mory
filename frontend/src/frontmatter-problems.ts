@@ -106,7 +106,7 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
     // With nothing in it, it says nothing wrong, but a task's says no status either.
     metadata ??= {};
     if (!isMapping(metadata)) {
-        add('error', 'The frontmatter must be a mapping: a key, a colon and its value on each line.', [0, source.trimEnd().length]);
+        add('error', 'The frontmatter must be a mapping: a key, a colon and its value on each line.', [0, source.trimEnd().length || 1]);
         return finished(text, found);
     }
 
@@ -307,9 +307,10 @@ class Places {
     private span({ key, value, dash, above }: Written, isKey = false): [number, number] {
         for (const node of isKey ? [key, value] : [YAML.isScalar(value) || YAML.isAlias(value) ? value : null, key, value]) {
             const range = YAML.isNode(node) ? node.range : null;
-            if (range && range[1] > range[0]) {
-                // Its first line, of a text of several.
-                const line = this.source.slice(range[0], range[1]).split('\n', 1)[0].trimEnd();
+            // Its first line, of a text of several. A text may be a full-width space alone, which is a
+            // letter to YAML and shows no mark.
+            const line = range ? this.source.slice(range[0], range[1]).split('\n', 1)[0].trimEnd() : '';
+            if (range && line !== '') {
                 return [range[0], range[0] + line.length];
             }
         }

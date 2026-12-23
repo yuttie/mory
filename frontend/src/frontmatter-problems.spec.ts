@@ -32,6 +32,9 @@ describe('frontmatterProblems', () => {
         expect(marked('tags: "work\n')).toEqual(['2 ! ["work] Missing closing "quote']);
         expect(marked('tags: [a]\ntags: [b]')).toEqual(['3 ! [tags] Map keys must be unique']);
         expect(marked('just words')).toEqual(['2 ! [just words] The frontmatter must be a mapping: a key, a colon and its value on each line.']);
+        // A full-width space is a letter to YAML, and shows no mark of its own.
+        expect(marked('tags: \u3000')).toEqual(['2 ! [tags] tags: must be array']);
+        expect(marked('\u3000')).toEqual(['2 ! [\u3000] The frontmatter must be a mapping: a key, a colon and its value on each line.']);
     });
 
     it('marks an opening fence with none to close it, but not a rule across a note\'s top', () => {
