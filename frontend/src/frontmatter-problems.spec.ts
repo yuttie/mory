@@ -42,6 +42,8 @@ describe('frontmatterProblems', () => {
         expect(marked('created_at: today')).toEqual(['2 ! [today] created_at: is not in the form it should be: "today"']);
         expect(marked('tags: a')).toEqual(['2 ! [a] tags: must be array']);
         expect(marked('tags:\n  - a\n  - 2026')).toEqual(['4 ! [2026] tags: must be string']);
+        expect(marked(event('repeat: weekly'))).toEqual(['5 ! [weekly] repeat: must be object']);
+        expect(marked(event('repeat:'))).toEqual(['5 ! [repeat] repeat: must be object']);
         expect(marked(event('repeat: { freq: fortnightly }'))).toEqual(['5 ! [fortnightly] freq: must be one of daily, weekly, monthly, yearly']);
         expect(marked(event('alarms: [-10m, 10m]'))).toEqual(['5 ! [10m] alarms: is not in the form it should be, such as -10m or -1h: "10m"']);
         expect(marked('task:\n  status:\n    kind: finished', task)).toEqual(['4 ! [finished] kind: must be one of backlog, todo, in_progress, waiting, blocked, on_hold, done, canceled']);

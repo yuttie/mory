@@ -76,7 +76,7 @@
                 }
             },
             "required": ["freq"],
-            "not": { "required": ["until", "count"] },
+            "not": { "type": "object", "required": ["until", "count"] },
             "additionalProperties": false
         },
         "event-alarm": {
