@@ -95,6 +95,38 @@ test('leaves the focus where it went while a note\'s editor was being made', asy
     await expect(elsewhere).toBeFocused();
 });
 
+// The menu gives the focus back to the item that opened it as it closes, unless the editor has it.
+test('focuses the editor of a note begun from a template before it is made', async ({ context, page }) => {
+    await mockBackend(context, { 'meeting.template': '# Meeting\n' });
+    const release = await holdEditor(page);
+    await page.goto('/');
+    await page.getByRole('listitem').filter({ hasText: /^Add$/ }).first().click();
+    await page.getByRole('listitem').filter({ hasText: 'meeting' }).hover();
+    await page.locator('a[href="/create?from=meeting.template"]').filter({ hasText: 'New note' }).click();
+    await expect(page.getByRole('heading', { name: 'Meeting' })).toBeVisible();
+    await expect(page.locator('.v-menu .v-overlay__content')).toHaveCount(0);
+    release();
+    await expect(page.locator('.cm-content')).toBeFocused();
+});
+
+test('takes no focus under a dialog opened while a note\'s editor was being made', async ({ context, page }) => {
+    await mockBackend(context, { 'projects/plan.md': '# Plan\n' });
+    const release = await holdEditor(page);
+    await page.goto('/note/projects/plan.md', { waitUntil: 'commit' });
+    await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible();
+    await page.keyboard.press('e');
+    await expect(page.getByRole('button', { name: 'Editor and viewer', exact: true })).toHaveClass(/v-btn--active/);
+    await page.getByRole('button', { name: 'Rename' }).click();
+    const name = page.getByRole('textbox', { name: 'New name' });
+    await expect(name).toBeFocused();
+    // On the page, as a dialog closed over another leaves it.
+    await name.blur();
+    release();
+    await expect(page.locator('.cm-content')).toBeVisible();
+    await expect(page.locator('.cm-content')).not.toBeFocused();
+    await expect(page.locator('body')).toBeFocused();
+});
+
 // A dialog over a note keeps every key from it, wherever the focus is. The parent picker, closed
 // over a new task's editor, leaves the focus on the page rather than in the editor beneath it: the
 // note took Ctrl+S from there, and saved its own edit along with the task.
