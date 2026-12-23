@@ -9,10 +9,11 @@ import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@
 import { MORIED_SCALARS } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterSpan, frontmatterSpan } from '@/frontmatter-place';
-import { WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
+import { TAGS_IN_MORY, WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { type MetadataPath, isMapping, keysOf, shapesAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
 import { readDatetime } from '@/recurrence';
+import { tagsOf } from '@/tags';
 import { readStatus } from '@/task';
 import { isTaskPath, taskUuidOf } from '@/task-forest';
 
@@ -146,6 +147,9 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
             const fence: [number, number] = [-span.from, 3 - span.from];
             add('warning', `${status.missing} ${WITHOUT_STATUS}`, Object.hasOwn(metadata, 'task') ? at.keyAt(['task']) : fence);
         }
+    }
+    if (note.path.startsWith('.mory/') && tagsOf(metadata as ListEntry2['metadata']).length > 0) {
+        add('warning', TAGS_IN_MORY, at.keyAt(['tags']));
     }
     const entry = { path: note.path, size: 0, mime_type: 'text/markdown', metadata, title: 'this task', time: '' } as ListEntry2;
     // The span of days the health page checks a series over.

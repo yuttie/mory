@@ -9,7 +9,7 @@ import type { AlarmDefaults } from '@/alarms';
 import type { ImageSearchReport, ListEntry2 } from '@/api';
 import { eventsFromEntries, taskDatesFromEntries } from '@/events';
 import type { EventCategories, EventError, EventWindow } from '@/events';
-import { WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
+import { TAGS_IN_MORY, WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { planMonthOf } from '@/plans';
 import { tagsOf } from '@/tags';
 import { isTaskPath, taskDirectoryOf, taskUuidOf } from '@/task-forest';
@@ -84,7 +84,7 @@ export function frontmatterChecks(entries: readonly ListEntry2[]): HealthCheck[]
             unsearched.push({
                 severity: 'warning',
                 message: entry.path.startsWith('.mory/')
-                    ? 'Its tags are in the tag tree and moried\'s tools, but text and semantic search leave .mory/ out.'
+                    ? TAGS_IN_MORY
                     : 'Not a Markdown note, yet moried lists its frontmatter: its tags are in the tag tree, the Files view and moried\'s tools, but text and semantic search index only Markdown notes and leave it out. Any events it declares are drawn and ring.',
                 path: entry.path,
             });

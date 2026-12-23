@@ -38,6 +38,9 @@ export function legacyTaskKeys(task: Readonly<Record<string, unknown>>): string[
 /// What comes of a note in the task tree that says no status.
 export const WITHOUT_STATUS = 'The task tree draws it as Backlog; list_tasks gives it no status.';
 
+/// What comes of tags in a note under `.mory/`.
+export const TAGS_IN_MORY = 'Its tags are in the tag tree and moried\'s tools, but text and semantic search leave .mory/ out.';
+
 /// Describes a value from the frontmatter as it was written, whatever its type.
 export function describeValue(value: unknown): string {
     if (typeof value === 'string') {
