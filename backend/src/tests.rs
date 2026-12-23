@@ -1208,6 +1208,16 @@ fn a_key_the_listing_leaves_out_is_unread() {
     assert!(unread[0].contains("a null key in `events`"), "{unread:?}");
 }
 
+/// What the editor's marks say of the same texts, in the same words: `frontmatter-unread.spec.ts`.
+#[test]
+fn what_is_unread_is_what_the_fixture_says() {
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../fixtures/frontmatter/unread.json")).unwrap();
+    for case in &cases {
+        let (_, _, unread) = crate::extract_listing(case["text"].as_str().unwrap().as_bytes(), "text/markdown");
+        assert_eq!(serde_json::to_value(unread).unwrap(), case["unread"], "{}", case["name"]);
+    }
+}
+
 /// The editor marks these where they are, by `controlCharacters` in `frontmatter-unread.ts`, whose
 /// tests read the same list.
 #[test]

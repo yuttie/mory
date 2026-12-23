@@ -1,7 +1,30 @@
 import { describe, expect, it } from 'vitest';
 
 import refusedLetters from '../../fixtures/frontmatter/refused-letters.json';
-import { controlCharacters } from '@/frontmatter-unread';
+import cases from '../../fixtures/frontmatter/unread.json';
+import { controlCharacters, unreadFence } from '@/frontmatter-unread';
+
+// moried's half is `what_is_unread_is_what_the_fixture_says` in `backend/src/tests.rs`.
+describe('what is unread, as moried finds it', () => {
+    it.each(cases)('says of $name what moried says', ({ text, unread }) => {
+        const fence = unreadFence(text);
+        expect(fence === null ? [] : [fence.message]).toEqual(unread);
+    });
+});
+
+describe('unreadFence', () => {
+    const marked = (text: string) => {
+        const found = unreadFence(text);
+        return found === null ? null : text.slice(found.from, found.to);
+    };
+
+    it('finds the line at fault', () => {
+        expect(marked('---  \ntags: [a]\n---\n')).toBe('---  ');
+        expect(marked('---\ntags: [a]\n---\t\n\n---\n')).toBe('---\t');
+        expect(marked('---\ntags: [a]\n...\n...\n---\n')).toBe('...');
+        expect(marked('\ufeff---\ntags: [a]\n---')).toBe('\ufeff---');
+    });
+});
 
 describe('controlCharacters', () => {
     // moried's half is `the_letters_no_frontmatter_is_read_with_are_the_fixtures` in
