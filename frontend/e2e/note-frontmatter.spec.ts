@@ -240,6 +240,35 @@ test('offers the tags in use, most used first, and none in the text of the note'
     await expect(offers(page)).toHaveCount(0);
 });
 
+for (const [binding, keys] of [['default', ['Alt+/', 'Control+Space']], ['vim', ['Alt+/', 'Control+Space']], ['emacs', ['Alt+/']]] as const) {
+    test(`lists what can be written at ${keys.join(' and ')}, with ${binding} key bindings`, async ({ context, page }) => {
+        await useBinding(context, binding);
+        await mockBackend(context, { 'a.md': '---\n\n---\n' });
+        await openEditor(page, 'a.md');
+        await clickLine(page, 1);
+        if (binding === 'vim') {
+            await expect(page.locator('.cm-scroller')).toHaveClass(/cm-vimMode/);
+            // Outside insert mode, where nothing is typed, nothing is listed. Ctrl+Space moves on there.
+            await page.keyboard.press('Alt+/');
+            await page.waitForTimeout(300);
+            await expect(offers(page)).toHaveCount(0);
+            await page.keyboard.press('i');
+        }
+        for (const key of keys) {
+            await expect(async () => {
+                await page.keyboard.press(key);
+                await expect(offers(page)).toHaveText(['tags', 'events'], { timeout: 1000 });
+            }).toPass();
+            await page.keyboard.press('Escape');
+            await expect(offers(page)).toHaveCount(0);
+            if (binding === 'vim') {
+                await page.keyboard.press('i');
+            }
+        }
+        await expect(page.locator('.cm-line')).toHaveText(['---', '', '---', '']);
+    });
+}
+
 test('leaves Vim\'s insert mode at the first Escape, with something offered or not', async ({ context, page }) => {
     await useBinding(context, 'vim');
     await mockBackend(context, { 'a.md': '---\n\n---\n' });
@@ -348,8 +377,8 @@ test('puts an example asked for before the editor is made in no other note', asy
 test('names the key that lists what can be written, of the key bindings in use', async ({ context, page }) => {
     await mockBackend(context, { 'a.md': '---\ntags: [work]\n---\n\n# A\n' });
     for (const [settings, said] of [
-        [{}, 'Ctrl+Space in the frontmatter lists what can be written there.'],
-        [{ 'editor-keybinding': 'vim' }, 'Ctrl+Space in the frontmatter lists what can be written there.'],
+        [{}, 'Ctrl+Space or Alt+/ in the frontmatter lists what can be written there.'],
+        [{ 'editor-keybinding': 'vim' }, 'Ctrl+Space or Alt+/ in the frontmatter lists what can be written there.'],
         [{ 'editor-keybinding': 'emacs' }, 'Alt+/ in the frontmatter lists what can be written there.'],
         [{ 'use-simple-editor': true }, null],
     ] as const) {
