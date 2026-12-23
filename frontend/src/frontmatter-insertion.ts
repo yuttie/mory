@@ -23,6 +23,10 @@ export function plainText(body: string, unit = '  '): string {
 /// with whatever of it is not there yet written around it. Or why it cannot go in.
 export function insertionOf(text: string, path: readonly string[], body: string, unit = '  '): Insertion | { refusal: string } {
     const span = frontmatterSpan(text);
+    if (span?.closed === false) {
+        // Every reader takes the note for one without frontmatter, whatever is put there.
+        return { refusal: 'The frontmatter has no --- line to end it.' };
+    }
     const place = placeFor(span === null ? '' : text.slice(span.from, span.to), path, body, unit);
     if ('refusal' in place) {
         return place;
