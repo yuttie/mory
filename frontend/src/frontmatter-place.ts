@@ -109,18 +109,15 @@ function find(node: unknown, path: (string | number)[], keyEnd: number | null, f
     return null;
 }
 
-// The document as values, without the text at the cursor: a half-typed key is none yet, and a
-// value being typed over says nothing of the keys beside it.
-function valuesWithoutCursor(node: unknown): unknown {
-    if (YAML.isMap(node)) {
-        return Object.fromEntries(node.items
-            .filter(({ key }) => !holdsCursor(key))
-            .map(({ key, value }) => [nameOf(key), valuesWithoutCursor(value)]));
+/// What frontmatter holds, as far as it reads; `null` where it does not.
+export function valuesOf(source: string): unknown {
+    try {
+        return YAML.parseDocument(source, { strict: false, uniqueKeys: false }).toJS();
     }
-    if (YAML.isSeq(node)) {
-        return node.items.map(valuesWithoutCursor);
+    catch {
+        // An alias that names nothing, or too many of them.
+        return null;
     }
-    return YAML.isScalar(node) && !holdsCursor(node) ? node.value : undefined;
 }
 
 /// Where in the note's frontmatter `offset` is, or `null` outside it and where nothing of the schema
@@ -153,11 +150,12 @@ export function placeAt(text: string, offset: number): FrontmatterPlace | null {
     const closes = quote !== null && source[range[1] - 1] === quote && range[1] - 1 > cursor ? 1 : 0;
     const rest = source.slice(cursor + CURSOR.length, range[1] - closes).split('\n', 1)[0].trimEnd();
     const lineStart = source.lastIndexOf('\n', start - 1) + 1;
+    const from = span.from + start;
     const to = offset + rest.length;
     return {
         path: found.path,
         at: found.at,
-        from: span.from + start,
+        from,
         to,
         typed,
         quote,
@@ -165,6 +163,8 @@ export function placeAt(text: string, offset: number): FrontmatterPlace | null {
         besideKey: found.at === 'value' && found.keyEnd !== null && !source.slice(found.keyEnd, start).includes('\n'),
         hasColon: /^["']?[ \t]*:(?=\s|$)/.test(text.slice(to, span.to)),
         indent: start - lineStart - (/^ */.exec(source.slice(lineStart))?.[0].length ?? 0) - (quote === null ? 0 : 1),
-        metadata: valuesWithoutCursor(document.contents),
+        // Read again without the text at the cursor: with it, a key not yet followed by its colon
+        // goes on into the line below, and `re` above `start: 2026-12-24` is the one key `re start`.
+        metadata: valuesOf(text.slice(span.from, from) + text.slice(to, span.to)),
     };
 }

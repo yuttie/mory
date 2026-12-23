@@ -51,6 +51,13 @@ describe('completionsAt, keys', () => {
         expect(labels('---\ntags: [a]\n|\n---\n', true)).toEqual(['events']);
     });
 
+    it('sees the key on the line below, which a key without its colon runs on into', () => {
+        const above = (typed: string) => `---\nevents:\n  A:\n    ${typed}\n    start: 2026-12-25 10:00:00+09:00\n    end: +1h\n---\n`;
+        expect(labels(above('|'), true)).not.toContain('start');
+        expect(labels(above('re|'))).not.toContain('start');
+        expect(labels(above('re|'))).toContain('repeat every week on Friday');
+    });
+
     it('offers a task only to a note in the task tree', () => {
         expect(labels('---\n|\n---\n', true, task)).toEqual(['tags', 'events', 'task']);
     });
