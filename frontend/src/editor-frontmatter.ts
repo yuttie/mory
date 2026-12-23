@@ -4,7 +4,7 @@ import { type Completion, type CompletionContext, type CompletionResult, autocom
 import { indentService } from '@codemirror/language';
 import { linter, setDiagnosticsEffect } from '@codemirror/lint';
 import { type Extension, RangeSetBuilder, StateEffect, StateField, type RangeSet, type Text } from '@codemirror/state';
-import { EditorView, GutterMarker, gutterLineClass } from '@codemirror/view';
+import { EditorView, GutterMarker, gutterLineClass, tooltips } from '@codemirror/view';
 
 import { type FrontmatterOption, completionsAt } from '@/frontmatter-completion';
 import { type FrontmatterNote, takesFrontmatter } from '@/frontmatter-note';
@@ -62,6 +62,17 @@ function linesOf(doc: Text, diagnostics: readonly { from: number; severity: stri
     return builder.finish();
 }
 
+// Lists and messages are kept to the panes of the note, which cut off what reaches out of them, and
+// not to the window: it is wider by the sidebar, where how to write the frontmatter is shown.
+const withinPanes: Extension = [
+    tooltips({
+        tooltipSpace: ({ dom }) => (dom.closest('.editable-viewer') ?? dom).getBoundingClientRect(),
+    }),
+    EditorView.baseTheme({
+        '.cm-tooltip': { maxWidth: '100cqw' },
+    }),
+];
+
 /// Marks each mistake in the frontmatter where it is, and says what it is when pointed at.
 export function frontmatterMarks(noteOf: () => FrontmatterNote | undefined): Extension {
     return [
@@ -75,6 +86,7 @@ export function frontmatterMarks(noteOf: () => FrontmatterNote | undefined): Ext
             needsRefresh: ({ transactions }) => transactions.some(({ effects }) => effects.some((effect) => effect.is(frontmatterNoteChanged))),
         }),
         markedLines,
+        withinPanes,
         EditorView.baseTheme({
             '.cm-lineNumbers .cm-line-with-error': { color: '#d32f2f', fontWeight: 'bold' },
             '.cm-lineNumbers .cm-line-with-warning': { color: '#b26a00', fontWeight: 'bold' },
@@ -95,7 +107,7 @@ export function frontmatterCompletion(noteOf: () => FrontmatterNote | undefined)
             ? null
             : { from: found.from, to: found.to, options: found.options.map(completionOf), filter: found.narrows };
     };
-    return [autocompletion({ override: [offered] }), indentUnderKey];
+    return [autocompletion({ override: [offered] }), indentUnderKey, withinPanes];
 }
 
 const COMPLETION_TYPES = { key: 'property', value: 'constant', example: 'text' } as const;

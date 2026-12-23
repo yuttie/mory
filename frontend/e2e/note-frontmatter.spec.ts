@@ -259,6 +259,30 @@ test('shows how to write the place the cursor is at, and any other looked up the
     await expect(page.getByRole('region', { name: 'At the cursor' })).toContainText('What the note is about');
 });
 
+// Beside the list of keys the panes are narrower than the window, and cut off what reaches out.
+test('keeps what it offers and says within the panes beside the list of keys', async ({ context, page }) => {
+    await page.setViewportSize({ width: 980, height: 700 });
+    await mockBackend(context, { 'a.md': '---\nevents:\n  Standup:\n    start: 2026-12-23\n    \n    category: meetign\n---\n# A\n' });
+    await openEditor(page, 'a.md');
+    await openSyntax(page);
+    const panes = (await page.locator('.editable-viewer').boundingBox())!;
+    const expectWithin = async (tooltip: Locator) => {
+        await expect(tooltip).toBeVisible();
+        await expect.poll(async () => {
+            const box = (await tooltip.boundingBox())!;
+            return box.x >= panes.x && box.x + box.width <= panes.x + panes.width;
+        }).toBe(true);
+    };
+    await clickLine(page, 4);
+    await page.keyboard.press('End');
+    await page.keyboard.press('Control+Space');
+    await expectWithin(page.locator('.cm-tooltip-autocomplete > ul'));
+    await page.keyboard.press('Escape');
+
+    await page.locator('.cm-lintRange-error').hover();
+    await expectWithin(page.locator('.cm-tooltip-lint'));
+});
+
 for (const binding of ['default', 'vim']) {
     test(`puts an example in the note, to be typed over, with ${binding} key bindings`, async ({ context, page }) => {
         await useBinding(context, binding);
