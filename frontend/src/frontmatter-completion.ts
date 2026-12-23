@@ -231,6 +231,12 @@ const monthsAfter = (date: string, months: number): string => dayjs(date).add(mo
 
 type Moment = Value & { value: string };
 
+// The day the event a place is in starts on, before which its rule cannot end; empty for none.
+function startOf({ path, metadata }: FrontmatterPlace): string {
+    const start = valueAt([...eventPathOf(path) ?? [], 'start'], metadata);
+    return parseWallClock(start) === null ? '' : (start as string).trim().slice(0, 10);
+}
+
 // The dates and datetimes a moment there is likely to be, those beginning as what is typed does.
 function momentsAt(place: FrontmatterPlace, present: Present): Moment[] {
     const { path, typed } = place;
@@ -246,7 +252,7 @@ function momentsAt(place: FrontmatterPlace, present: Present): Moment[] {
             { value: monthsAfter(today, 1), detail: 'a month from today' },
             { value: monthsAfter(today, 3), detail: 'three months from today' },
             { value: monthsAfter(today, 12), detail: 'a year from today' },
-        ]
+        ].filter(({ value }) => value >= startOf(place))
         : key === 'completed_at' || key === 'canceled_at'
             ? [{ value: withOffset(now, zone), detail: 'now' }, { value: today, detail: 'today' }]
             : [
