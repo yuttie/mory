@@ -96,7 +96,7 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
     const isWritable = !place.flow && !place.hasColon && place.quote === null;
     // A mapping under names the note gives: nothing to complete, but its reader may want a start.
     if (shapes.length > 0 && !shapes.some(isKeyed)) {
-        return asked && place.path[0] === 'events' && isWritable
+        return asked && place.path.length === 1 && place.path[0] === 'events' && isWritable
             ? eventExamples(present, eventNames(place.metadata)).map((example) => exampleOption(example.title, example, place))
             : [];
     }
