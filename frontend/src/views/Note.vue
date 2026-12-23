@@ -669,7 +669,7 @@ const upstreamStateSnackbarColor = computed((): string => {
 });
 
 const needSave = computed((): boolean => {
-    if (loadFailed.value) {
+    if (loadFailed.value || notFound.value) {
         return false;
     }
     if (noteHasUpstream.value) {
@@ -756,7 +756,7 @@ events:
 
 // Lifecycle hooks
 onMounted(async () => {
-    document.title = `${title.value} | ${import.meta.env.VITE_APP_NAME}`;
+    updatePageTitle();
 
     window.addEventListener('focus', notifyUpstreamState);
     window.addEventListener('focus', focusOrBlurEditor);
@@ -921,7 +921,10 @@ function onRendered({ metadata, parseError, content }: { metadata: unknown, pars
         };
     }
 
-    // Update the page title
+    updatePageTitle();
+}
+
+function updatePageTitle() {
     document.title = `${title.value} | ${import.meta.env.VITE_APP_NAME}`;
 }
 
@@ -984,6 +987,7 @@ async function load(path: string) {
             }
             else if (err.response.status === 404) {
                 // Not Found
+                showNoText();
                 isLoading.value = false;
                 notFound.value = true;
                 loadFailed.value = false;
@@ -1022,6 +1026,16 @@ function failLoad(path: string) {
     showText('', path === textPath ? path : null);
 }
 
+// Where the view has no text to show for its path. Left as they were, the text of the note before
+// would be saved there, and its title and version taken for this one's.
+function showNoText() {
+    showText('', null);
+    // Nothing renders on the page for a path with no note, which would say so.
+    rendered.value = { metadata: null, content: '' };
+    noteHasUpstream.value = false;
+    updatePageTitle();
+}
+
 async function loadTemplate(path: string) {
     const read = ++latestRead;
     isLoading.value = true;
@@ -1054,10 +1068,12 @@ async function loadTemplate(path: string) {
             }
             else if (err.response.status === 404) {
                 // Not Found
+                showNoText();
                 isLoading.value = false;
                 notFound.value = true;
             }
             else {
+                showNoText();
                 error.value = true;
                 errorText.value = err.toString();
                 isLoading.value = false;
@@ -1065,6 +1081,7 @@ async function loadTemplate(path: string) {
             }
         }
         else {
+            showNoText();
             error.value = true;
             errorText.value = err.toString();
             isLoading.value = false;
