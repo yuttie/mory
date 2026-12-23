@@ -8,7 +8,7 @@ import type { ListEntry2 } from '@/api';
 import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@/events';
 import { MORIED_SCALARS, sameValue } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
-import { frontmatterSpan } from '@/frontmatter-place';
+import { type FrontmatterSpan, frontmatterSpan } from '@/frontmatter-place';
 import { WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { type MetadataPath, isMapping, keysOf, shapesAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
@@ -26,16 +26,28 @@ export interface FrontmatterProblem {
     message: string;
 }
 
+type Note = Pick<FrontmatterNote, 'path'> & Partial<FrontmatterNote>;
+
+// What was last asked, and the answer. The editor and the list beside the note ask the same, and both
+// ask at every pause in the typing, which is mostly below the frontmatter; a rule that never falls on
+// a day takes some hundreds of milliseconds to be given up on.
+let last: { head: string; note: Note; today: string; problems: FrontmatterProblem[] } | null = null;
+
 /// Every mistake in the note's frontmatter, in the order they are written; none for a note without.
-export function frontmatterProblems(
-    text: string,
-    note: Pick<FrontmatterNote, 'path'> & Partial<FrontmatterNote>,
-    present: Present,
-): FrontmatterProblem[] {
+export function frontmatterProblems(text: string, note: Note, present: Present): FrontmatterProblem[] {
     const span = frontmatterSpan(text);
     if (span === null) {
         return [];
     }
+    // Up to the line after it, by which it is closed or not.
+    const head = text.slice(0, span.to + 3);
+    if (last === null || last.head !== head || last.note !== note || last.today !== present.today) {
+        last = { head, note, today: present.today, problems: problemsIn(text, span, note, present) };
+    }
+    return last.problems;
+}
+
+function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Present): FrontmatterProblem[] {
     const source = text.slice(span.from, span.to);
     const found: Omit<FrontmatterProblem, 'line'>[] = [];
     // One mistake is said once, by whichever check comes to it first, so a place an earlier check marked
