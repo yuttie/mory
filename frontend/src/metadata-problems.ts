@@ -129,7 +129,8 @@ function readableErrors(
         }
         dropped.add(alternative);
         const at = alternative.instancePath;
-        const branches = errors.filter((error) => error.schemaPath.startsWith(`${alternative.schemaPath}/`));
+        // Two events come to the same `anyOf` in the schema, and each is told of its own.
+        const branches = errors.filter((error) => error.instancePath === at && error.schemaPath.startsWith(`${alternative.schemaPath}/`));
         if (branches.length > 0 && branches.every((error) => error.keyword === 'required')) {
             branches.forEach((error) => dropped.add(error));
             const keys = branches.map((error) => (error.keyword === 'required' ? error.params.missingProperty : ''));
