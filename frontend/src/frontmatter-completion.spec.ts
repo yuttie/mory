@@ -179,6 +179,13 @@ describe('completionsAt, values', () => {
         expect(labels(inEvent('    repeat:\n      freq: daily\n      until: |\n'))).toEqual(['2026-12-31', '2027-01-23', '2027-03-23', '2027-12-23']);
     });
 
+    it('ends no rule before its event starts', () => {
+        const until = (start: string) => labels(`---\nevents:\n  A:\n    start: ${start}\n    repeat:\n      freq: daily\n      until: |\n---\n`);
+        expect(until('2027-01-23 10:00:00+09:00')).toEqual(['2027-01-23', '2027-03-23', '2027-12-23']);
+        expect(until('2028-01-01')).toEqual([]);
+        expect(until('')).toHaveLength(4);
+    });
+
     it('finishes a time typed by hand with its seconds and its offset', () => {
         expect(labels('---\nevents:\n  A:\n    start: 2026-12-24 9|\n---\n')).toEqual(['2026-12-24 09:00:00+09:00']);
         expect(labels('---\nevents:\n  A:\n    start: 2026-12-24 18:30|\n---\n')).toEqual(['2026-12-24 18:30:00+09:00']);
