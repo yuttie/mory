@@ -134,8 +134,9 @@ function isTaken({ at, flow }: Found, text: string, from: number, to: number, ty
     const before = text.slice(text.lastIndexOf('\n', from - 1) + 1, from);
     const after = text.slice(to);
     // Against a word the cursor is in it, and against anything else before it or after it: a text in
-    // quotes, a list, an anchor, a comment, the dash of an item.
-    if (typed === '' && (/[^\s[{,]$/.test(before) || /^(?:[#&*!|>"'{[]|-(?=\s|$))/.test(text.slice(from)))) {
+    // quotes, a list, an anchor, a comment, the dash of an item, the bracket that ends a list begun on
+    // a line above.
+    if (typed === '' && (/[^\s[{,]$/.test(before) || /^(?:[#&*!|>"'{[]|[-?](?=\s|$))/.test(text.slice(from)) || (!flow && /^[\]}]/.test(text.slice(from))))) {
         return true;
     }
     if (/^[ \t]*:(?=\s|$)/.test(after)) {
