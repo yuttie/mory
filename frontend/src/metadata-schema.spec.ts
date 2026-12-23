@@ -7,7 +7,12 @@ import { describe, expect, it } from 'vitest';
 import Ajv from 'ajv';
 
 import { parseAlarm } from '@/alarms';
+import { estimateMinutes } from '@/estimate';
+import { parseEventColor } from '@/event-color';
+import { normalizeEndTime } from '@/events';
 import metadataSchema from '@/metadata-schema.json';
+import TIME_ZONES from '@/time-zones.json';
+import { isWrittenTaskDate, leadTimeDays } from '@/urgency';
 
 import grammar from '../../fixtures/calendar/alarm-grammar.json';
 
@@ -15,6 +20,65 @@ const ajv = new Ajv();
 const validate = ajv.compile(metadataSchema);
 
 const ok = (metadata: unknown) => validate(metadata) === true;
+
+type Schema = Record<string, unknown>;
+
+// Every schema in the document, each with where it is.
+function schemasIn(value: unknown, at = '#'): [string, Schema][] {
+    if (typeof value !== 'object' || value === null) {
+        return [];
+    }
+    return [
+        [at, value as Schema],
+        ...Object.entries(value).flatMap(([key, item]) => (key === 'examples' ? [] : schemasIn(item, `${at}/${key}`))),
+    ];
+}
+
+// The editor completes a note's frontmatter from the schema and explains it in its words
+// (`metadata-shape.ts`), so a key without them would be offered with nothing said of it.
+describe('metadata schema, as the editor reads it', () => {
+    it('says what each key is', () => {
+        const silent = schemasIn(metadataSchema)
+            .filter(([at]) => at.endsWith('/properties'))
+            .flatMap(([at, keys]) => Object.entries(keys)
+                .filter(([, schema]) => typeof (schema as Schema).description !== 'string')
+                .map(([key]) => `${at}/${key}`));
+        expect(silent).toEqual([]);
+    });
+
+    it('gives only examples it takes itself', () => {
+        for (const [at, schema] of schemasIn(metadataSchema)) {
+            const { examples, ...rest } = schema;
+            if (Array.isArray(examples)) {
+                const takes = new Ajv().compile({ ...rest, definitions: metadataSchema.definitions });
+                expect(examples.filter((example) => !takes(example)), at).toEqual([]);
+            }
+        }
+    });
+
+    // The schema takes any text for these, and only their readers know better.
+    it('gives only examples their readers read', () => {
+        const { definitions } = metadataSchema;
+        for (const moment of definitions.moment.examples) {
+            expect(isWrittenTaskDate(moment), moment).toBe(true);
+        }
+        for (const end of definitions['event-end'].examples) {
+            expect(typeof normalizeEndTime(end, '2026-12-24 10:00'), end).toBe('string');
+        }
+        for (const color of definitions['event-color'].oneOf[1].examples ?? []) {
+            expect(parseEventColor(color), color).not.toBeNull();
+        }
+        for (const estimate of definitions.task.properties.estimate.examples) {
+            expect(estimateMinutes(estimate), estimate).toBeDefined();
+        }
+        for (const lead of definitions.task.properties.lead_time.examples) {
+            expect(leadTimeDays(lead), lead).toBeDefined();
+        }
+        for (const zone of definitions['time-zone'].examples) {
+            expect(TIME_ZONES).toContain(zone);
+        }
+    });
+});
 
 describe('metadata schema, events', () => {
     it('compiles under the same Ajv configuration the editor uses', () => {
