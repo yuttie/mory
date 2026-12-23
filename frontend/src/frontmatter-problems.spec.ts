@@ -111,6 +111,26 @@ describe('frontmatterProblems', () => {
         expect(marked('events:\n  A:\n    instances: [{ end: 11:00 }]')).toEqual(["4 ! [end] instances: must have required property 'start'"]);
     });
 
+    // What moried says on the health page of the text itself, before any of its keys.
+    it('marks what some reader does not take of the fences', () => {
+        const says = (text: string, at: { path: string } = note) => frontmatterProblems(text, at, present)
+            .map(({ from, to, line, message }) => `${line} [${text.slice(from, to)}] ${message.replace(/[,:].*/s, '')}`);
+        expect(says('---  \ntags: 5\n---\n')).toEqual([
+            '1 [---  ] The opening `---` has blanks after it',
+            '2 [5] tags',
+        ]);
+        // What comes after the dots is another document, and neither reads.
+        expect(says('---\ntags: 5\n...\n\nText\n\n---\n')).toEqual([
+            '2 [5] tags',
+            '3 [...] The frontmatter ends with `...`',
+        ]);
+        expect(says('---\ntags: [a]\n...\n\n# A\n')).toEqual(['3 [...] The frontmatter ends with `...`']);
+        // Nothing else has told of this one.
+        expect(says('--- \ntags: [a]\n--- # b\n---\n')[1]).toMatch(/Source contains multiple documents/);
+        expect(says('\ufeff---\ntags: [a]\n---\n')).toEqual(['1 [\ufeff---] The frontmatter follows a byte order mark']);
+        expect(says('---\ntags: [a]\n---\n\n...\n---  \n')).toEqual([]);
+    });
+
     it('marks a control character, which moried reads no frontmatter with', () => {
         expect(marked('tags: [a\u0007]\nevents: 5')).toEqual([
             '2 ! [\u0007] Control characters are not allowed: this is U+0007, and moried reads no frontmatter that holds one',

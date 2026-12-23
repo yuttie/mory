@@ -9,7 +9,7 @@ import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@
 import { MORIED_SCALARS } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterSpan, frontmatterSpan } from '@/frontmatter-place';
-import { controlCharacters } from '@/frontmatter-unread';
+import { controlCharacters, unreadFence } from '@/frontmatter-unread';
 import { TAGS_IN_MORY, WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { type MetadataPath, isMapping, keysOf, shapesAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
@@ -50,8 +50,12 @@ export function frontmatterProblems(text: string, note: Note, present: Present):
     return last.problems;
 }
 
-// The mistakes of a note no reader finds frontmatter in.
+// The mistakes of a note no reader finds frontmatter in, or not every reader.
 function problemsWithout(text: string, span: FrontmatterSpan | null, note: Note): FrontmatterProblem[] {
+    const unread = unreadFence(text);
+    if (unread !== null) {
+        return finished(text, [{ ...unread, severity: 'error' }]);
+    }
     // A rule drawn across the top of a note is no frontmatter, so only what looks like it is.
     if (span !== null && /^(?:tags|events|task):/m.test(text.slice(span.from, span.to))) {
         return finished(text, [{ from: 0, to: 3, severity: 'error', message: 'The frontmatter has no --- line to end it, so nothing reads it.' }]);
@@ -96,14 +100,21 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
         }
     };
 
+    const unread = unreadFence(text);
+    if (unread !== null) {
+        add('error', unread.message, [unread.from - span.from, unread.to - span.from]);
+    }
     // As moried reads it, whose listing every view and the health page take a note's values from.
     const document = YAML.parseDocument(source, { prettyErrors: false, ...MORIED_SCALARS });
+    // What follows a `...` is another document, and the `...` has been told of.
+    const isEnded = unread !== null && text.startsWith('...', unread.from);
+    const errors = document.errors.filter(({ code }) => code !== 'MULTIPLE_DOCS' || !isEnded);
     const letters = controlCharacters(source);
-    if (document.errors.length > 0 || letters.length > 0) {
+    if (errors.length > 0 || letters.length > 0) {
         for (const { message, from, to } of letters) {
             add('error', message, [from, to]);
         }
-        for (const { message, pos: [from, to] } of document.errors) {
+        for (const { message, pos: [from, to] } of errors) {
             add('error', message, wordAt(source, from, to));
         }
         return finished(text, found);
