@@ -487,13 +487,13 @@ async function insertExample({ at, insert, select }: Insertion) {
     // Focused before the editor may be there, so that a reader who goes elsewhere until it is made
     // is left there.
     richEditor.value?.focus();
-    const text = props.modelValue;
+    const { modelValue: text, textId } = props;
     examplesAsked += 1;
     const asked = examplesAsked;
     await richEditor.value?.whenMade();
-    // Another note's text by now, or a newer one, which the place was not found in; or asked for again
-    // by a reader who saw nothing come of it, who wants one.
-    if (props.modelValue !== text || asked !== examplesAsked) {
+    // Another note's text by now, whatever it says, or a newer one, which the place was not found in; or
+    // asked for again by a reader who saw nothing come of it, who wants one.
+    if (props.textId !== textId || props.modelValue !== text || asked !== examplesAsked) {
         return;
     }
     richEditor.value?.replaceRange(at, at, insert, select);

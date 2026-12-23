@@ -312,6 +312,39 @@ test('shows how to write the place the cursor is at, and any other looked up the
 });
 
 // Beside the list of keys the panes are narrower than the window, and cut off what reaches out.
+// The language is held by the name the dev server gives it, as in `view-shortcuts.spec.ts`.
+test('puts an example asked for before the editor is made in no other note', async ({ context, page }) => {
+    const text = '---\ntags: [work]\n---\n\n# Same\n';
+    await mockBackend(context, { 'a.md': text, 'b.md': text });
+    const { promise, resolve } = Promise.withResolvers<void>();
+    let held = false;
+    await page.route(/codemirror_lang-markdown/, async (route) => {
+        held = true;
+        await promise;
+        await route.fallback();
+    });
+    await page.goto('/note/a.md', { waitUntil: 'commit' });
+    await expect(page.getByRole('heading', { name: 'Same' })).toBeVisible();
+    await page.keyboard.press('e');
+    await openSyntax(page);
+    test.skip(!held, 'A build names the language otherwise, and the editor is made at once');
+    await page.getByRole('region', { name: 'A whole day' }).getByRole('button', { name: 'Insert' }).click();
+    await page.evaluate(() => {
+        const app = document.querySelector('#app') as unknown as {
+            __vue_app__: { config: { globalProperties: { $router: { push: (to: string) => Promise<unknown> } } } },
+        };
+        void app.__vue_app__.config.globalProperties.$router.push('/note/b.md');
+    });
+    await expect(page).toHaveURL(/\/note\/b\.md/);
+    // The note opens to be read.
+    await expect(page.locator('.cm-content')).toBeHidden();
+    await page.getByRole('button', { name: 'Editor and viewer' }).click();
+    resolve();
+    await expect(page.locator('.cm-content')).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(page.locator('.cm-line')).toHaveText(['---', 'tags: [work]', '---', '', '# Same', '']);
+});
+
 test('names the key that lists what can be written, of the key bindings in use', async ({ context, page }) => {
     await mockBackend(context, { 'a.md': '---\ntags: [work]\n---\n\n# A\n' });
     for (const [settings, said] of [
