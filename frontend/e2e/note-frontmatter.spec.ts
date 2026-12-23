@@ -342,6 +342,34 @@ test('puts an example in the note in the simple editor', async ({ context, page 
     await expect(page.getByRole('region', { name: 'At the cursor' })).toContainText('start');
 });
 
+test('follows the simple editor from one note to the next', async ({ context, page }) => {
+    await context.addInitScript(() => {
+        window.localStorage.setItem('use-simple-editor', 'true');
+    });
+    await mockBackend(context, {
+        'a.md': '---\nevents:\n  Standup:\n    start: 2026-12-23\n---\n# A\n',
+        'b.md': '---\nevents:\n  Holiday:\n    start: 2026-12-23\n---\n# B\n',
+    });
+    await page.goto('/note/a.md');
+    await expect(page.getByRole('heading', { name: 'A', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Editor and viewer' }).click();
+    await openSyntax(page);
+    const place = page.getByRole('navigation', { name: 'Place in the frontmatter' });
+    await page.locator('textarea.simple-editor').press('ControlOrMeta+Home');
+    for (let line = 0; line < 3; line += 1) {
+        await page.keyboard.press('ArrowDown');
+    }
+    await page.keyboard.press('End');
+    await expect(place).toHaveText('Frontmatter › events › Standup');
+
+    await page.locator('a[href="/note/b.md"]').click();
+    await expect(page.getByRole('heading', { name: 'B', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Editor and viewer' }).click();
+    // At the end of the text, where a textarea puts its cursor.
+    await expect(page.locator('textarea.simple-editor')).toBeVisible();
+    await expect(place).toHaveText('Frontmatter');
+});
+
 test('shows the example put in a long note in the simple editor', async ({ context, page }) => {
     await context.addInitScript(() => {
         window.localStorage.setItem('use-simple-editor', 'true');
