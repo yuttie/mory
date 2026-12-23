@@ -554,6 +554,7 @@ let stopWaitingToStay: (() => void) | null = null;
 
 // Counts the reads that fill the view, so one overtaken by a later read, as on a move from a note
 // still loading to another, leaves the view to the later one rather than putting its text there.
+// What is tried again after a login goes by it too, as Back leaves for another note from there.
 let latestRead = 0;
 
 // Template Refs
@@ -987,6 +988,9 @@ async function load(path: string) {
             if (err.response.status === 401) {
                 // Unauthorized
                 emit('tokenExpired', async () => {
+                    if (read !== latestRead) {
+                        return;
+                    }
                     await load(path);
                     focusOrBlurEditor();
                 });
@@ -1068,6 +1072,9 @@ async function loadTemplate(path: string) {
             if (err.response.status === 401) {
                 // Unauthorized
                 emit('tokenExpired', async () => {
+                    if (read !== latestRead) {
+                        return;
+                    }
                     await loadTemplate(path);
                     focusOrBlurEditor();
                 });
@@ -1381,6 +1388,9 @@ function save(expected: string | undefined): void {
         }
         if (failure.response?.status === 401) {
             emit('tokenExpired', () => {
+                if (read !== latestRead) {
+                    return;
+                }
                 save(expected);
                 focusOrBlurEditor();
             });
