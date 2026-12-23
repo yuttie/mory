@@ -23,8 +23,20 @@ export interface MetadataProblem {
     message: string;
 }
 
-/// What the older task model stored, which the task editor rewrites on its next save.
-export const LEGACY_TASK_KEYS = ['urgency', 'progress', 'scheduled_dates', 'start_at'];
+// What the older task model stored, which the task editor rewrites on its next save.
+const LEGACY_TASK_KEYS = ['urgency', 'progress', 'scheduled_dates', 'start_at'];
+
+/// The keys under which a task still holds what the older task model stored: that model's own, and an
+/// `importance` that is a number.
+export function legacyTaskKeys(task: Readonly<Record<string, unknown>>): string[] {
+    return [
+        ...LEGACY_TASK_KEYS.filter((key) => Object.hasOwn(task, key)),
+        ...(typeof task.importance === 'number' ? ['importance'] : []),
+    ];
+}
+
+/// What comes of a note in the task tree that says no status.
+export const WITHOUT_STATUS = 'The task tree draws it as Backlog; list_tasks gives it no status.';
 
 /// Describes a value from the frontmatter as it was written, whatever its type.
 export function describeValue(value: unknown): string {

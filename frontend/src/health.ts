@@ -9,7 +9,7 @@ import type { AlarmDefaults } from '@/alarms';
 import type { ImageSearchReport, ListEntry2 } from '@/api';
 import { eventsFromEntries, taskDatesFromEntries } from '@/events';
 import type { EventCategories, EventError, EventWindow } from '@/events';
-import { LEGACY_TASK_KEYS, eventErrorMessage, isUnusableStart, metadataProblems, unreadTaskValues } from '@/metadata-problems';
+import { WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { planMonthOf } from '@/plans';
 import { tagsOf } from '@/tags';
 import { isTaskPath, taskDirectoryOf, taskUuidOf } from '@/task-forest';
@@ -283,7 +283,7 @@ export function taskChecks(entries: readonly ListEntry2[]): HealthCheck[] {
         // Frontmatter moried could not read is reported as that, which is why it holds no status.
         const reading = unreadableReason(entry.metadata) === null ? readStatus(entry.metadata) : undefined;
         if (reading !== undefined && 'missing' in reading) {
-            statusless.push({ severity: 'warning', message: `${reading.missing} The task tree draws it as Backlog; list_tasks gives it no status.`, path: entry.path });
+            statusless.push({ severity: 'warning', message: `${reading.missing} ${WITHOUT_STATUS}`, path: entry.path });
         }
         else if (reading !== undefined && 'unread' in reading) {
             statusless.push({ severity: 'error', message: `${reading.unread} The task tree draws it as Backlog, list_tasks gives it no status, and the task editor will not open it.`, path: entry.path });
@@ -291,10 +291,7 @@ export function taskChecks(entries: readonly ListEntry2[]): HealthCheck[] {
         const task = entry.metadata?.task;
         if (typeof task === 'object' && task !== null && !Array.isArray(task)) {
             const record = task as Record<string, unknown>;
-            const keys = LEGACY_TASK_KEYS.filter((key) => Object.hasOwn(record, key));
-            if (typeof record.importance === 'number') {
-                keys.push('importance (as a number)');
-            }
+            const keys = legacyTaskKeys(record).map((key) => (key === 'importance' ? 'importance (as a number)' : key));
             if (keys.length > 0) {
                 legacy.push({ severity: 'warning', message: `Holds ${keys.join(', ')}.`, path: entry.path });
             }
