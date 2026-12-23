@@ -78,6 +78,16 @@ describe('insertionOf', () => {
             expect(inserted(open, ['events'], EVENT), open).toBe('The frontmatter has no --- line to end it.');
         }
     });
+
+    it('is refused for a rule in an event without a start, which it would repeat', () => {
+        const event = (keys: string) => `---\nevents:\n  A:\n    ${keys}\n---\n`;
+        for (const keys of ['end: +1h', 'instances:\n      - start: 2026-12-01', 'start: 2026/12/24']) {
+            expect(inserted(event(keys), ['events', 'A'], 'repeat:\n\tfreq: ${daily}'), keys).toBe('A has no start that a rule could repeat.');
+            expect(inserted(event(keys), ['events', 'A'], 'alarms: [${-10m}]'), keys).toContain('alarms: [|-10m|]');
+        }
+        const aliased = '---\nevents:\n  A:\n    start: &day 2026-12-01\n  B:\n    start: *day\n---\n';
+        expect(inserted(aliased, ['events', 'B'], 'repeat:\n\tfreq: ${daily}')).toContain('freq: |daily|');
+    });
 });
 
 describe('plainText', () => {
