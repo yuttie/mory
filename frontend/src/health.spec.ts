@@ -78,6 +78,7 @@ describe('frontmatterChecks', () => {
         ['a value no alternative fits', { events: { standup: { start: '2026-10-01', alarms: 5 } } }, ['/events/standup/alarms: must be string or array']],
         ['an alarm', { events: { standup: { start: '2026-10-01', alarms: ['10m'] } } }, ['/events/standup/alarms/0: is not in the form it should be, such as -10m or -1h: "10m"']],
         ['an event naming no occurrence', { events: { e: { end: '2026-01-01' } } }, ['/events/e: must have one of start, instances, times']],
+        ['each of two such events', { events: { e: { note: 'a' }, f: { note: 'b' } } }, ['/events/e: must have one of start, instances, times', '/events/f: must have one of start, instances, times']],
         ['a key not allowed', { task: { status: { kind: 'todo' }, foo: 3 } }, ['/task: must not have foo']],
         ['a status missing what its kind needs', { task: { status: { kind: 'done' } } }, ['/task/status: must have required property \'completed_at\'']],
         ['a status of no kind', { task: { status: { kind: 'finished' } } }, ['/task/status/kind: must be one of backlog, todo, in_progress, waiting, blocked, on_hold, done, canceled']],
