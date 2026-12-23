@@ -42,7 +42,7 @@ export function metadataOf(text: string): unknown {
 /// cursor is at: the frontmatter as a whole for a cursor that is not in it.
 export function scopeAt(text: string, offset: number | null): { scope: MetadataPath; key: string | null } {
     // Between two texts, as after the bracket that closes a list, it is at what its line starts with.
-    const place = offset === null ? null : placeAt(text, offset) ?? placeAt(text, lineTextAt(text, offset));
+    const place = offset === null ? null : placeAt(text, besideText(text, offset)) ?? placeAt(text, lineTextAt(text, offset));
     if (place === null) {
         return { scope: [], key: null };
     }
@@ -59,8 +59,21 @@ export function scopeAt(text: string, offset: number | null): { scope: MetadataP
 
 // Where the text of the line an offset is on starts.
 function lineTextAt(text: string, offset: number): number {
-    const line = text.lastIndexOf('\n', offset - 1) + 1;
-    return line + /^(?:[ ]|- )*/.exec(text.slice(line, offset))![0].length;
+    const indentation = /(?:[ ]|- )*/y;
+    indentation.lastIndex = text.lastIndexOf('\n', offset - 1) + 1;
+    return indentation.lastIndex + indentation.exec(text)![0].length;
+}
+
+// The offset within or against a text of its line, for one that is not: in the indentation of a line,
+// which would be a place in a mapping further out, and past the colon of a key, where a text would be
+// one with the key.
+function besideText(text: string, offset: number): number {
+    const start = lineTextAt(text, offset);
+    const next = (at: number) => text[at] ?? '\n';
+    if (offset < start && next(start) !== '\n') {
+        return start;
+    }
+    return text[offset - 1] === ':' && /\s/.test(next(offset)) ? offset - 1 : offset;
 }
 
 /// What to say of the mapping at `scope` in the note at `path`, whose frontmatter holds `metadata`.
