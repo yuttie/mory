@@ -62,7 +62,7 @@ export function ruleExamples(start: unknown, present: Present): FrontmatterExamp
     const read = parseWallClock(start);
     const date = read === null ? present.today : (start as string).trim().slice(0, 10);
     // A date no calendar has, as 2026-02-30, starts nothing.
-    const day = dayOf(Number.isNaN(Date.parse(`${date}T00:00:00Z`)) ? present.today : date);
+    const day = dayOf(taskInstant(date, present.zone) === undefined ? present.today : date);
     const rule = (title: string, ...lines: string[]) => ({ title, body: ['repeat:', ...lines.map((line) => `\t${line}`)].join('\n') });
     return [
         rule('every day', 'freq: daily'),
