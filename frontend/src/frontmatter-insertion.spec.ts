@@ -66,6 +66,11 @@ describe('insertionOf', () => {
         expect(inserted('---\nevents:\n  A:\n    repeat: { freq: daily }\n---\n', ['events', 'A'], 'repeat:\n\tfreq: ${daily}')).toBe('A has repeat already.');
         expect(inserted('---\nevents: { A: { start: 2026-12-01 } }\n---\n', ['events'], EVENT))
             .toBe('events is not written on lines of its own, so nothing can be added under it.');
+        // Nothing, but written: what goes below it would be under a word.
+        for (const nothing of ['null', '~']) {
+            expect(inserted(`---\nevents: ${nothing}\n---\n`, ['events'], EVENT), nothing)
+                .toBe('events is not written on lines of its own, so nothing can be added under it.');
+        }
     });
 });
 

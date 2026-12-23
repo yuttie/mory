@@ -71,7 +71,8 @@ function placeFor(source: string, path: readonly string[], body: string, unit: s
         if (pair === undefined) {
             return { at: endOfLines(node.range![2]), column, missing: path.slice(level) };
         }
-        if (pair.value === null || (YAML.isScalar(pair.value) && pair.value.value === null)) {
+        // A `null` written out is a word on its line, under which nothing goes.
+        if (pair.value === null || (YAML.isScalar(pair.value) && pair.value.value === null && !pair.value.source)) {
             // Named, with nothing under it yet: straight after its line.
             const keyEnd = (pair.key as YAML.Scalar).range![1];
             const lineEnd = source.indexOf('\n', keyEnd);
