@@ -105,6 +105,11 @@ describe('helpFor', () => {
         expect(helpFor(['events', '…'], null, null, 'a.md', present).examples.every(({ into }) => into === null)).toBe(true);
     });
 
+    it('changes, in its example, an occurrence the event does not leave out', () => {
+        const { examples } = help('---\nevents:\n  A:\n    start|: 2026-12-23\n    repeat: { freq: daily }\n    exclusions: [2026-12-23]\n---\n');
+        expect(examples.find(({ title }) => title === 'one occurrence changed')!.body).toContain('at: ${2026-12-24}');
+    });
+
     // An example that is marked once it is in would teach the mistake.
     it.each([
         ['a note without frontmatter', '# A|\n', 'a.md'],

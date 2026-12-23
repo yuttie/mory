@@ -199,6 +199,26 @@ describe('completionsAt, values', () => {
         expect(labels(inEvent(`${rule}    overrides:\n      - at: 2028-03|\n`))).toHaveLength(5);
     });
 
+    it('offers no moment that is no occurrence to what adjusts one', () => {
+        const series = (rule: string, adjustment: string) => labels(inEvent(`    repeat: ${rule}\n${adjustment}\n`));
+        // The 24th is tomorrow, and a Thursday.
+        expect(series('{ freq: weekly }', '    exclusions:\n      - 2026-12-24|')).toEqual([]);
+        expect(series('{ freq: weekly }', '    exclusions:\n      - 2026-12-30 1|')).toEqual(['2026-12-30 10:00:00+09:00']);
+        expect(series('{ freq: weekly }', '    overrides:\n      - at: 2026-12-30 11|')).toEqual([]);
+        // Over before today.
+        expect(labels('---\nevents:\n  A:\n    start: 2026-01-01\n    repeat: { freq: daily, count: 3 }\n    exclusions:\n      - |\n---\n')).toEqual([]);
+        expect(labels('---\nevents:\n  A:\n    start: 2026-01-01\n    exclusions:\n      - |\n---\n')).toEqual([]);
+        // An hour of one digit, as a time is typed anywhere.
+        expect(labels('---\nevents:\n  A:\n    start: 2026-12-23 09:00:00+09:00\n    repeat: { freq: daily }\n    exclusions:\n      - 2026-12-30 9|\n---\n')).toEqual(['2026-12-30 09:00:00+09:00']);
+    });
+
+    it('offers no occurrence left out or changed already, however it is spelt', () => {
+        const adjusted = `    repeat: { freq: daily }\n    exclusions:\n      - 2026-12-24 10:00\n      - 2026-12-25 01:00:00Z\n`;
+        const before = (written: string) => labels(inEvent(adjusted + written)).filter((label) => label < '2026-12-28');
+        expect(before('      - |\n')).toEqual(['2026-12-23 10:00:00+09:00', '2026-12-26 10:00:00+09:00', '2026-12-27 10:00:00+09:00']);
+        expect(before('    overrides:\n      - at: 2026-12-26 10:00\n        name: X\n      - at: |\n')).toEqual(['2026-12-23 10:00:00+09:00', '2026-12-27 10:00:00+09:00']);
+    });
+
     it('offers the occurrences of a rule in another zone at the moments they are', () => {
         const rule = '    repeat: { freq: daily, tz: America/New_York }\n    exclusions:\n      - ';
         // 10:00 in New York, where a day starts fourteen hours later than in Tokyo in winter.
