@@ -56,6 +56,9 @@ export interface FrontmatterPlace {
     besideKey: boolean;
     /// Whether the key is followed by its colon already.
     hasColon: boolean;
+    /// Whether something else stands where a key or a value would go, so that one written there
+    /// would run into it or take its place.
+    taken: boolean;
     /// How far the text is from the first character of its line that is not a space.
     indent: number;
     /// What the frontmatter holds, the text at the cursor left out.
@@ -120,6 +123,31 @@ export function valuesOf(source: string): unknown {
     }
 }
 
+// Whether a key or a value written over `from` to `to` would run into something else, or put it out
+// of its place. `text` ends with the frontmatter, and `runsOn` says that what is there goes on over
+// the lines below, as a plain text does.
+function isTaken({ at, flow }: Found, text: string, from: number, to: number, typed: string, runsOn: boolean): boolean {
+    const before = text.slice(text.lastIndexOf('\n', from - 1) + 1, from);
+    const after = text.slice(to);
+    // Against a word the cursor is in it, and against anything else before it or after it: a text in
+    // quotes, a list, an anchor, a comment, the dash of an item.
+    if (typed === '' && (/[^\s[{,]$/.test(before) || /^(?:[#&*!|>"'{[]|-(?=\s|$))/.test(text.slice(from)))) {
+        return true;
+    }
+    if (/^[ \t]*:(?=\s|$)/.test(after)) {
+        return false;
+    }
+    if (flow) {
+        return typed === '' && (runsOn || !/^[ \t]*(?:[,\]}\n]|#|$)/.test(after));
+    }
+    // How far in the next line starts: further than this one, or an item beside it, it would come
+    // under what is written here.
+    const below = /^.*\n(?:[ \t]*(?:#.*)?\n)*( *(?:- )?)[^\s#]/.exec(after)?.[1].length ?? 0;
+    return !/^[ \t]*(?:\n|#|$)/.test(after)
+        || (at === 'value' ? runsOn : !/^[ -]*$/.test(before))
+        || below > before.length;
+}
+
 /// Where in the note's frontmatter `offset` is, or `null` outside it and where nothing of the schema
 /// is written: in a comment, in a text of several lines, and past the end of a value.
 export function placeAt(text: string, offset: number): FrontmatterPlace | null {
@@ -145,10 +173,14 @@ export function placeAt(text: string, offset: number): FrontmatterPlace | null {
     if (typed.includes('\n')) {
         return null;
     }
-    // A quote not yet closed takes in the rest of the frontmatter, and a plain text the lines after
-    // it indented further.
-    const closes = quote !== null && source[range[1] - 1] === quote && range[1] - 1 > cursor ? 1 : 0;
-    const rest = source.slice(cursor + CURSOR.length, range[1] - closes).split('\n', 1)[0].trimEnd();
+    const after = source.slice(cursor + CURSOR.length, range[1]);
+    const runsOn = after.includes('\n');
+    // A plain text takes in the lines after it that are indented further, and a quote not yet closed
+    // the rest of the frontmatter. No key of mory's holds a space, so a word after one being typed is
+    // a key of its own: `byday` in `{ in| byday: [mon] }`.
+    const rest = quote !== null
+        ? (!runsOn && after.endsWith(quote) ? after.slice(0, -1) : '')
+        : (found.at === 'key' ? /^\S*/ : /^.*/).exec(after)![0].trimEnd();
     const lineStart = source.lastIndexOf('\n', start - 1) + 1;
     const from = span.from + start;
     const to = offset + rest.length;
@@ -162,6 +194,7 @@ export function placeAt(text: string, offset: number): FrontmatterPlace | null {
         flow: found.flow,
         besideKey: found.at === 'value' && found.keyEnd !== null && !source.slice(found.keyEnd, start).includes('\n'),
         hasColon: /^["']?[ \t]*:(?=\s|$)/.test(text.slice(to, span.to)),
+        taken: quote === null && isTaken(found, text.slice(0, span.to), from, to, typed, runsOn),
         indent: start - lineStart - (/^ */.exec(source.slice(lineStart))?.[0].length ?? 0) - (quote === null ? 0 : 1),
         // Read again without the text at the cursor: with it, a key not yet followed by its colon
         // goes on into the line below, and `re` above `start: 2026-12-24` is the one key `re start`.
