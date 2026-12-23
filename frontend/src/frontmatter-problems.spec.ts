@@ -173,6 +173,19 @@ describe('frontmatterProblems', () => {
         ]);
     });
 
+    it('suggests only a key that would do there', () => {
+        // Written by moried, which refuses a note that brings its own.
+        expect(marked('created-at: 2026-12-24')).toEqual([]);
+        // A block that makes no task of a note outside the task tree.
+        expect(marked('tasks: [a]')).toEqual([]);
+        expect(marked('tasks: [a]\ntask:\n  status:\n    kind: todo', task)).toEqual(['2 ? [tasks] tasks is no key mory reads here.']);
+        // There already, or not to stand beside what is.
+        expect(marked('tag: a\ntags: [b]')).toEqual(['2 ? [tag] tag is no key mory reads here.']);
+        expect(marked(event('starts: 10:00'))).toEqual(['5 ? [starts] starts is no key mory reads here.']);
+        // The older spelling of `instances`.
+        expect(marked(event('time: 10:00'))).toEqual(['5 ? [time] time is no key mory reads here.']);
+    });
+
     it('reads through an alias, and survives one that names nothing', () => {
         expect(marked('events:\n  A: &a\n    start: soon\n  B: *a')[0]).toBe('4 ! [soon] Invalid start "soon" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00');
         expect(marked('events: *none')).toEqual(['2 ! [*none] Unresolved alias (the anchor must be set before the alias): none']);
