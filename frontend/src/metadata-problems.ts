@@ -54,17 +54,27 @@ const statusValidators = new Map((definitions['task-status'].oneOf ?? []).map(({
     ajv.compile({ definitions, $ref }),
 ]));
 
+// Two of the examples a schema gives, to say its form by.
+function suchAs(examples: unknown): string {
+    return Array.isArray(examples) ? `, such as ${examples.slice(0, 2).join(' or ')}` : '';
+}
+
 // A message for a schema error, without the path it is at.
 function schemaMessage(error: DefinedError): string {
     switch (error.keyword) {
         // A pattern is a regular expression no reader should have to parse, such as the alarm
         // grammar's: the value it refused says more.
         case 'pattern':
-            return `is not in the form it should be: "${describeValue(error.data)}"`;
+            return `is not in the form it should be${suchAs(error.parentSchema?.examples)}: "${describeValue(error.data)}"`;
         case 'additionalProperties':
             return `must not have ${error.params.additionalProperty}`;
         case 'enum':
             return `must be one of ${error.params.allowedValues.join(', ')}`;
+        // Only keys that may not stand together are refused so.
+        case 'not': {
+            const { required } = error.schema as { required?: string[] };
+            return required === undefined ? 'is invalid' : `must not have both ${required.join(' and ')}`;
+        }
         default:
             return error.message ?? 'is invalid';
     }
