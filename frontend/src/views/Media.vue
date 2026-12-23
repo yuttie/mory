@@ -93,8 +93,9 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { onBeforeRouteUpdate, useRoute } from 'vue-router';
+import type { RouteLocationNormalizedLoaded } from 'vue-router';
 import { apiFilesUrl } from '@/api-url';
 import { getAxios } from '@/axios';
 import { encodePath } from '@/encode-path';
@@ -116,14 +117,13 @@ const error = ref(false);
 const errorMessage = ref('');
 const mimeType = ref('');
 const pdfBlobUrl = ref('');
+// The file shown. Taken from the address as the view stays for another, not as it is left for
+// another view, whose address names no media file.
+const filename = ref(filenameOf(route));
+// Counts the loads, for an answer of the file left to change nothing of the one shown.
+let latestLoad = 0;
 
 // Computed properties
-const filename = computed(() => {
-  // In Vue Router 4, the repeatable :path* parameter is an array of path segments
-  const path = route.params.path;
-  return (Array.isArray(path) ? path.join('/') : path) || 'unknown';
-});
-
 const mediaUrl = computed(() => {
   // For PDFs, use the blob URL if available
   if (mediaType.value === 'pdf' && pdfBlobUrl.value) {
@@ -148,21 +148,44 @@ const mediaType = computed(() => {
 
 // Lifecycle hooks
 onMounted(() => {
-    if (typeof document !== 'undefined') {
-        document.title = `${filename.value} | ${import.meta.env.VITE_APP_NAME}`;
-    }
     loadMediaInfo();
 });
 
+onBeforeRouteUpdate((to) => {
+    filename.value = filenameOf(to);
+});
+
 onUnmounted(() => {
-    // Clean up blob URL to prevent memory leaks
-    if (pdfBlobUrl.value) {
-        URL.revokeObjectURL(pdfBlobUrl.value);
-    }
+    latestLoad += 1;
+    releasePdf();
+});
+
+// Watchers
+watch(filename, () => {
+    loadMediaInfo();
 });
 
 // Methods
+function filenameOf(location: Pick<RouteLocationNormalizedLoaded, 'params'>): string {
+    // In Vue Router 4, the repeatable :path* parameter is an array of path segments
+    const path = location.params.path;
+    return (Array.isArray(path) ? path.join('/') : path) || 'unknown';
+}
+
+// A blob is held for as long as the page is open unless its URL is let go of.
+function releasePdf() {
+    if (pdfBlobUrl.value) {
+        URL.revokeObjectURL(pdfBlobUrl.value);
+        pdfBlobUrl.value = '';
+    }
+}
+
 async function loadMediaInfo() {
+    latestLoad += 1;
+    const load = latestLoad;
+    const path = filename.value;
+    document.title = `${path} | ${import.meta.env.VITE_APP_NAME}`;
+    releasePdf();
     try {
         isLoading.value = true;
         error.value = false;
@@ -170,7 +193,10 @@ async function loadMediaInfo() {
 
         // The MIME type comes from the file listing, which the store serves from its
         // cache when the repository has not moved since it was taken.
-        const fileEntry = await files.entry(filename.value);
+        const fileEntry = await files.entry(path);
+        if (load !== latestLoad) {
+            return;
+        }
 
         if (!fileEntry) {
             notFound.value = true;
@@ -188,12 +214,20 @@ async function loadMediaInfo() {
 
         // For PDFs, fetch the content and convert to a blob URL
         if (fileEntry.mime_type === 'application/pdf') {
-            await loadPdfContent();
+            await loadPdfContent(path, load);
         }
 
     } catch (err: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+        if (load !== latestLoad) {
+            return;
+        }
         if (err.response?.status === 401) {
-            emit('tokenExpired', () => loadMediaInfo());
+            emit('tokenExpired', () => {
+                // Back may have left it for another file, which asks for its own.
+                if (load === latestLoad) {
+                    loadMediaInfo();
+                }
+            });
         } else if (err.response?.status === 404) {
             notFound.value = true;
         } else {
@@ -201,7 +235,9 @@ async function loadMediaInfo() {
             errorMessage.value = 'Failed to load media information';
         }
     } finally {
-        isLoading.value = false;
+        if (load === latestLoad) {
+            isLoading.value = false;
+        }
     }
 }
 
@@ -216,28 +252,24 @@ function onMediaError() {
     errorMessage.value = 'Failed to load media content';
 }
 
-async function loadPdfContent() {
+async function loadPdfContent(path: string, load: number) {
     try {
         const axios = getAxios();
-        const response = await axios.get(`/files/${encodePath(filename.value)}`, {
+        const response = await axios.get(`/files/${encodePath(path)}`, {
             responseType: 'arraybuffer'
         });
+        if (load !== latestLoad) {
+            return;
+        }
 
         // Convert the PDF arraybuffer to a blob URL
         const blob = new Blob([response.data], { type: 'application/pdf' });
-
-        // Clean up previous blob URL if it exists
-        if (pdfBlobUrl.value) {
-            URL.revokeObjectURL(pdfBlobUrl.value);
-        }
 
         // Create new blob URL
         pdfBlobUrl.value = URL.createObjectURL(blob);
 
     } catch (err: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
         console.error('Failed to load PDF content:', err);
-        // Fall back to direct URL if blob URL fails
-        pdfBlobUrl.value = '';
         throw err;
     }
 }
