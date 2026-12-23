@@ -12,7 +12,7 @@ import { frontmatterSpan } from '@/frontmatter-place';
 import { LEGACY_TASK_KEYS, eventErrorMessage, isUnusableStart, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { type MetadataPath, isMapping, shapesAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
-import { parseWallClock } from '@/recurrence';
+import { readDatetime } from '@/recurrence';
 
 export interface FrontmatterProblem {
     /// Its span in the note's text.
@@ -134,8 +134,8 @@ export function frontmatterProblems(
         else {
             places = isStart ? [at.valueAt(['events', name, 'start'])] : at.holding(['events', name], [property], value);
         }
-        // Written as it should be, and naming nothing.
-        const isUnmet = (property === 'exclusions' || property === 'at') && parseWallClock(value) !== null;
+        // Read, as the calendar reads it, and naming nothing.
+        const isUnmet = (property === 'exclusions' || property === 'at') && readDatetime(value) !== null;
         for (const place of places) {
             add('error', isUnmet
                 ? `The rule of "${name}" has no occurrence at "${value}"`
