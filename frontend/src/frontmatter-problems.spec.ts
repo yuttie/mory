@@ -197,6 +197,15 @@ describe('frontmatterProblems', () => {
         expect(marked(event('time: 10:00'))).toEqual(['5 ? [time] time is no key mory reads here.']);
     });
 
+    // Each mistake was looked for through the whole list, and met again at every occurrence, which took
+    // 39 seconds of 3000, past what a test is given.
+    it('marks the mistakes of a long list in time', () => {
+        const times = Array.from({ length: 3000 }, () => ['  - start: 2026-12-24', '    end: 5', '    note: 5']).flat();
+        const found = frontmatterProblems(`---\n${event('times:', ...times)}\n---\n`, note, present);
+        expect(found).toHaveLength(6000);
+        expect(found.at(-1)).toMatchObject({ line: 9005, message: 'note: must be string' });
+    });
+
     it('looks again only at what bears on it', () => {
         const text = '---\ntags: 5\n---\n\n# A\n';
         const first = frontmatterProblems(text, note, present);

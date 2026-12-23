@@ -6,7 +6,7 @@ import YAML from 'yaml';
 
 import type { ListEntry2 } from '@/api';
 import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@/events';
-import { MORIED_SCALARS, sameValue } from '@/frontmatter';
+import { MORIED_SCALARS } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterSpan, frontmatterSpan } from '@/frontmatter-place';
 import { WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
@@ -53,13 +53,17 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
     // One mistake is said once, by whichever check comes to it first, so a place an earlier check marked
     // is left to it. Several mistakes one check finds at one place are each said: a canceled status is
     // missing both when and why.
-    let checked = 0;
+    let check = 0;
     const nextCheck = () => {
-        checked = found.length;
+        check += 1;
     };
+    const marked = new Map<string, { check: number; messages: Set<string> }>();
     const add = (severity: FrontmatterProblem['severity'], message: string, [from, to]: [number, number]) => {
-        if (!found.some((one, index) => one.from === span.from + from && one.to === span.from + to
-            && (index < checked || one.message === message))) {
+        const place = `${from}-${to}`;
+        const mark = marked.get(place) ?? { check, messages: new Set() };
+        if (mark.check === check && !mark.messages.has(message)) {
+            marked.set(place, mark);
+            mark.messages.add(message);
             found.push({ from: span.from + from, to: span.from + to, severity, message });
         }
     };
@@ -142,7 +146,15 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
         ...taskDatesFromEntries([entry], days, note).errors.map((error) => ({ error, isTask: true })),
     ];
     nextCheck();
+    // A series meets one mistake again at each of its occurrences, and every place that holds it is
+    // marked the first time.
+    const met = new Set<string>();
     for (const { error: [property, value, name], isTask } of refusals) {
+        const refusal = JSON.stringify([isTask, property, name, identityOf(value)]);
+        if (met.has(refusal)) {
+            continue;
+        }
+        met.add(refusal);
         const isStart = isUnusableStart(property, value);
         // Said already, in the schema's words: what is missing, and a rule it refuses a part of. It has
         // nothing to say of a list with no occurrence in it.
@@ -197,9 +209,19 @@ function wordAt(source: string, from: number, to: number): [number, number] {
 }
 
 function finished(text: string, found: readonly Omit<FrontmatterProblem, 'line'>[]): FrontmatterProblem[] {
-    return found
-        .map((problem) => ({ ...problem, line: text.slice(0, problem.from).split('\n').length }))
-        .sort((a, b) => a.from - b.from);
+    let line = 1;
+    let counted = 0;
+    return [...found].sort((a, b) => a.from - b.from).map((problem) => {
+        line += text.slice(counted, problem.from).split('\n').length - 1;
+        counted = problem.from;
+        return { ...problem, line };
+    });
+}
+
+// A value as a text of its own, which two values share only where they are the same. JSON alone writes
+// an infinite number as `null`.
+function identityOf(value: unknown): string {
+    return typeof value === 'object' && value !== null ? JSON.stringify(value) : `${typeof value} ${String(value)}`;
 }
 
 // What to write instead of a value the calendar refuses, where there is something to say.
@@ -227,15 +249,35 @@ interface Written {
 
 // Where the keys and values of a document are written, as spans of its source.
 class Places {
+    // By the mapping and the key's name, and by what was asked of `holding`: a note may list
+    // thousands of occurrences, each with its mistake.
+    private readonly pairs = new Map<YAML.YAMLMap, Map<string, YAML.Pair>>();
+    private readonly held = new Map<string, Map<string, [number, number][]>>();
+
     constructor(private readonly document: YAML.Document, private readonly source: string) {}
+
+    private pairIn(node: YAML.YAMLMap, name: string): YAML.Pair | undefined {
+        let pairs = this.pairs.get(node);
+        if (pairs === undefined) {
+            pairs = new Map();
+            for (const pair of node.items) {
+                // A null key is an empty text to JavaScript.
+                const key = String(YAML.isScalar(pair.key) ? pair.key.value ?? '' : pair.key);
+                if (!pairs.has(key)) {
+                    pairs.set(key, pair);
+                }
+            }
+            this.pairs.set(node, pairs);
+        }
+        return pairs.get(name);
+    }
 
     private pairAt(path: readonly string[]): Written {
         let found: Written = { key: null, value: this.document.contents };
         for (const step of path) {
             const node = YAML.isAlias(found.value) ? found.value.resolve(this.document) : found.value;
             if (YAML.isMap(node)) {
-                // A null key is an empty text to JavaScript.
-                const pair = node.items.find(({ key }) => String(YAML.isScalar(key) ? key.value ?? '' : key) === step);
+                const pair = this.pairIn(node, step);
                 if (pair === undefined) {
                     return found;
                 }
@@ -296,21 +338,42 @@ class Places {
     /// Each place under `path` where one of `properties` holds `value`, alone or in a list; the key
     /// `path` ends with where there is none, as for a value inherited through an alias.
     holding(path: readonly string[], properties: readonly string[], value: unknown): [number, number][] {
-        const found: [number, number][] = [];
         const root = this.pairAt(path);
-        const holds = (node: unknown) => sameValue(YAML.isNode(node) ? node.toJS(this.document) : node, value);
+        const asked = JSON.stringify([path, properties]);
+        let held = this.held.get(asked);
+        if (held === undefined) {
+            held = this.valuesUnder(root.value, properties);
+            this.held.set(asked, held);
+        }
+        return held.get(properties.includes('repeat') ? A_RULE : identityOf(value)) ?? [this.span(root, true)];
+    }
+
+    // Where each value that one of `properties` holds is, and each item of a list one holds.
+    private valuesUnder(root: unknown, properties: readonly string[]): Map<string, [number, number][]> {
+        const held = new Map<string, [number, number][]>();
+        const add = (identity: string, place: [number, number]) => {
+            const places = held.get(identity);
+            if (places === undefined) {
+                held.set(identity, [place]);
+            }
+            else {
+                places.push(place);
+            }
+        };
+        const identify = (node: unknown) => identityOf(YAML.isNode(node) ? node.toJS(this.document) : node);
         const visit = (node: unknown): void => {
             if (YAML.isMap(node)) {
                 for (const pair of node.items) {
                     if (YAML.isScalar(pair.key) && properties.includes(String(pair.key.value))) {
-                        const { key, value: held } = pair;
-                        // What is said of a rule is a sentence, and about the whole of it.
-                        const isRule = key.value === 'repeat';
-                        if (isRule || holds(held)) {
-                            found.push(this.span(pair, isRule));
+                        const { key, value } = pair;
+                        if (key.value === 'repeat') {
+                            add(A_RULE, this.span(pair, true));
                         }
-                        else if (YAML.isSeq(held)) {
-                            found.push(...held.items.filter(holds).map((item) => this.span({ key, value: item })));
+                        else {
+                            add(identify(value), this.span(pair));
+                            if (YAML.isSeq(value)) {
+                                value.items.forEach((item) => add(identify(item), this.span({ key, value: item })));
+                            }
                         }
                     }
                     visit(pair.value);
@@ -320,10 +383,13 @@ class Places {
                 node.items.forEach(visit);
             }
         };
-        visit(root.value);
-        return found.length > 0 ? found : [this.span(root, true)];
+        visit(root);
+        return held;
     }
 }
+
+// What is said of a rule is a sentence, and about the whole of it rather than a value it holds.
+const A_RULE = 'repeat';
 
 // The keys of mappings the schema describes that it does not know, and leaves be: `categori`. At the
 // top a note may hold keys of its reader's own, so only one that is nearly a key of mory's is told.
