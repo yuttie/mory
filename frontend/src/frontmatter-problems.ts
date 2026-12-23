@@ -9,9 +9,9 @@ import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@
 import { MORIED_SCALARS } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterSpan, frontmatterSpan } from '@/frontmatter-place';
-import { controlCharacters, unreadFence } from '@/frontmatter-unread';
+import { controlCharacters, unlistedKeys, unreadFence } from '@/frontmatter-unread';
 import { TAGS_IN_MORY, WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
-import { type MetadataPath, isMapping, keysOf, shapesAt } from '@/metadata-shape';
+import { type MetadataPath, isMapping, keysOf, shapesAt, valueAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
 import { readDatetime } from '@/recurrence';
 import { tagsOf } from '@/tags';
@@ -154,6 +154,15 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
     }
 
     const at = new Places(document, source);
+    for (const { pair, message, path } of unlistedKeys(document)) {
+        add('error', message, at.keyOf(pair));
+        // No reader of the listing meets what is under it.
+        const holder = path === undefined ? undefined : valueAt(path.slice(0, -1), metadata);
+        if (isMapping(holder)) {
+            delete holder[String(path!.at(-1))];
+        }
+    }
+    nextCheck();
     // The keys of each rule that the schema refuses something of.
     const refusedRules = new Map<string, Set<string>>();
     for (const { at: pointer, key, message } of metadataProblems(metadata)) {
@@ -384,6 +393,12 @@ class Places {
             found = found.above;
         }
         return found?.name;
+    }
+
+    /// The key of a pair, its value where the key is empty, or the colon where both are.
+    keyOf({ key, value }: YAML.Pair): [number, number] {
+        const at = YAML.isNode(key) && key.range ? key.range[0] : 0;
+        return this.span({ key, value, dash: [at, at + 1] }, true);
     }
 
     /// The key a path ends with, or the nearest above it that is written.

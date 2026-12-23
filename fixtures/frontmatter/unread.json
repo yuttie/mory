@@ -119,5 +119,81 @@
         "name": "dots in CRLF",
         "text": "---\r\ntags: [a]\r\n...\r\n# T\r\n",
         "unread": []
+    },
+    {
+        "name": "a null key",
+        "text": "---\nevents:\n    ~:\n        start: 2026-01-01\n---\n",
+        "unread": [
+            "The listing leaves out a null key in `events`, a frontmatter key JSON cannot hold, with its value: quote or rename the key to keep it"
+        ]
+    },
+    {
+        "name": "a key that is not a number, and infinite ones",
+        "text": "---\n.nan: 1\n.inf: 2\n-.inf: 3\n---\n",
+        "unread": [
+            "The listing leaves out `.nan` at the top level, a frontmatter key JSON cannot hold, with its value: quote or rename the key to keep it",
+            "The listing leaves out `.inf` at the top level, a frontmatter key JSON cannot hold, with its value: quote or rename the key to keep it",
+            "The listing leaves out `-.inf` at the top level, a frontmatter key JSON cannot hold, with its value: quote or rename the key to keep it"
+        ]
+    },
+    {
+        "name": "a list and a mapping for a key",
+        "text": "---\nevents: { [a]: 1, { b: c }: 2 }\n---\n",
+        "unread": [
+            "The listing leaves out a list key in `events`, a frontmatter key JSON cannot hold, with its value: quote or rename the key to keep it",
+            "The listing leaves out a mapping key in `events`, a frontmatter key JSON cannot hold, with its value: quote or rename the key to keep it"
+        ]
+    },
+    {
+        "name": "a tagged key",
+        "text": "---\n!foo a: 1\n---\n",
+        "unread": [
+            "The listing leaves out a key tagged `!foo` at the top level, a frontmatter key JSON cannot hold, with its value: quote or rename the key to keep it"
+        ]
+    },
+    {
+        "name": "a null key in a list",
+        "text": "---\nx:\n    - a: 1\n    - b: { ~: 2 }\n---\n",
+        "unread": [
+            "The listing leaves out a null key in `x.1.b`, a frontmatter key JSON cannot hold, with its value: quote or rename the key to keep it"
+        ]
+    },
+    {
+        "name": "a number and a text alike",
+        "text": "---\nevents:\n    1:\n        start: 2026-01-01\n    \"1\":\n        start: 2026-01-02\n---\n",
+        "unread": [
+            "The listing keeps only the later of two frontmatter keys named `1` in `events`, as JSON holds one: rename one to keep both"
+        ]
+    },
+    {
+        "name": "a boolean and a text alike",
+        "text": "---\ntrue: 1\n\"true\": 2\n---\n",
+        "unread": [
+            "The listing keeps only the later of two frontmatter keys named `true` at the top level, as JSON holds one: rename one to keep both"
+        ]
+    },
+    {
+        "name": "three alike",
+        "text": "---\n\"16\": 1\n0x10: 2\n'16 ': 3\n---\n",
+        "unread": [
+            "The listing keeps only the later of two frontmatter keys named `16` at the top level, as JSON holds one: rename one to keep both"
+        ]
+    },
+    {
+        "name": "a float and an integer, which are not alike",
+        "text": "---\n1.0: a\n1: b\n---\n",
+        "unread": []
+    },
+    {
+        "name": "a float and a text alike",
+        "text": "---\n1.0: a\n\"1.0\": b\n---\n",
+        "unread": [
+            "The listing keeps only the later of two frontmatter keys named `1.0` at the top level, as JSON holds one: rename one to keep both"
+        ]
+    },
+    {
+        "name": "keys that only look alike",
+        "text": "---\n017: a\n17: b\n~x: c\nnull_: d\n---\n",
+        "unread": []
     }
 ]
