@@ -536,6 +536,15 @@ async function updateRenderedChunked() {
             } catch (error) {
                 parseError = error;
             }
+            // Replaced by a newer render meanwhile, whose chunks are not this one's to take away.
+            if (controller.signal.aborted) {
+                return;
+            }
+        }
+
+        // Said here of a text with nothing under its frontmatter, which has no chunk to say it with.
+        if (newMarkdownChunks.length === 0) {
+            updateRenderedState(metadata, parseError, []);
         }
 
         // Render each chunk progressively
