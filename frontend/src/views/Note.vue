@@ -1532,7 +1532,9 @@ async function relocate(from: string, run: () => Promise<string | null>) {
         // Only from the note itself: a reader who has gone on to another while the rename was
         // under way has its text in the view now, which would be shown as the renamed note's.
         if (to !== null && notePath.value === from) {
-            skipNextPathWatch = true;
+            // Unless there is no text of it to take along: read again meanwhile, by a reader who left
+            // and came back, it may have been gone from here already.
+            skipNextPathWatch = !isLoading.value && !notFound.value && !loadFailed.value;
             textPath.value = to;
             ownNavigation = true;
             // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
