@@ -197,6 +197,7 @@ test('saves nothing at the address gone back to from a login a save asked for', 
     await expect(page.getByRole('heading', { name: 'Not Found' })).toBeVisible();
     await page.waitForTimeout(300);
     expect(repository.writes).toEqual([]);
+    await expect(page.getByText('"new.md", left meanwhile, was not saved: the session had expired.')).toBeVisible();
 });
 
 // Coming back to the window compares the note shown with what is upstream, and a click on an event
@@ -327,5 +328,43 @@ for (const back of ['found gone', 'being read']) {
         await expect(page).toHaveTitle(/^Plan /);
         await expect(page.getByRole('heading', { name: 'Plan', exact: true })).toBeVisible();
         await expect(page.getByRole('heading', { name: 'Not Found' })).toHaveCount(0);
+    });
+}
+
+// What was asked of a note and failed is told, wherever its reader is by then: a new note nothing was
+// typed in is left without a question.
+for (const [to, shown] of [['/note/other.md', /^Other /], ['/files', /^Files /]] as const) {
+    test(`says of a note left for ${to} that it was not saved`, async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.route(`${API_URL}notes/new.md`, (route) => route.fulfill({ status: 409, body: 'No room for it.', contentType: 'text/plain' }));
+        const answer = await hold(page, 'notes/new.md');
+        await page.goto('/note/new.md?mode=create');
+        await expect(page).toHaveTitle(/^new\.md /);
+        const asked = page.waitForRequest((request) => request.method() === 'PUT');
+        await page.keyboard.press('ControlOrMeta+s');
+        await asked;
+        await push(page, to);
+        await expect(page).toHaveTitle(shown);
+        answer();
+        const notice = page.locator('.v-snackbar').filter({ hasText: '"new.md", left meanwhile, was not saved: No room for it.' });
+        await expect(notice).toBeVisible();
+        await expect(notice.getByRole('button', { name: 'Copy' })).toBeVisible();
+    });
+
+    test(`says of a note left for ${to} that it was not renamed`, async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await page.goto('/note/plan.md');
+        await expect(page).toHaveTitle(/^Plan /);
+        await page.getByRole('button', { name: 'Rename' }).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByRole('textbox', { name: 'New name' }).fill('project.md');
+        await expect(dialog.getByRole('button', { name: 'Rename', exact: true })).toBeEnabled();
+        await page.route(`${API_URL}v2/renames`, (route) => route.fulfill({ status: 409, body: 'No room for it.', contentType: 'text/plain' }));
+        const answer = await hold(page, 'v2/renames');
+        await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
+        await push(page, to);
+        await expect(page).toHaveTitle(shown);
+        answer();
+        await expect(page.getByText('"plan.md", left meanwhile, was not renamed: No room for it.')).toBeVisible();
     });
 }
