@@ -254,3 +254,44 @@ test('compares a note being read with nothing of the one before', async ({ conte
     release();
     await expect(page).toHaveTitle(/^Other /);
 });
+
+// Each is opened of one note, and asks nothing more once another is shown under it, as a click on an
+// event alarm does: the answer would be made of the note moved to.
+test('closes the Rename and Move dialogs with the note they were opened for', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    const dialog = page.getByRole('dialog');
+    await page.getByRole('button', { name: 'Rename' }).click();
+    await dialog.getByRole('textbox', { name: 'New name' }).fill('project.md');
+    await expect(dialog.getByRole('button', { name: 'Rename', exact: true })).toBeEnabled();
+    await open(page, 'Other');
+    await expect(dialog).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Move' }).click();
+    await expect(dialog).toContainText('Other');
+    await open(page, 'Plan');
+    await expect(dialog).toHaveCount(0);
+    expect(repository.renames).toEqual([]);
+});
+
+test('asks no more about writing over a note left', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    const saves = savesAsked(page);
+    await page.goto('/note/plan.md');
+    await type(page, 'typed');
+    // Changed elsewhere since.
+    await page.route(`${API_URL}notes/plan.md`, (route) => route.fulfill({ status: 412, json: {} }));
+    await page.route(`${API_URL}v2/files/plan.md`, (route) => route.fulfill({
+        body: '# Plan B\n',
+        headers: { etag: '"b"', 'access-control-expose-headers': 'ETag' },
+        contentType: 'text/plain',
+    }));
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByRole('dialog')).toContainText('Really overwrite note?');
+    await push(page, '/note/other.md');
+    await leaveQuestion(page).getByRole('button', { name: 'Leave' }).click();
+    await expect(page).toHaveTitle(/^Other /);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(saves).toEqual(['/api/notes/plan.md']);
+});

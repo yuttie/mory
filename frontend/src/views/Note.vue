@@ -1606,6 +1606,11 @@ watch(notePath, async (newPath, oldPath) => {
         return;
     }
     if (newPath !== oldPath) {
+        // Each was opened for the note left, and would rename, move or save the one moved to. Back
+        // closes one rather than move under it, but a click on an event alarm moves.
+        renameDialogIsVisible.value = false;
+        moveDialogIsVisible.value = false;
+        showConfirmationDialog.value = false;
         await loadNoteFromRoute();
     }
 });
