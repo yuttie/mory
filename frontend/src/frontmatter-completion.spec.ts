@@ -252,6 +252,14 @@ describe('completionsAt, values', () => {
         expect(labels('---\nevents:\n  A:\n    start: 2026-12-31 20:00:00-05:00\n    repeat: { freq: yearly, tz: America/New_York }\n    exclusions:\n      - 2028|\n---\n')).toEqual(['2028-01-01 10:00:00+09:00']);
     });
 
+    it('looks no further ahead than a series may be meant to go', () => {
+        const exclusions = (typed: string) => labels(inEvent(`    repeat: { freq: daily }\n    exclusions:\n      - ${typed}|\n`));
+        // A year typed wrong, up to which every day would be counted.
+        expect(exclusions('2999')).toEqual([]);
+        expect(exclusions('9999')).toEqual([]);
+        expect(exclusions('2100-01-01')).toEqual(['2100-01-01 10:00:00+09:00']);
+    });
+
     it('offers weekdays, counted where the rule counts them', () => {
         expect(labels(inEvent('    repeat: { freq: weekly, byday: [|] }\n'))).toEqual(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
         expect(labels(inEvent('    repeat: { freq: monthly, byday: [3|] }\n'))).toContain('3wed');
