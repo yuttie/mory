@@ -278,12 +278,13 @@
                         <v-expansion-panel
                             class="metadata"
                             value="metadata"
-                            v-if="rendered.metadata"
+                            v-if="rendered.metadata || problems.length > 0"
                         >
                             <v-expansion-panel-title>
                                 <span>
                                     Metadata
                                     <v-tooltip
+                                        v-if="problemsText !== null"
                                         location="bottom"
                                         v-bind:color="problemsColor"
                                     >
@@ -292,7 +293,7 @@
                                                 v-bind="tooltipProps"
                                                 v-bind:color="problemsColor"
                                             >
-                                                {{ problems.length === 0 ? mdiCheck : mdiAlert }}
+                                                {{ problemsColor === 'success' ? mdiCheck : mdiAlert }}
                                             </v-icon>
                                         </template>
                                         <span>{{ problemsText }}</span>
@@ -315,8 +316,12 @@
                                         {{ problem.message }}
                                     </li>
                                 </ul>
+                                <span
+                                    v-if="unreadYaml !== null"
+                                    class="text-error font-weight-bold"
+                                >{{ unreadYaml }}</span>
                                 <pre
-                                    v-if="rendered.metadata.parseError === null"
+                                    v-if="rendered.metadata?.parseError === null"
                                     class="metadata-content"
                                 >{{ JSON.stringify(rendered.metadata.value, null, 2) }}</pre>
                             </v-expansion-panel-text>
@@ -620,12 +625,25 @@ const problems = computed(() => (takesFrontmatter(notePath.value)
     ? frontmatterProblems(settledText.value, frontmatter.value, presentIn(frontmatter.value.zone))
     : []));
 
+// Why the block a file that is no note opens with does not read. A note is told so where it does not.
+const unreadYaml = computed(() => {
+    const error = rendered.value.metadata?.parseError ?? null;
+    return error === null || takesFrontmatter(notePath.value) ? null : String(error);
+});
+
+// `null` for a file no mistakes were looked for in.
 const problemsText = computed(() => {
+    if (!takesFrontmatter(notePath.value)) {
+        return unreadYaml.value === null ? null : 'Does not read as YAML';
+    }
     const { length } = problems.value;
     return length === 0 ? 'No mistakes found' : length === 1 ? '1 mistake' : `${length} mistakes`;
 });
 
 const problemsColor = computed(() => {
+    if (unreadYaml.value !== null) {
+        return 'error';
+    }
     if (problems.value.length === 0) {
         return 'success';
     }
