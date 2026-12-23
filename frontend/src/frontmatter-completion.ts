@@ -158,8 +158,8 @@ function valuesAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], con
     const values = shapes.flatMap((shape) => valuesOf(shape, place, context, present));
     const list = place.path.slice(0, -1);
     const held = typeof place.path.at(-1) === 'number' ? valueAt(list, place.metadata) : undefined;
-    return values.filter(({ value }, index) => values.findIndex((other) => other.value === value) === index
-        && !(Array.isArray(held) && held.includes(value)));
+    const passed = new Set<unknown>(Array.isArray(held) ? held : []);
+    return values.filter(({ value }) => !passed.has(value) && passed.add(value));
 }
 
 function valuesOf({ schema, kinds, description }: MetadataShape, place: FrontmatterPlace, context: FrontmatterContext, present: Present): Value[] {
