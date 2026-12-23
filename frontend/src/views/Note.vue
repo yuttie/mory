@@ -321,9 +321,9 @@
                                     class="text-error font-weight-bold"
                                 >{{ unreadYaml }}</span>
                                 <pre
-                                    v-if="rendered.metadata?.parseError === null"
+                                    v-if="metadataText !== null"
                                     class="metadata-content"
-                                >{{ JSON.stringify(rendered.metadata.value, null, 2) }}</pre>
+                                >{{ metadataText }}</pre>
                             </v-expansion-panel-text>
                         </v-expansion-panel>
                         <v-expansion-panel
@@ -624,6 +624,20 @@ onUnmounted(() => window.clearTimeout(settling));
 const problems = computed(() => (takesFrontmatter(notePath.value)
     ? frontmatterProblems(settledText.value, frontmatter.value, presentIn(frontmatter.value.zone))
     : []));
+
+// `null` where there is no value to show, or one that JSON cannot write, as one that holds itself.
+const metadataText = computed(() => {
+    const { metadata } = rendered.value;
+    if (metadata === null || metadata.parseError !== null) {
+        return null;
+    }
+    try {
+        return JSON.stringify(metadata.value, null, 2);
+    }
+    catch {
+        return null;
+    }
+});
 
 // Why the block a file that is no note opens with does not read. A note is told so where it does not.
 const unreadYaml = computed(() => {

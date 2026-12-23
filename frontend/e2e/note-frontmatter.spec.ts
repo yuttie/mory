@@ -106,6 +106,22 @@ test('says beside the note that its frontmatter is never closed', async ({ conte
     await expect(page.locator('.problems li')).toHaveText(['Line 1: The frontmatter has no --- line to end it, so nothing reads it.']);
 });
 
+// JSON, which the panel shows the values in, has no way to write one.
+test('says beside the note that a value holds itself, in place of what it held', async ({ context, page }) => {
+    await mockBackend(context, { 'a.md': '---\nx: &x\n  a: 1234\n---\n\n# A\n' });
+    await openEditor(page, 'a.md');
+    await openMetadata(page);
+    await expect(page.locator('.metadata-content')).toContainText('1234');
+    await clickLine(page, 2);
+    await page.keyboard.press('End');
+    for (let i = 0; i < 4; i += 1) {
+        await page.keyboard.press('Backspace');
+    }
+    await page.keyboard.type('*x');
+    await expect(page.locator('.problems li')).toHaveText([/^Line 3: \*x is inside what it names/]);
+    await expect(page.locator('.metadata-content')).toHaveCount(0);
+});
+
 test('marks a task without frontmatter at its first line, and says it beside the note', async ({ context, page }) => {
     const path = `.tasks/${uuid(1)}.md`;
     await mockBackend(context, { [path]: '# Write\n\nBody\n' });
