@@ -24,6 +24,9 @@ export const useAppStore = defineStore('app', () => {
     // How many mounted views are showing their own controls in the app bar, through <AppBarContent>.
     // While any is, the app bar leaves out its generic title.
     const appBarClaims = ref(0);
+    // What came once the text it was for had been left or changed, for the app to say so over
+    // whatever is shown by then, as the view that asked may be gone. `content` is what would be lost.
+    const lateAnswers: Ref<{ message: string; content?: string }[]> = ref([]);
 
     // Getters
     const hasToken = computed(() => !!token.value);
@@ -99,6 +102,7 @@ export const useAppStore = defineStore('app', () => {
         serviceWorkerConfigured,
         draggingViewerContent,
         appBarClaims,
+        lateAnswers,
         // Getters
         hasToken,
         // Actions
