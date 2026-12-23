@@ -174,6 +174,16 @@ describe('completionsAt, values', () => {
         expect(offered('0b101')).toEqual(['007', '\'0b101\'']);
     });
 
+    it('writes on one line a tag that YAML would rather write on several', () => {
+        // A block, which a comment after it would become part of.
+        const tags = ['---', '...', '--- a', 'a\nb'];
+        for (const written of ['---\ntags:\n  - |\n---\n', '---\ntags: [|]\n---\n']) {
+            const inserts = complete(written, false, { ...context, tags })!.options.map(({ insert }) => insert);
+            expect(inserts.map((insert) => YAML.parse(`[${insert}]`)[0])).toEqual(tags);
+            expect(inserts.filter((insert) => insert.includes('\n'))).toEqual([]);
+        }
+    });
+
     it('offers the tags in use that the note does not have, quoted where they would read as something else', () => {
         expect(complete('---\ntags:\n  - work\n  - |\n---\n')!.options.map(({ insert }) => insert)).toEqual(['\'a: b\'', '\'2026\'', '日記']);
         expect(complete('---\ntags: [|]\n---\n')!.options.map(({ insert }) => insert)).toEqual(['work', '\'a: b\'', '\'2026\'', '日記']);
