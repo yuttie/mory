@@ -94,6 +94,8 @@ describe('frontmatterProblems', () => {
         expect(marked(event('repeat:', '  freq: weekly', '  until: 2026-01-01'))[0]).toMatch(/^5 ! \[repeat\] The rule of "A": until "2026-01-01" is before start/);
         expect(marked(event('repeat:', '  freq: weekly', 'exclusions:', '  - 2026-12-31 10:00:00+09:00'))).toEqual(['8 ! [2026-12-31 10:00:00+09:00] The rule of "A" has no occurrence at "2026-12-31 10:00:00+09:00"']);
         expect(marked(event('repeat:', '  freq: weekly', 'exclusions:', '  - soon'))).toEqual(['8 ! [soon] Invalid exclusions "soon" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00']);
+        // A day the rule does have, in a spelling the calendar does not read.
+        expect(marked(event('repeat:', '  freq: weekly', 'exclusions:', '  - 2026-12-30+09:00'))).toEqual(['8 ! [2026-12-30+09:00] Invalid exclusions "2026-12-30+09:00" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00']);
         expect(marked(event('repeat:', '  freq: weekly', 'overrides:', '  - at: 2026-12-31', '    name: b'))).toEqual(['8 ! [2026-12-31] The rule of "A" has no occurrence at "2026-12-31"']);
     });
 
