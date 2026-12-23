@@ -61,6 +61,35 @@ test('moves, kills and yanks with the Emacs keys', async ({ context, page }) => 
     await expect(lines).toHaveText(['# Plan', '', ' the reportWrite', '']);
 });
 
+// Playwright's keyboard is a US one, so the keys are sent as a browser tells of them on Dvorak: by
+// what they type, and by where they are.
+test('goes by the letters typed on Dvorak, not by those engraved', async ({ context, page }) => {
+    await chooseEmacs(context);
+    const repository = await mockBackend(context, NOTES);
+    await openPlan(page);
+    const lines = page.locator('.cm-line');
+    const press = (key: string, code: string, held: 'ctrlKey' | 'altKey' = 'ctrlKey') => page.locator('.cm-content').evaluate((content, init) => {
+        content.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }));
+    }, { key, code, keyCode: key.toUpperCase().charCodeAt(0), [held]: true });
+
+    await press('n', 'KeyL');
+    await press('n', 'KeyL');
+    await press('f', 'KeyY', 'altKey');
+    // The key engraved N.
+    await press('b', 'KeyN');
+    await press('k', 'KeyV');
+    await expect(lines).toHaveText(['# Plan', '', 'Writ', '']);
+
+    await press('s', 'Semicolon');
+    await expect(page.locator('.cm-search')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.cm-search')).toHaveCount(0);
+    expect(repository.writes).toEqual([]);
+    await press('x', 'KeyB');
+    await press('s', 'Semicolon');
+    await expect.poll(() => repository.writes.map(({ content }) => content)).toEqual(['# Plan\n\nWrit\n']);
+});
+
 test('searches a note with Ctrl+S, and saves it with Ctrl+X Ctrl+S', async ({ context, page }) => {
     await chooseEmacs(context);
     const repository = await mockBackend(context, NOTES);
