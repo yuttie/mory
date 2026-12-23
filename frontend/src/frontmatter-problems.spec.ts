@@ -94,6 +94,18 @@ describe('frontmatterProblems', () => {
         expect(marked(event('repeat:', '  freq: weekly', 'overrides:', '  - at: 2026-12-31', '    name: b'))).toEqual(['8 ! [2026-12-31] The rule of "A" has no occurrence at "2026-12-31"']);
     });
 
+    // As a list is typed, its next item is empty for a while.
+    it('marks an empty item of a list at its dash', () => {
+        expect(marked('created_at: 2026-10-04 14:05:12+09:00\ntags:\n  - a\n  -')).toEqual(['5 ! [-] tags: must be string']);
+        expect(marked(event('times:', '  - start: 2026-12-24', '  -'))).toEqual(['7 ! [-] times: must be object']);
+        expect(marked(event('repeat:', '  freq: weekly', '  byday:', '    - # Later', '    - wed'))).toEqual(['8 ! [-] byday: must be string']);
+    });
+
+    it('names the key a mistake is at, a number for a name included', () => {
+        expect(marked('events:\n  2026:\n    color: red')).toEqual(['3 ! [2026] 2026: must have one of start, instances, times']);
+        expect(marked(event('times: [5]'))).toEqual(['5 ! [5] times: must be object']);
+    });
+
     it('marks the start a rule cannot be read from, not the rule', () => {
         expect(marked('events:\n  A:\n    start: tomorrow\n    end: +1h\n    repeat:\n      freq: daily')).toEqual([
             '4 ! [tomorrow] The rule of "A": Unusable start "tomorrow". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00',
