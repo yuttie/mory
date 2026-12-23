@@ -106,6 +106,17 @@ test('says beside the note that its frontmatter is never closed', async ({ conte
     await expect(page.locator('.problems li')).toHaveText(['Line 1: The frontmatter has no --- line to end it, so nothing reads it.']);
 });
 
+test('marks a task without frontmatter at its first line, and says it beside the note', async ({ context, page }) => {
+    const path = `.tasks/${uuid(1)}.md`;
+    await mockBackend(context, { [path]: '# Write\n\nBody\n' });
+    await openEditor(page, path);
+    await expect(page.locator('.cm-lintRange-warning')).toHaveText('# Write');
+    await openMetadata(page);
+    await expect(page.locator('.problems li')).toHaveText([
+        'Line 1: Has no frontmatter, so no task: block. The task tree draws it as Backlog; list_tasks gives it no status.',
+    ]);
+});
+
 // The editor's text up to the cursor, which is where what is offered goes.
 function beforeCursor(page: Page): Promise<string> {
     return page.locator('.cm-content').evaluate((content) => {

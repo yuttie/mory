@@ -111,6 +111,21 @@ describe('frontmatterProblems', () => {
         expect(marked('events:\n  A:\n    instances: [{ end: 11:00 }]')).toEqual(["4 ! [end] instances: must have required property 'start'"]);
     });
 
+    it('marks the first line of a task without frontmatter, and no other note\'s', () => {
+        const said = 'Has no frontmatter, so no task: block. The task tree draws it as Backlog; list_tasks gives it no status.';
+        const says = (text: string, at: { path: string } = task) => frontmatterProblems(text, at, present)
+            .map(({ from, to, line, severity, message }) => `${line} ${severity} [${text.slice(from, to)}] ${message}`);
+        expect(says('\n# Write  \n\nText\n')).toEqual([`2 warning [# Write] ${said}`]);
+        // A rule drawn across the top.
+        expect(says('---\n\nText\n')).toEqual([`1 warning [---] ${said}`]);
+        expect(says('---\ntask:\n  status:\n')).toEqual(['1 error [---] The frontmatter has no --- line to end it, so nothing reads it.']);
+        // Of one with nothing in it there is no place, and it may still be loading.
+        expect(says('')).toEqual([]);
+        expect(says('\n')).toEqual([]);
+        expect(says('# Write\n', note)).toEqual([]);
+        expect(says('# Write\n', { path: '.tasks/notes.md' })).toEqual([]);
+    });
+
     it('marks tags where search leaves them out', () => {
         expect(marked('tags: [a]', { path: '.mory/a.md' })).toEqual(['2 ? [tags] Its tags are in the tag tree and moried\'s tools, but text and semantic search leave .mory/ out.']);
         expect(marked('tags: []', { path: '.mory/a.md' })).toEqual([]);
