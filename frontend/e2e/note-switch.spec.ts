@@ -54,6 +54,26 @@ async function type(page: Page, text: string): Promise<void> {
     await page.keyboard.insertText(text);
 }
 
+// Refuses what is first asked of `path`, as moried does once the session has expired.
+async function expireSession(page: Page, path: string): Promise<void> {
+    let expired = false;
+    await page.route(`${API_URL}${path}`, async (route) => {
+        if (expired) {
+            await route.fallback();
+            return;
+        }
+        expired = true;
+        await route.fulfill({ status: 401, json: {} });
+    });
+}
+
+async function logIn(page: Page): Promise<void> {
+    await page.getByRole('textbox', { name: 'Username' }).fill('test');
+    await page.getByLabel('Password').fill('password');
+    await page.getByRole('button', { name: 'Login' }).click();
+    await expect(page.getByRole('heading', { name: 'Login' })).toBeHidden();
+}
+
 function leaveQuestion(page: Page): Locator {
     return page.getByRole('dialog').filter({ hasText: 'Leave without saving?' });
 }
@@ -140,4 +160,41 @@ test('asks once about an edit left, not again while the next note is read', asyn
     await push(page, '/note/plan.md');
     await expect(page).toHaveTitle(/^Plan /);
     expect(asked).toBe(0);
+});
+
+for (const [to, path] of [
+    ['/note/plan.md', 'v2/files/plan.md'],
+    ['/note/another.md?mode=create&template=week.template', 'notes/week.template'],
+]) {
+    test(`reads nothing into the note gone back to from a login ${to} asked for`, async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await expireSession(page, path);
+        await page.goto('/note/new.md?mode=create');
+        await expect(page).toHaveTitle(/^new\.md /);
+        await push(page, to);
+        await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
+        await page.goBack();
+        await expect(page).toHaveURL(/new\.md\?mode=create$/);
+        await logIn(page);
+        await page.waitForTimeout(300);
+        await expect(page).toHaveTitle(/^new\.md /);
+        await expect(editor(page)).toContainText('# new.md');
+    });
+}
+
+test('saves nothing at the address gone back to from a login a save asked for', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await expireSession(page, 'notes/new.md');
+    await page.goto('/note/none.md');
+    await expect(page.getByRole('heading', { name: 'Not Found' })).toBeVisible();
+    await push(page, '/note/new.md?mode=create');
+    await expect(page).toHaveTitle(/^new\.md /);
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/none\.md$/);
+    await logIn(page);
+    await expect(page.getByRole('heading', { name: 'Not Found' })).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(repository.writes).toEqual([]);
 });
