@@ -36,9 +36,16 @@ export function frontmatterProblems(
     }
     const source = text.slice(span.from, span.to);
     const found: Omit<FrontmatterProblem, 'line'>[] = [];
-    // One mistake is said once, by whichever check comes to it first.
+    // One mistake is said once, by whichever check comes to it first, so a place an earlier check marked
+    // is left to it. Several mistakes one check finds at one place are each said: a canceled status is
+    // missing both when and why.
+    let checked = 0;
+    const nextCheck = () => {
+        checked = found.length;
+    };
     const add = (severity: FrontmatterProblem['severity'], message: string, [from, to]: [number, number]) => {
-        if (!found.some((one) => one.from === span.from + from && one.to === span.from + to)) {
+        if (!found.some((one, index) => one.from === span.from + from && one.to === span.from + to
+            && (index < checked || one.message === message))) {
             found.push({ from: span.from + from, to: span.from + to, severity, message });
         }
     };
@@ -87,6 +94,7 @@ export function frontmatterProblems(
         const name = path.findLast((step) => !/^\d+$/.test(step));
         add('error', name === undefined ? message : `${name}: ${message}`, key === undefined ? at.valueAt(path) : at.keyAt([...path, key]));
     }
+    nextCheck();
     if (isMapping(metadata.task)) {
         for (const key of LEGACY_TASK_KEYS.filter((legacy) => Object.hasOwn(metadata.task as object, legacy))) {
             add('warning', `${key} is what the older task model stored.`, at.keyAt(['task', key]));
@@ -102,6 +110,7 @@ export function frontmatterProblems(
         ...eventsFromEntries([entry], days, note).errors.map((error) => ({ error, under: ['events', error[2]] })),
         ...taskDatesFromEntries([entry], days, note).errors.map((error) => ({ error, under: ['task'] })),
     ];
+    nextCheck();
     for (const { error: [property, value, name], under } of refusals) {
         // Said already, in the schema's words: what is missing, and a rule it refuses a part of.
         if (value === undefined || (property === 'repeat' && refusedRules.has(name))) {
@@ -118,6 +127,7 @@ export function frontmatterProblems(
             add('error', eventErrorMessage(property, value, name) + hintFor(property, value, note), place);
         }
     }
+    nextCheck();
     for (const { path, message } of unknownKeys(metadata)) {
         add('warning', message, at.keyAt(path));
     }

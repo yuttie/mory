@@ -64,6 +64,20 @@ describe('frontmatterProblems', () => {
         expect(marked('events:\n  a/b~c:\n    start: 5')).toEqual(['4 ! [5] start: must be string']);
     });
 
+    it('says each of several mistakes at one place, and one mistake once', () => {
+        expect(marked('task:\n  status:\n    kind: canceled', task)).toEqual([
+            '3 ! [status] status: must have required property \'canceled_at\'',
+            '3 ! [status] status: must have required property \'cancel_reason\'',
+        ]);
+        expect(marked(event('repeat: { until: 2027-01-01, count: 3 }'))).toEqual([
+            '5 ! [repeat] repeat: must not have both until and count',
+            '5 ! [repeat] repeat: must have required property \'freq\'',
+        ]);
+        // To the schema, to urgency and to the calendar alike.
+        expect(marked('task:\n  status:\n    kind: todo\n  due_by: 5', task)).toEqual(['5 ! [5] due_by: must be string']);
+        expect(marked('events:\n  A:\n    end: soon\n    times:\n      - start: 2026-12-24\n      - start: 2026-12-25')).toHaveLength(1);
+    });
+
     it('marks the first line of an item, not all of it', () => {
         expect(marked('events:\n  A:\n    instances:\n      - end: +1h\n        note: a')).toEqual(['5 ! [end] instances: must have required property \'start\'']);
     });

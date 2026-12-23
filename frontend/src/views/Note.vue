@@ -307,7 +307,7 @@
                                 >
                                     <li
                                         v-for="problem of problems"
-                                        v-bind:key="`${problem.from}-${problem.to}`"
+                                        v-bind:key="`${problem.from}-${problem.to}-${problem.message}`"
                                     >
                                         <span
                                             v-bind:class="problem.severity"
