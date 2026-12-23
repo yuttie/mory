@@ -48,6 +48,12 @@ describe('insertionOf', () => {
             .toBe('---\nevents:\n    A:\n        start: 2026-12-01\n        repeat:\n            freq: |daily|\n---\n');
     });
 
+    it('tells two events apart that moried does, whose names are one number to YAML', () => {
+        const written = '---\nevents:\n  007:\n    start: 2026-12-01\n  7:\n    start: 2026-12-02\n---\n';
+        expect(inserted(written, ['events', '007'], 'alarms: [${-10m}]')).toBe(written.replace('2026-12-01', '2026-12-01\n    alarms: [|-10m|]'));
+        expect(inserted(written, ['events', '7'], 'alarms: [${-10m}]')).toBe(written.replace('2026-12-02', '2026-12-02\n    alarms: [|-10m|]'));
+    });
+
     it('leaves the blank lines and the comments after its mapping where they are', () => {
         expect(inserted('---\nevents:\n  A:\n    start: 2026-12-01\n\n\ntags: [a]\n---\n', ['events'], EVENT))
             .toBe('---\nevents:\n  A:\n    start: 2026-12-01\n  |New|:\n    start: 2027-01-01\n\n\ntags: [a]\n---\n');

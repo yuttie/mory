@@ -42,6 +42,7 @@ describe('scopeAt', () => {
         ['a key of an event', NOTE.replace('start', 'sta|rt'), ['events', 'Weekly'], 'start'],
         ['a value of an event', NOTE.replace('2026-12-23', '2026-|12-23'), ['events', 'Weekly'], 'start'],
         ['a weekday of a rule', NOTE.replace('[wed', '[we|d'), ['events', 'Weekly', 'repeat'], 'byday'],
+        ['an event named as moried reads it', NOTE.replace('Weekly:', '007:').replace('start', 'sta|rt'), ['events', '007'], 'start'],
         ['a listed occurrence', NOTE.replace('2026-12-25', '2026-|12-25'), ['events', 'Weekly', 'instances', 0], 'start'],
     ])('finds the mapping and the key at %s', (_name, text, scope, key) => {
         expect(text.includes('|') ? scopeIn(text) : scopeAt(text, null)).toEqual({ scope, key });
