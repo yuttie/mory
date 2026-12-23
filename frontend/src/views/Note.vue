@@ -490,7 +490,7 @@ const initialText = ref('');
 // text is read.
 const textId = ref(0);
 // The path of the note the text is of, or `null` where it is no note's.
-let textPath: string | null = null;
+const textPath = ref<string | null>(null);
 const upstreamState = ref('same');
 // The version of the note that `initialText` is: the one read, or the one last saved. A save
 // replaces that version and no other, and moried checks it as it writes, so what was saved
@@ -649,8 +649,14 @@ const toc = computed(() => {
     return toc;
 });
 
+// The text in the view is still that of the note before, while the one the address names is read.
+// Its reader has left it, so nothing of it is to save, least of all at this address, or to ask about.
+const isOfNoteBefore = computed((): boolean => {
+    return isLoading.value && textPath.value !== notePath.value;
+});
+
 const isModified = computed((): boolean => {
-    return text.value !== initialText.value;
+    return !isOfNoteBefore.value && text.value !== initialText.value;
 });
 
 const upstreamStateSnackbarColor = computed((): string => {
@@ -669,7 +675,7 @@ const upstreamStateSnackbarColor = computed((): string => {
 });
 
 const needSave = computed((): boolean => {
-    if (loadFailed.value || notFound.value) {
+    if (loadFailed.value || notFound.value || isOfNoteBefore.value) {
         return false;
     }
     if (noteHasUpstream.value) {
@@ -1013,17 +1019,17 @@ async function load(path: string) {
 // Puts the text of the note at `path` in the view, or one that is no note's for `null`.
 function showText(content: string, path: string | null) {
     // The same note read again keeps what was typed in it within reach of an undo.
-    if (path === null || path !== textPath) {
+    if (path === null || path !== textPath.value) {
         textId.value += 1;
     }
-    textPath = path;
+    textPath.value = path;
     text.value = content;
     initialText.value = content;
 }
 
 function failLoad(path: string) {
     loadFailed.value = true;
-    showText('', path === textPath ? path : null);
+    showText('', path === textPath.value ? path : null);
 }
 
 // Where the view has no text to show for its path. Left as they were, the text of the note before
@@ -1504,7 +1510,7 @@ async function relocate(from: string, run: () => Promise<string | null>) {
         // under way has its text in the view now, which would be shown as the renamed note's.
         if (to !== null && notePath.value === from) {
             skipNextPathWatch = true;
-            textPath = to;
+            textPath.value = to;
             ownNavigation = true;
             // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
             void router.replace({

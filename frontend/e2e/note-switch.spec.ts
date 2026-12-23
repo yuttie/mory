@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { mockBackend } from './backend';
+import { API_URL, mockBackend } from './backend';
 
 // What one note leaves behind on a move to another, in the one view that shows them both.
 const NOTES = {
     'plan.md': '# Plan\n',
     'other.md': '# Other\n',
+    'week.template': '# Week\n',
 };
 
 function editor(page: Page): Locator {
@@ -22,6 +23,41 @@ async function push(page: Page, path: string): Promise<void> {
     }, path);
 }
 
+// Holds back what is asked of `path` until told to let it through.
+async function hold(page: Page, path: string): Promise<() => void> {
+    let release = (): void => {};
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}${path}`, async (route) => {
+        await released;
+        await route.fallback();
+    });
+    return release;
+}
+
+// What was asked to be saved, whether the mock backend would take it or not.
+function savesAsked(page: Page): string[] {
+    const saves: string[] = [];
+    page.on('request', (request) => {
+        if (request.method() === 'PUT') {
+            saves.push(decodeURIComponent(new URL(request.url()).pathname));
+        }
+    });
+    return saves;
+}
+
+async function type(page: Page, text: string): Promise<void> {
+    await page.getByRole('button', { name: 'Editor and viewer', exact: true }).click();
+    await editor(page).focus();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.insertText(text);
+}
+
+function leaveQuestion(page: Page): Locator {
+    return page.getByRole('dialog').filter({ hasText: 'Leave without saving?' });
+}
+
 async function open(page: Page, name: string): Promise<void> {
     await push(page, `/note/${name.toLowerCase()}.md`);
     await expect(page).toHaveTitle(new RegExp(`^${name} `));
@@ -33,10 +69,7 @@ for (const simple of [false, true]) {
         await context.addInitScript((value) => localStorage.setItem('use-simple-editor', JSON.stringify(value)), simple);
         const repository = await mockBackend(context, NOTES);
         await page.goto('/note/plan.md');
-        await page.getByRole('button', { name: 'Editor and viewer', exact: true }).click();
-        await editor(page).focus();
-        await page.keyboard.press('ControlOrMeta+End');
-        await page.keyboard.insertText('typed');
+        await type(page, 'typed');
         await page.keyboard.press('ControlOrMeta+s');
         await expect.poll(() => repository.writes).toHaveLength(1);
         await expect(page.getByRole('paragraph').filter({ hasText: 'typed' })).toBeVisible();
@@ -46,3 +79,65 @@ for (const simple of [false, true]) {
         await expect(page.getByRole('paragraph').filter({ hasText: 'typed' })).toBeVisible();
     });
 }
+
+// Both the note left with an edit and one never saved, which is always there to save.
+for (const from of ['/note/plan.md', '/note/new.md?mode=create']) {
+    for (const [to, read] of [
+        ['/note/other.md', 'v2/files/other.md'],
+        ['/note/none.md', 'v2/files/none.md'],
+        ['/note/another.md?mode=create&template=week.template', 'notes/week.template'],
+    ]) {
+        test(`saves nothing of ${from} while ${to} is read`, async ({ context, page }) => {
+            await mockBackend(context, NOTES);
+            const saves = savesAsked(page);
+            const release = await hold(page, read);
+            await page.goto(from);
+            await expect(page).toHaveTitle(/^(Plan|new\.md) /);
+            await type(page, 'typed');
+            await push(page, to);
+            await leaveQuestion(page).getByRole('button', { name: 'Leave' }).click();
+            await expect(page).toHaveURL(new RegExp(`${to.replaceAll('?', '\\?')}$`));
+            await expect(page.getByTitle('Save')).toHaveClass(/v-icon-btn--disabled/);
+            await page.keyboard.press('ControlOrMeta+s');
+            await page.waitForTimeout(300);
+            release();
+            await expect(page).toHaveTitle(/^(Other|none\.md|Week) /);
+            await page.waitForTimeout(300);
+            expect(saves).toEqual([]);
+        });
+    }
+}
+
+test('saves nothing at an address opened, while the note there is read', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    const saves = savesAsked(page);
+    const release = await hold(page, 'v2/files/none.md');
+    await page.goto('/note/none.md');
+    await expect(page.getByTitle('Save')).toHaveClass(/v-icon-btn--disabled/);
+    await page.keyboard.press('ControlOrMeta+s');
+    await page.waitForTimeout(300);
+    release();
+    await expect(page.getByRole('heading', { name: 'Not Found' })).toBeVisible();
+    expect(saves).toEqual([]);
+});
+
+test('asks once about an edit left, not again while the next note is read', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'third.md': '# Third\n' });
+    const release = await hold(page, 'v2/files/other.md');
+    let asked = 0;
+    page.on('dialog', (dialog) => {
+        asked += 1;
+        void dialog.accept();
+    });
+    await page.goto('/note/plan.md');
+    await type(page, 'typed');
+    await push(page, '/note/other.md');
+    await leaveQuestion(page).getByRole('button', { name: 'Leave' }).click();
+    await expect(page).toHaveURL(/other\.md$/);
+    await open(page, 'Third');
+    await expect(leaveQuestion(page)).toBeHidden();
+    release();
+    await push(page, '/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    expect(asked).toBe(0);
+});
