@@ -49,6 +49,8 @@ describe('completionsAt, where', () => {
         ['in front of an anchor', '---\nevents:\n  A: |&a\n    start: 2026-12-24\n---\n'],
         ['in front of the bracket that ends a list', '---\ntags: [\n  a,\n|]\n---\n'],
         ['in front of the brace that ends a mapping', '---\nevents: {\n  A: { start: 2026-12-24 },\n|}\n---\n'],
+        ['further in front of an item', inEvent('    exclusions:\n     | - 2026-12-24\n')],
+        ['further in front of a list in brackets', inEvent('    alarms: | [-10m]\n')],
         ['in front of a key marked as one', '---\n|? tags\n: [a]\n---\n'],
         ['in front of a comment', inEvent('    |# Later\n')],
         ['after a key in quotes', '---\nevents: { "A"|: { start: 2026-12-24 } }\n---\n'],
