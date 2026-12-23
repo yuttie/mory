@@ -108,7 +108,8 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
         .sort((a, b) => Math.sign(a.needs.length) - Math.sign(b.needs.length));
     return keys.flatMap((key) => [
         keyOption(key, place),
-        ...(key.key === 'repeat' && isMapping(value) && isWritable
+        // They say when by the event's own start, as `every week on Wednesday`.
+        ...(key.key === 'repeat' && isMapping(value) && parseWallClock(value.start) !== null && isWritable
             ? ruleExamples(value.start, present).map((example) => exampleOption(`repeat ${example.title}`, example, place))
             : []),
     ]);

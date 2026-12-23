@@ -111,6 +111,13 @@ describe('completionsAt, keys', () => {
         expect(repeats[5].insert).toBe('repeat:\n\tfreq: monthly\n\tbyday: [4wed]');
     });
 
+    it('offers no rule to an event without a start it could repeat', () => {
+        for (const keys of ['end: +1h', 'start: soon', 'instances:\n      - start: 2026-12-24']) {
+            const repeats = labels(`---\nevents:\n  A:\n    ${keys}\n    re|\n---\n`).filter((label) => label.startsWith('repeat'));
+            expect(repeats, keys).toEqual(['repeat']);
+        }
+    });
+
     it('offers a rule one bound and not a second', () => {
         expect(labels(inEvent('    repeat:\n      freq: daily\n      |\n'), true)).toContain('until');
         expect(labels(inEvent('    repeat:\n      freq: daily\n      count: 3\n      |\n'), true)).not.toContain('until');
