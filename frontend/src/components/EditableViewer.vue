@@ -962,8 +962,9 @@ watch(() => props.textId, async () => {
     }
 });
 
-watch(() => props.modelValue, (value: string) => {
-    if (value === lastEmittedValue) {
+watch([() => props.modelValue, () => props.textId], ([value, textId], [, previousTextId]) => {
+    // Another text is the owner's whatever it says, as one typed here, left, and come back to.
+    if (value === lastEmittedValue && textId === previousTextId) {
         return;
     }
     // Whatever was scheduled for the previous text is moot.
