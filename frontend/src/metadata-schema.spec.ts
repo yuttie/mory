@@ -1,7 +1,7 @@
-// The schema is compiled at runtime by `views/Note.vue` with a bare `new Ajv()`, which is
-// draft-07 with strict mode on. Strict mode *throws at compile time* on an unknown keyword, so a
-// keyword from a later draft would break the note editor's validation wholesale rather than just
-// misjudging one note. Compiling it here is the guard against that.
+// The schema is compiled at runtime by `metadata-problems.ts`, for the health page, the note view and
+// its editor, with an Ajv that is draft-07 with strict mode on, as a bare `new Ajv()` is. Strict mode
+// *throws at compile time* on an unknown keyword, so a keyword from a later draft would break all
+// three wholesale rather than just misjudge one note. Compiling it here is the guard against that.
 
 import { describe, expect, it } from 'vitest';
 import Ajv from 'ajv';
@@ -11,6 +11,7 @@ import { estimateMinutes } from '@/estimate';
 import { parseEventColor } from '@/event-color';
 import { normalizeEndTime } from '@/events';
 import metadataSchema from '@/metadata-schema.json';
+import { readRule } from '@/recurrence';
 import TIME_ZONES from '@/time-zones.json';
 import { isWrittenTaskDate, leadTimeDays } from '@/urgency';
 
@@ -73,6 +74,15 @@ describe('metadata schema, as the editor reads it', () => {
         }
         for (const lead of definitions.task.properties.lead_time.examples) {
             expect(leadTimeDays(lead), lead).toBeDefined();
+        }
+        for (const alarm of definitions['event-alarm'].examples) {
+            expect(parseAlarm(alarm), alarm).toHaveProperty('spec');
+        }
+        const { interval, byday, bymonthday, bymonth, count } = definitions['event-repeat'].properties;
+        const rules = Object.entries({ interval, byday, bymonthday, bymonth, count })
+            .flatMap(([key, { examples }]) => examples.map((example) => ({ freq: 'monthly', [key]: example })));
+        for (const rule of rules) {
+            expect(() => readRule(rule, '2026-12-24'), JSON.stringify(rule)).not.toThrow();
         }
         for (const zone of definitions['time-zone'].examples) {
             expect(TIME_ZONES).toContain(zone);
