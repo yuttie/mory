@@ -5,6 +5,22 @@ import { visualizer } from "rollup-plugin-visualizer";
 import Components from 'unplugin-vue-components/vite';
 import pkg from './package.json' with { type: 'json' };
 
+// The Emacs key bindings register their keys and commands in two calls that the package marks as
+// having no effect, and Rolldown leaves such calls out: every key then did nothing. The marks are
+// blanked out, to the same length, so that every position in the file stays what it was.
+const keepEmacsKeys = {
+  name: 'keep-emacs-keys',
+  transform: {
+    filter: { id: /@replit[\\/]codemirror-emacs[\\/]dist[\\/]index\.js/ },
+    handler(code: string) {
+      return {
+        code: code.replace(/\/\*@__PURE__\*\/(?=EmacsHandler\.)/g, (mark) => ' '.repeat(mark.length)),
+        map: null,
+      };
+    },
+  },
+};
+
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd());
   process.env.VITE_APP_NAME = pkg.name;
@@ -31,6 +47,7 @@ export default defineConfig(({ command, mode }) => {
       vuetify({ autoImport: true }),
       // Automatically import our own components as needed
       Components(),
+      keepEmacsKeys,
     ],
     resolve: {
       alias: {
@@ -55,6 +72,10 @@ export default defineConfig(({ command, mode }) => {
       // and reloads the page: on a fresh cache, as in CI, under a test.
       entries: ['index.html', 'src/**/*.vue'],
       include: ['vuetify/components/*', 'vuetify/directives'],
+      // The dev server bundles dependencies apart from the plugins above.
+      rolldownOptions: {
+        plugins: [keepEmacsKeys],
+      },
     },
     server: {
       port: 8080,
