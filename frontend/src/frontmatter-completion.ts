@@ -270,14 +270,13 @@ function momentsAt(place: FrontmatterPlace, present: Present): Moment[] {
 // with its offset.
 function spelledOut(typed: string, { zone }: Present): Moment[] {
     const parts = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2})(?::(\d{2}))?(?::(\d{2}))?$/.exec(typed);
-    if (parts === null || parseWallClock(parts[1]) === null) {
+    if (parts === null) {
         return [];
     }
     const [, date, hour, minute = '00', second = '00'] = parts;
-    if (Number.isNaN(Date.parse(`${date}T${hour.padStart(2, '0')}:${minute}:${second}Z`))) {
-        return [];
-    }
-    return [{ value: withOffset(`${date} ${hour.padStart(2, '0')}:${minute}:${second}`, zone), detail: 'with its offset' }];
+    const wall = `${date} ${hour.padStart(2, '0')}:${minute}:${second}`;
+    // No 30 February, which `Date` takes for 2 March in some browsers.
+    return taskInstant(wall, zone) === undefined ? [] : [{ value: withOffset(wall, zone), detail: 'with its offset' }];
 }
 
 // Enough to choose from; what is typed brings up those further on.

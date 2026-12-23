@@ -187,6 +187,17 @@ describe('completionsAt, values', () => {
         expect(labels(inEvent('    repeat:\n      freq: daily\n      until: |\n'))).toEqual(['2026-12-31', '2027-01-23', '2027-03-23', '2027-12-23']);
     });
 
+    it('takes a date no calendar has for none', () => {
+        const start = (typed: string) => labels(`---\nevents:\n  A:\n    start: ${typed}|\n---\n`);
+        // Which `Date` in Chrome takes for 2 March.
+        expect(start('2026-02-30 10')).toEqual([]);
+        expect(start('2026-02-29 10:30')).toEqual([]);
+        expect(start('2028-02-29 10')).toEqual(['2028-02-29 10:00:00+09:00']);
+        // The rules are then those of an event starting today.
+        const rules = labels('---\nevents:\n  A:\n    start: 2026-02-30\n    repeat|\n---\n').filter((label) => label.startsWith('repeat '));
+        expect(rules).toContain('repeat every month on the 23rd');
+    });
+
     it('ends no rule before its event starts', () => {
         const until = (start: string) => labels(`---\nevents:\n  A:\n    start: ${start}\n    repeat:\n      freq: daily\n      until: |\n---\n`);
         expect(until('2027-01-23 10:00:00+09:00')).toEqual(['2027-01-23', '2027-03-23', '2027-12-23']);
