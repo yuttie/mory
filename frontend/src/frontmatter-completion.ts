@@ -282,17 +282,21 @@ function spelledOut(typed: string, { zone }: Present): Moment[] {
 // Enough to choose from; what is typed brings up those further on.
 const MAX_OCCURRENCES = 50;
 
+// How far ahead a year typed is looked at. A rule without an end is walked from its start to there,
+// which for a year typed wrong, as 9999, would hold up the typing for seconds.
+const MAX_YEARS_AHEAD = 100;
+
 // The occurrences the event's rule generates, which are what an exclusion or an override names: over
 // the year from a month ago, or the year typed. Neither one left out already nor, for an override,
 // one that another changes, which would undo the other.
 function occurrencesFor({ path, typed, metadata }: FrontmatterPlace, present: Present): Moment[] {
     const { today, zone } = present;
     const eventPath = eventPathOf(path);
-    if (eventPath === null) {
+    const year = /^\d{4}/.exec(typed)?.[0];
+    if (eventPath === null || Number(year ?? 0) > Number(today.slice(0, 4)) + MAX_YEARS_AHEAD) {
         return [];
     }
     const event = valueAt(eventPath, metadata);
-    const year = /^\d{4}/.exec(typed)?.[0];
     // A rule in another zone counts its days there, up to one apart from moried's.
     const [from, to] = year === undefined
         ? [daysAfter(today, -31), daysAfter(today, 365)]
