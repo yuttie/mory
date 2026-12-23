@@ -58,7 +58,7 @@ test('marks a mistake in the frontmatter where it is, and says it beside the not
     await page.getByRole('button', { name: 'Show metadata and contents' }).click();
     await page.getByRole('button', { name: 'Metadata', exact: true }).click();
     await expect(page.locator('.problems li')).toHaveText([
-        'Line 6: categori is no key mory reads here. Did you mean category?',
+        'Line 6: categori is no key mory reads here.',
         'Line 7: Invalid category "metting" of "Weekly". Did you mean meeting?',
     ]);
 

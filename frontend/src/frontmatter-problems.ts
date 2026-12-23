@@ -10,11 +10,11 @@ import { MORIED_SCALARS, sameValue } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { frontmatterSpan } from '@/frontmatter-place';
 import { WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
-import { type MetadataPath, isMapping, shapesAt } from '@/metadata-shape';
+import { type MetadataPath, isMapping, keysOf, shapesAt } from '@/metadata-shape';
 import { type Present, daysAfter } from '@/present';
 import { readDatetime } from '@/recurrence';
 import { readStatus } from '@/task';
-import { taskUuidOf } from '@/task-forest';
+import { isTaskPath, taskUuidOf } from '@/task-forest';
 
 export interface FrontmatterProblem {
     /// Its span in the note's text.
@@ -153,7 +153,7 @@ export function frontmatterProblems(
         }
     }
     nextCheck();
-    for (const { path, message } of unknownKeys(metadata)) {
+    for (const { path, message } of unknownKeys(metadata, note.path)) {
         add('warning', message, at.keyAt(path));
     }
     return finished(text, found);
@@ -303,7 +303,9 @@ class Places {
 
 // The keys of mappings the schema describes that it does not know, and leaves be: `categori`. At the
 // top a note may hold keys of its reader's own, so only one that is nearly a key of mory's is told.
-function unknownKeys(metadata: unknown): { path: string[]; message: string }[] {
+// What it is nearly is one the editor would offer there: `created_at` is moried's to write, and `task`
+// means nothing in a note outside the task tree.
+function unknownKeys(metadata: unknown, notePath: string): { path: string[]; message: string }[] {
     const unknown: { path: string[]; message: string }[] = [];
     const visit = (value: unknown, path: MetadataPath): void => {
         if (Array.isArray(value)) {
@@ -316,14 +318,23 @@ function unknownKeys(metadata: unknown): { path: string[]; message: string }[] {
         const shapes = shapesAt(path, metadata);
         const known = new Set(shapes.flatMap(({ schema }) => Object.keys(schema.properties ?? {})));
         const isOpen = known.size > 0 && !shapes.some(({ schema }) => schema.additionalProperties !== undefined);
-        for (const [key, item] of Object.entries(value)) {
-            const nearest = isOpen && !known.has(key) ? nearestOf(key, known) : undefined;
-            if (nearest !== undefined || (isOpen && !known.has(key) && path.length > 0)) {
-                unknown.push({
-                    path: [...path, key].map(String),
-                    message: `${key} is no key mory reads here.${nearest === undefined ? '' : ` Did you mean ${nearest}?`}`,
-                });
+        const strangers = isOpen ? Object.keys(value).filter((key) => !known.has(key)) : [];
+        if (strangers.length > 0) {
+            const offered = keysOf(shapes, value).map(({ key }) => key)
+                .filter((key) => path.length > 0 || key !== 'task' || isTaskPath(notePath));
+            const missing = new Set(offered.filter((key) => !Object.hasOwn(value, key)));
+            for (const key of strangers) {
+                // One the mapping holds already is not what was meant.
+                const meant = nearestOf(key, missing);
+                if (path.length > 0 || nearestOf(key, new Set(offered)) !== undefined) {
+                    unknown.push({
+                        path: [...path, key].map(String),
+                        message: `${key} is no key mory reads here.${meant === undefined ? '' : ` Did you mean ${meant}?`}`,
+                    });
+                }
             }
+        }
+        for (const [key, item] of Object.entries(value)) {
             visit(item, [...path, key]);
         }
     };
