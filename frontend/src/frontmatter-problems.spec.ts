@@ -27,6 +27,9 @@ describe('frontmatterProblems', () => {
     it('marks what is not YAML where it goes wrong', () => {
         const [first] = marked('tags: [a\nevents:');
         expect(first).toMatch(/^3 ! /);
+        // Found at the end of the frontmatter, which is the line of the fence after it.
+        expect(marked('tags: [work, home')).toEqual(['2 ! [home] Flow sequence in block collection must be sufficiently indented and end with a ]']);
+        expect(marked('tags: "work\n')).toEqual(['2 ! ["work] Missing closing "quote']);
         expect(marked('tags: [a]\ntags: [b]')).toEqual(['3 ! [tags] Map keys must be unique']);
         expect(marked('just words')).toEqual(['2 ! [just words] The frontmatter must be a mapping: a key, a colon and its value on each line.']);
     });
@@ -158,6 +161,9 @@ describe('frontmatterProblems', () => {
 
     it('reads through an alias, and survives one that names nothing', () => {
         expect(marked('events:\n  A: &a\n    start: soon\n  B: *a')[0]).toBe('4 ! [soon] Invalid start "soon" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00');
-        expect(marked('events: *none')).toEqual(['2 ! [events: *none] Unresolved alias (the anchor must be set before the alias): none']);
+        expect(marked('events: *none')).toEqual(['2 ! [*none] Unresolved alias (the anchor must be set before the alias): none']);
+        expect(marked('tags: [a]\nevents:\n  A:\n    start: *late\nwhen: &late 2026-12-24')).toEqual([
+            '5 ! [*late] Unresolved alias (the anchor must be set before the alias): late',
+        ]);
     });
 });

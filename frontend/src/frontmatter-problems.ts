@@ -61,9 +61,7 @@ export function frontmatterProblems(
     const document = YAML.parseDocument(source, { prettyErrors: false, ...MORIED_SCALARS });
     if (document.errors.length > 0) {
         for (const { message, pos: [from, to] } of document.errors) {
-            // A mistake is often at a single letter, or at none, which would mark next to nothing.
-            const word = /^[^\s:,[\]{}]*/.exec(source.slice(from))![0];
-            add('error', message, [from, Math.max(from + word.length, Math.min(to, source.length))]);
+            add('error', message, wordAt(source, from, to));
         }
         return finished(text, found);
     }
@@ -72,8 +70,19 @@ export function frontmatterProblems(
         metadata = document.toJS();
     }
     catch (error) {
-        // An alias that names nothing, or too many of them. It does not say where.
-        add('error', (error as Error).message, [0, source.split('\n', 1)[0].length]);
+        // An alias that names nothing, the first of them, which is not said where. Too many of them are
+        // at no one place.
+        let unnamed: [number, number] | undefined;
+        YAML.visit(document, {
+            Alias(_key, alias) {
+                if (alias.range && alias.resolve(document) === undefined) {
+                    unnamed = [alias.range[0], alias.range[1]];
+                    return YAML.visit.BREAK;
+                }
+                return undefined;
+            },
+        });
+        add('error', (error as Error).message, unnamed ?? [0, source.split('\n', 1)[0].length]);
         return finished(text, found);
     }
     if (metadata === null || metadata === undefined) {
@@ -138,6 +147,19 @@ export function frontmatterProblems(
         add('warning', message, at.keyAt(path));
     }
     return finished(text, found);
+}
+
+// Where the text is not YAML. A mistake is often at a single letter, or at none, which would mark next
+// to nothing, so the word there is marked. What is never closed, a bracket or a quote, is found only at
+// the end, past the text it is in, whose last word is marked rather than the fence after it.
+function wordAt(source: string, from: number, to: number): [number, number] {
+    const word = /^[^\s:,[\]{}]*/.exec(source.slice(from))![0];
+    const end = Math.max(from + word.length, Math.min(to, source.length));
+    if (end > from) {
+        return [from, end];
+    }
+    const before = source.slice(0, from).trimEnd();
+    return [before.length - /\S*$/.exec(before)![0].length, before.length];
 }
 
 function finished(text: string, found: readonly Omit<FrontmatterProblem, 'line'>[]): FrontmatterProblem[] {
