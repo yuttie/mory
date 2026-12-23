@@ -64,8 +64,12 @@ function placeFor(source: string, path: readonly string[], body: string, unit: s
     if (document.errors.length > 0) {
         return { refusal: 'The frontmatter has a mistake in it that has to be fixed first.' };
     }
-    // The end of the last line that says anything, up to `end`.
-    const endOfLines = (end: number) => source.slice(0, end).trimEnd().length;
+    // The end of the last line that says anything, up to `end`, with the spaces it ends in: in a note
+    // of Markdown they break the line.
+    const endOfLines = (end: number) => {
+        const lineEnd = source.indexOf('\n', source.slice(0, end).trimEnd().length);
+        return lineEnd === -1 ? source.length : lineEnd;
+    };
     let node: unknown = document.contents;
     let column = 0;
     if (node === null || (YAML.isScalar(node) && node.value === null)) {
