@@ -45,9 +45,11 @@
                         ref="simpleEditor"
                     ></textarea>
                 </template>
+                <!-- Made anew for a text of another language, which it is given only as it is made. -->
                 <Editor
                     v-if="richEditorStarted"
                     v-show="!useSimpleEditor"
+                    v-bind:key="language"
                     v-bind:value="modelValue"
                     v-bind:mode="language"
                     v-bind:readonly="aiActionRunning"
