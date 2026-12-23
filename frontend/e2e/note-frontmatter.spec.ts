@@ -342,6 +342,25 @@ test('puts an example in the note in the simple editor', async ({ context, page 
     await expect(page.getByRole('region', { name: 'At the cursor' })).toContainText('start');
 });
 
+test('shows the example put in a long note in the simple editor', async ({ context, page }) => {
+    await context.addInitScript(() => {
+        window.localStorage.setItem('use-simple-editor', 'true');
+    });
+    await mockBackend(context, { 'a.md': `# A\n${'\nText\n'.repeat(200)}` });
+    await page.goto('/note/a.md');
+    await expect(page.getByRole('heading', { name: 'A', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Editor and viewer' }).click();
+    await openSyntax(page);
+    const editor = page.locator('textarea.simple-editor');
+    await editor.evaluate((element) => {
+        element.scrollTop = 2000;
+    });
+    await page.getByRole('region', { name: 'A whole day' }).getByRole('button', { name: 'Insert' }).click();
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue(/^---\nevents:\n {2}New event:\n/);
+    await expect.poll(() => editor.evaluate((element) => element.scrollTop)).toBeLessThan(100);
+});
+
 test('gives way to the note on a phone once an example is put in', async ({ context, page }) => {
     await page.setViewportSize({ width: 390, height: 800 });
     await mockBackend(context, { 'a.md': '# A\n' });
