@@ -276,11 +276,14 @@ const MAX_OCCURRENCES = 50;
 
 // The occurrences the event's rule generates, which are what an exclusion or an override names: over
 // the year from a month ago, or the year typed.
-function occurrencesFor({ path, typed, metadata }: FrontmatterPlace, { today }: Present): Moment[] {
+function occurrencesFor({ path, typed, metadata }: FrontmatterPlace, { today, zone }: Present): Moment[] {
     const event = eventPathOf(path);
     const year = /^(\d{4})/.exec(typed)?.[1];
-    const [from, to] = year === undefined ? [daysAfter(today, -31), daysAfter(today, 365)] : [`${year}-01-01`, `${year}-12-31`];
-    return (event === null ? [] : occurrencesOf(valueAt(event, metadata), from, to))
+    // A rule in another zone counts its days there, up to one apart from moried's.
+    const [from, to] = year === undefined
+        ? [daysAfter(today, -31), daysAfter(today, 365)]
+        : [daysAfter(`${year}-01-01`, -1), daysAfter(`${year}-12-31`, 1)];
+    return (event === null ? [] : occurrencesOf(valueAt(event, metadata), from, to, zone))
         .filter((occurrence) => occurrence.startsWith(typed))
         .slice(0, MAX_OCCURRENCES)
         .map((value) => ({ value, detail: dayjs(value.slice(0, 10)).format('dddd') }));

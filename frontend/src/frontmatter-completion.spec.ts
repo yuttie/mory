@@ -191,12 +191,19 @@ describe('completionsAt, values', () => {
         const exclusions = complete(inEvent(`${rule}    exclusions:\n      - |\n`))!.options;
         expect(exclusions).toHaveLength(50);
         expect(exclusions[0].detail).toBe('Wednesday');
-        // On the reader's clock, as the calendar draws a rule that names no zone.
-        expect(exclusions[0].label).toMatch(/^2026-12-23 10:00:00[+-]\d{2}:\d{2}$/);
+        // In moried's zone, whatever the reader's is: moried rings for the rule there.
+        expect(exclusions[0].label).toBe('2026-12-23 10:00:00+09:00');
         // The rest of the year typed, and none already left out.
         const day = labels(inEvent(`${rule}    exclusions:\n      - |\n`))[1];
         expect(labels(inEvent(`${rule}    exclusions:\n      - ${day}\n      - |\n`))).not.toContain(day);
         expect(labels(inEvent(`${rule}    overrides:\n      - at: 2028-03|\n`))).toHaveLength(5);
+    });
+
+    it('offers the occurrences of a rule in another zone at the moments they are', () => {
+        const rule = '    repeat: { freq: daily, tz: America/New_York }\n    exclusions:\n      - ';
+        // 10:00 in New York, where a day starts fourteen hours later than in Tokyo in winter.
+        expect(labels(inEvent(`${rule}|\n`))[0]).toBe('2026-12-24 00:00:00+09:00');
+        expect(labels('---\nevents:\n  A:\n    start: 2026-12-31 20:00:00-05:00\n    repeat: { freq: yearly, tz: America/New_York }\n    exclusions:\n      - 2028|\n---\n')).toEqual(['2028-01-01 10:00:00+09:00']);
     });
 
     it('offers weekdays, counted where the rule counts them', () => {
