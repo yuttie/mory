@@ -24,6 +24,7 @@
     "@codemirror/lang-less": "^6.0.2",
     "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language": "^6.12.4",
+    "@codemirror/lint": "^6.9.3",
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.4",
     "@codemirror/theme-one-dark": "^6.1.3",

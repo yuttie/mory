@@ -17,6 +17,7 @@ import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { EDITOR_FONT_SIZE, useConfigValue } from '@/config';
 import { changesBetween, selectionAfter } from '@/text-changes';
 import { isSaveKey } from '@/keyboard';
+import type { FrontmatterNote } from '@/frontmatter-note';
 import { Compartment, EditorState, Extension, Prec, SelectionRange } from '@codemirror/state';
 import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers, highlightActiveLine, highlightActiveLineGutter, scrollPastEnd, BlockInfo } from '@codemirror/view';
 import { defaultHighlightStyle, syntaxHighlighting, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
@@ -33,8 +34,11 @@ const props = withDefaults(defineProps<{
     mode: string;
     readonly?: boolean;
     lineWrapping?: boolean;
+    // Given for the text of a whole note, whose frontmatter the editor then helps write.
+    frontmatter?: FrontmatterNote;
 }>(), {
     textId: undefined,
+    frontmatter: undefined,
     // Vue reads an absent boolean prop as `false`, which here would silently
     // turn wrapping off.
     lineWrapping: true,
@@ -52,6 +56,7 @@ let disposed = false;
 let themeRevision = 0;
 let keybindingRevision = 0;
 let lastKnownScrollTop = 0;
+let onFrontmatterNoteChange: ((view: EditorView) => void) | null = null;
 
 // `scrollTo()` applies its scroll asynchronously over one or more measure
 // cycles, and a scroll that moves nothing never produces an event at all, so a
@@ -274,6 +279,14 @@ onMounted(async () => {
     }
     if (langExtension) {
         extensions.push(langExtension);
+    }
+    if (props.frontmatter !== undefined) {
+        const { frontmatterMarks, frontmatterNoteChanged } = await import('@/editor-frontmatter');
+        if (disposed) {
+            return;
+        }
+        extensions.push(frontmatterMarks(() => props.frontmatter));
+        onFrontmatterNoteChange = (view) => view.dispatch({ effects: frontmatterNoteChanged.of(null) });
     }
 
     // Pushed after the awaits above rather than declared with the rest, so the
@@ -548,6 +561,12 @@ watch([() => props.value, () => props.textId], ([value, textId], [, textIdBefore
 
     if (isAnotherText) {
         editor.dispatch({ effects: historyCompartment.reconfigure(history()) });
+    }
+});
+
+watch(() => props.frontmatter, () => {
+    if (editor) {
+        onFrontmatterNoteChange?.(editor);
     }
 });
 
