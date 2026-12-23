@@ -83,6 +83,9 @@ describe('frontmatterChecks', () => {
         ['a status of no kind', { task: { status: { kind: 'finished' } } }, ['/task/status/kind: must be one of backlog, todo, in_progress, waiting, blocked, on_hold, done, canceled']],
         ['a status that is not a mapping', { task: { status: 'todo' } }, ['/task/status: must be a mapping with a kind']],
         ['a rule bounded twice', { events: { e: { start: '2026-01-01', repeat: { freq: 'daily', until: '2026-02-01', count: 3 } } } }, ['/events/e/repeat: must not have both until and count']],
+        // Text holds no keys, so `not` alone took it for a rule holding both.
+        ['a rule that is no mapping', { events: { e: { start: '2026-01-01', repeat: 'weekly' } } }, ['/events/e/repeat: must be object']],
+        ['a rule not yet written', { events: { e: { start: '2026-01-01', repeat: null } } }, ['/events/e/repeat: must be object']],
         ['an importance', { task: { status: { kind: 'todo' }, importance: 'urgent' } }, ['/task/importance: must be one of low, medium, high']],
     ])('reports %s in one line', (_name, metadata, expected) => {
         expect(problemsOf(frontmatterChecks([entry('bad.md', metadata)]))['frontmatter-schema']).toEqual(
