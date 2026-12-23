@@ -456,9 +456,11 @@ function replaceEditorRange(from: number, to: number, newText: string) {
     }
 }
 
+// The cursor of the editor in use. The rich one tells of each move of its own itself.
 function reportCursor() {
-    if (simpleEditor.value) {
-        emit('cursor', simpleEditor.value.selectionStart);
+    const cursor = useSimpleEditor.value ? simpleEditor.value?.selectionStart : richEditor.value?.getSelectionRange().to;
+    if (cursor !== undefined) {
+        emit('cursor', cursor);
     }
 }
 
@@ -1062,6 +1064,7 @@ watch(useSimpleEditor, async (simple) => {
         await nextTick();
         richEditor.value?.resize();
     }
+    void nextTick(reportCursor);
 });
 
 watch(() => props.textId, async () => {
@@ -1088,6 +1091,8 @@ watch([() => props.modelValue, () => props.textId], ([value, textId], [, previou
         void keepSelection(simpleEditor.value);
     }
     updateRendered();
+    // A textarea moves its cursor to the end of a text put in it, and tells nobody.
+    void nextTick(reportCursor);
 });
 
 // A link is read from the note's directory, so a chunk the text keeps no longer reads as it did.
