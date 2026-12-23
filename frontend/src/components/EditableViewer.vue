@@ -474,6 +474,9 @@ async function insertExample({ at, insert, select }: Insertion) {
         const { value } = simpleEditor.value;
         onEditorChange(value.slice(0, at) + insert + value.slice(at));
         await nextTick();
+        // New text leaves the cursor at its end, and focusing scrolls to where the cursor is, though in
+        // Chromium not to a selection.
+        simpleEditor.value.setSelectionRange(select.from, select.from);
         simpleEditor.value.focus();
         simpleEditor.value.setSelectionRange(select.from, select.to);
         reportCursor();
