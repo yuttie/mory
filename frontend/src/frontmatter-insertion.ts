@@ -48,8 +48,19 @@ export function insertionOf(text: string, path: readonly string[], body: string,
     return { at, insert: written.replace(new RegExp(FIELD, 'g'), '$1'), select: { from, to: from + (field?.[1].length ?? 0) } };
 }
 
+// The frontmatter last read. The panel places each of its examples in the same one, at every key
+// typed, and reading it is most of the work.
+let last: { source: string; document: YAML.Document.Parsed } | null = null;
+
+function documentOf(source: string): YAML.Document.Parsed {
+    if (last?.source !== source) {
+        last = { source, document: YAML.parseDocument(source, MORIED_SCALARS) };
+    }
+    return last.document;
+}
+
 function placeFor(source: string, path: readonly string[], body: string, unit: string): { at: number; column: number; missing: readonly string[] } | { refusal: string } {
-    const document = YAML.parseDocument(source, MORIED_SCALARS);
+    const document = documentOf(source);
     if (document.errors.length > 0) {
         return { refusal: 'The frontmatter has a mistake in it that has to be fixed first.' };
     }
