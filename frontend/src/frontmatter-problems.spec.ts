@@ -111,6 +111,12 @@ describe('frontmatterProblems', () => {
         expect(marked('events:\n  A:\n    instances: [{ end: 11:00 }]')).toEqual(["4 ! [end] instances: must have required property 'start'"]);
     });
 
+    it('marks a control character, which moried reads no frontmatter with', () => {
+        expect(marked('tags: [a\u0007]\nevents: 5')).toEqual([
+            '2 ! [\u0007] Control characters are not allowed: this is U+0007, and moried reads no frontmatter that holds one',
+        ]);
+    });
+
     it('marks the first line of a task without frontmatter, and no other note\'s', () => {
         const said = 'Has no frontmatter, so no task: block. The task tree draws it as Backlog; list_tasks gives it no status.';
         const says = (text: string, at: { path: string } = task) => frontmatterProblems(text, at, present)
