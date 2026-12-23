@@ -62,7 +62,7 @@ export function completionsAt(
         return { from: 0, to: 3, options: [option], narrows: false };
     }
     const place = placeAt(text, offset);
-    if (place === null) {
+    if (place === null || place.taken) {
         return null;
     }
     const shapes = shapesAt(place.path, place.metadata);
@@ -92,9 +92,11 @@ const isMoment = ({ kinds }: MetadataShape): boolean => kinds.includes('moment')
 
 function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked: boolean, context: FrontmatterContext, present: Present): FrontmatterOption[] {
     const value = valueAt(place.path, place.metadata);
+    // An example is written whole, on lines of its own.
+    const isWritable = !place.flow && !place.hasColon && place.quote === null;
     // A mapping under names the note gives: nothing to complete, but its reader may want a start.
     if (shapes.length > 0 && !shapes.some(isKeyed)) {
-        return asked && place.path[0] === 'events' && !place.flow
+        return asked && place.path[0] === 'events' && isWritable
             ? eventExamples(present, eventNames(place.metadata)).map((example) => exampleOption(example.title, example, place))
             : [];
     }
@@ -106,7 +108,7 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
         .sort((a, b) => Math.sign(a.needs.length) - Math.sign(b.needs.length));
     return keys.flatMap((key) => [
         keyOption(key, place),
-        ...(key.key === 'repeat' && isMapping(value) && !place.flow && !place.hasColon
+        ...(key.key === 'repeat' && isMapping(value) && isWritable
             ? ruleExamples(value.start, present).map((example) => exampleOption(`repeat ${example.title}`, example, place))
             : []),
     ]);

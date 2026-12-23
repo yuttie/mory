@@ -39,6 +39,29 @@ describe('completionsAt, where', () => {
         }
     });
 
+    // What is offered is written over the word at the cursor, and none of these is one.
+    it.each([
+        ['in front of the indentation of a key', '---\nevents:\n  A:\n  |  start: 2026-12-24\n---\n'],
+        ['in front of an item', '---\ntags:\n|- a\n---\n'],
+        ['in front of a mapping in braces', '---\nevents: { A: |{ start: 2026-12-24 } }\n---\n'],
+        ['in front of a list in brackets', inEvent('    alarms: |[-10m]\n')],
+        ['in front of a text in quotes', '---\nevents:\n  A:\n    |"start": 2026-12-24\n---\n'],
+        ['in front of an anchor', '---\nevents:\n  A: |&a\n    start: 2026-12-24\n---\n'],
+        ['in front of a comment', inEvent('    |# Later\n')],
+        ['after a key in quotes', '---\nevents: { "A"|: { start: 2026-12-24 } }\n---\n'],
+        ['between two keys in braces', inEvent('    repeat: { freq: weekly, | byday: [wed] }\n')],
+        ['beside a key with keys below it', '---\nevents:\n  A: |\n    start: 2026-12-24\n---\n'],
+        ['beside a key with items below it', inEvent('    alarms: |\n      - -10m\n')],
+        ['above lines that are further in', '---\nevents:\n  A:\n    start: 2026-12-24\n|\n  B:\n    start: 2026-12-25\n---\n'],
+        ['above the items of a key', inEvent('    repeat:\n      freq: weekly\n      byday:\n      |\n      - wed\n')],
+        ['at the name of an event', '---\nevents:\n  |A:\n    start: 2026-12-24\n---\n'],
+        ['at the name of an event, in quotes', '---\nevents:\n  "|A b":\n    start: 2026-12-24\n---\n'],
+        ['within the name of an event', '---\nevents:\n  A| b:\n    start: 2026-12-24\n---\n'],
+    ])('offers nothing %s, asked or not', (_name, written) => {
+        expect(labels(written, true)).toEqual([]);
+        expect(labels(written)).toEqual([]);
+    });
+
     it('waits for a first letter before listing keys, unless asked', () => {
         expect(labels('---\n|\n---\n')).toEqual([]);
         expect(labels('---\n|\n---\n', true)).toEqual(['tags', 'events']);
@@ -187,6 +210,22 @@ describe('completionsAt, values', () => {
         expect(complete(inEvent('    alarms: [-15|]\n'))!.options[0]).toMatchObject({ label: '-15m', detail: '15 minutes before' });
         expect(labels('---\ntask:\n  lead_time: 5|\n---\n', false, task).slice(0, 2)).toEqual(['5d', '5w']);
         expect(labels('---\ntask:\n  estimate: 2|\n---\n', false, task).slice(0, 2)).toEqual(['2h', '2m']);
+    });
+
+    it('writes over the text at the cursor and nothing after it', () => {
+        const replaced = (written: string, label: string) => {
+            const { from, to, options } = complete(written)!;
+            expect(options.map((option) => option.label)).toContain(label);
+            return written.replace('|', '').slice(from, to);
+        };
+        expect(replaced(inEvent('    repeat: { freq: weekly, in| byday: [wed] }\n'), 'interval')).toBe('in');
+        expect(replaced('---\ntags: [\'wo|, b]\n---\n', 'work')).toBe('wo');
+        expect(replaced('---\ntags: ["wo|, b]\nevents:\n  "A":\n---\n', 'work')).toBe('wo');
+        expect(replaced('---\ntags: [\'wo|rds \', b]\n---\n', 'work')).toBe('words ');
+    });
+
+    it('writes no rule where a quote is open', () => {
+        expect(labels('---\nevents:\n  A:\n    start: 2026-12-24\n    "re|"\n---\n').filter((label) => label.startsWith('repeat'))).toEqual(['repeat']);
     });
 
     it('spells a value for the quotes it is typed in', () => {
