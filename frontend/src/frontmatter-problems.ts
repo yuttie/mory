@@ -34,18 +34,43 @@ type Note = Pick<FrontmatterNote, 'path'> & Partial<FrontmatterNote>;
 // a day takes some hundreds of milliseconds to be given up on.
 let last: { head: string; note: Note; today: string; problems: FrontmatterProblem[] } | null = null;
 
-/// Every mistake in the note's frontmatter, in the order they are written; none for a note without.
+/// Every mistake in the note's frontmatter, in the order they are written. A note without any has none,
+/// unless its path makes it a task.
 export function frontmatterProblems(text: string, note: Note, present: Present): FrontmatterProblem[] {
     const span = frontmatterSpan(text);
-    if (span === null) {
-        return [];
-    }
-    // Up to the line after it, by which it is closed or not.
-    const head = text.slice(0, span.to + 3);
+    // Up to the end of the line that closes it. What is not closed is told by the whole note, and in
+    // no time.
+    const end = span?.closed === true ? text.indexOf('\n', span.to) : -1;
+    const head = end === -1 ? text : text.slice(0, end);
     if (last === null || last.head !== head || last.note !== note || last.today !== present.today) {
-        last = { head, note, today: present.today, problems: problemsIn(text, span, note, present) };
+        const problems = span?.closed === true ? problemsIn(text, span, note, present) : problemsWithout(text, span, note);
+        last = { head, note, today: present.today, problems };
     }
     return last.problems;
+}
+
+// The mistakes of a note no reader finds frontmatter in.
+function problemsWithout(text: string, span: FrontmatterSpan | null, note: Note): FrontmatterProblem[] {
+    // A rule drawn across the top of a note is no frontmatter, so only what looks like it is.
+    if (span !== null && /^(?:tags|events|task):/m.test(text.slice(span.from, span.to))) {
+        return finished(text, [{ from: 0, to: 3, severity: 'error', message: 'The frontmatter has no --- line to end it, so nothing reads it.' }]);
+    }
+    // There is no other place for it. A note with nothing in it has none, and may be one still loading.
+    const firstLine = /\S.*/.exec(text);
+    const missing = firstLine === null ? null : missingStatus(null, note);
+    return missing === null ? [] : finished(text, [{
+        from: firstLine!.index,
+        to: firstLine!.index + firstLine![0].trimEnd().length,
+        severity: 'warning',
+        message: missing,
+    }]);
+}
+
+// What is said of a note in the task tree without a task, or without a status in it: it is a task by
+// its path alone. The schema asks for no `task:` in any note.
+function missingStatus(metadata: unknown, note: Note): string | null {
+    const status = note.path.endsWith('.md') && taskUuidOf(note.path) !== null ? readStatus(metadata) : {};
+    return 'missing' in status ? `${status.missing} ${WITHOUT_STATUS}` : null;
 }
 
 function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Present): FrontmatterProblem[] {
@@ -69,13 +94,6 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
             found.push({ from: span.from + from, to: span.from + to, severity, message });
         }
     };
-
-    if (!span.closed) {
-        // A rule drawn across the top of a note is no frontmatter, so only what looks like it is.
-        return /^(?:tags|events|task):/m.test(source)
-            ? [{ from: 0, to: 3, line: 1, severity: 'error', message: 'The frontmatter has no --- line to end it, so nothing reads it.' }]
-            : [];
-    }
 
     // As moried reads it, whose listing every view and the health page take a note's values from.
     const document = YAML.parseDocument(source, { prettyErrors: false, ...MORIED_SCALARS });
@@ -140,12 +158,10 @@ function problemsIn(text: string, span: FrontmatterSpan, note: Note, present: Pr
         }
     }
     else {
-        // A note in the task tree is a task by its path alone. The schema asks for no `task:` in any
-        // note, and one that is no mapping it has refused.
-        const status = note.path.endsWith('.md') && taskUuidOf(note.path) !== null ? readStatus(metadata) : {};
-        if ('missing' in status) {
-            const fence: [number, number] = [-span.from, 3 - span.from];
-            add('warning', `${status.missing} ${WITHOUT_STATUS}`, Object.hasOwn(metadata, 'task') ? at.keyAt(['task']) : fence);
+        // One that is no mapping the schema has refused.
+        const missing = missingStatus(metadata, note);
+        if (missing !== null) {
+            add('warning', missing, Object.hasOwn(metadata, 'task') ? at.keyAt(['task']) : [-span.from, 3 - span.from]);
         }
     }
     if (note.path.startsWith('.mory/') && tagsOf(metadata as ListEntry2['metadata']).length > 0) {
