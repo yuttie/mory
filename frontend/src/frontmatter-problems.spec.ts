@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+
+import { frontmatterProblems } from '@/frontmatter-problems';
+
+const present = { zone: 'Asia/Tokyo', today: '2026-12-23', now: '2026-12-23 14:20:05' };
+const note = { path: 'a.md', categories: new Map([['meeting', {}]]) };
+const task = { path: '.tasks/00000001-0000-4000-8000-000000000000.md' };
+
+// Each problem as the text it marks and what it says of it.
+function marked(frontmatter: string, of: Parameters<typeof frontmatterProblems>[1] = note): string[] {
+    const text = `---\n${frontmatter}\n---\n\n# A\n`;
+    return frontmatterProblems(text, of, present).map(({ from, to, line, severity, message }) =>
+        `${line} ${severity === 'warning' ? '?' : '!'} [${text.slice(from, to)}] ${message}`);
+}
+
+const event = (...lines: string[]) => ['events:', '  A:', '    start: 2026-12-23 10:00:00+09:00', ...lines.map((line) => `    ${line}`)].join('\n');
+
+describe('frontmatterProblems', () => {
+    it('finds none in a note without frontmatter, with none in it, or without mistakes', () => {
+        expect(frontmatterProblems('# A\n', note, present)).toEqual([]);
+        expect(marked('')).toEqual([]);
+        expect(marked('# Nothing yet')).toEqual([]);
+        expect(marked(event('end: +1h', 'category: meeting', 'repeat:', '  freq: weekly', '  byday: [wed]', 'alarms: [-10m]'))).toEqual([]);
+        expect(marked('created_at: 2026-10-04 14:05:12+09:00\ntags: [a]\ntask:\n  status:\n    kind: todo\n  due_by: 2026-12-24', task)).toEqual([]);
+    });
+
+    it('marks what is not YAML where it goes wrong', () => {
+        const [first] = marked('tags: [a\nevents:');
+        expect(first).toMatch(/^3 ! /);
+        expect(marked('tags: [a]\ntags: [b]')).toEqual(['3 ! [tags] Map keys must be unique']);
+        expect(marked('just words')).toEqual(['2 ! [just words] The frontmatter must be a mapping: a key, a colon and its value on each line.']);
+    });
+
+    it('marks an opening fence with none to close it, but not a rule across a note\'s top', () => {
+        expect(frontmatterProblems('---\ntags: [a]\n\n# A\n', note, present)).toEqual([
+            { from: 0, to: 3, line: 1, severity: 'error', message: 'The frontmatter has no --- line to end it, so nothing reads it.' },
+        ]);
+        expect(frontmatterProblems('---\nWords.\n\n# A\n', note, present)).toEqual([]);
+    });
+
+    it('marks each value the schema refuses', () => {
+        expect(marked('created_at: today')).toEqual(['2 ! [today] created_at: is not in the form it should be: "today"']);
+        expect(marked('tags: a')).toEqual(['2 ! [a] tags: must be array']);
+        expect(marked('tags:\n  - a\n  - 2026')).toEqual(['4 ! [2026] tags: must be string']);
+        expect(marked(event('repeat: { freq: fortnightly }'))).toEqual(['5 ! [fortnightly] freq: must be one of daily, weekly, monthly, yearly']);
+        expect(marked(event('alarms: [-10m, 10m]'))).toEqual(['5 ! [10m] alarms: is not in the form it should be, such as -10m or -1h: "10m"']);
+        expect(marked('task:\n  status:\n    kind: finished', task)).toEqual(['4 ! [finished] kind: must be one of backlog, todo, in_progress, waiting, blocked, on_hold, done, canceled']);
+    });
+
+    it('marks the key where that is the mistake, or where nothing is written to mark', () => {
+        expect(marked('task:\n  status:\n    kind: todo\n  owner: me', task)).toEqual(['5 ! [owner] task: must not have owner']);
+        expect(marked('task:\n  status:\n    kind: done', task)).toEqual(['3 ! [status] status: must have required property \'completed_at\'']);
+        expect(marked('events:\n  A:\n    color: red')).toEqual(['3 ! [A] A: must have one of start, instances, times']);
+        expect(marked(event('exclusions: [2026-12-30]'))).toEqual(['5 ! [exclusions] A: must have property repeat when property exclusions is present']);
+        expect(marked('events:\n  a/b~c:\n    start: 5')).toEqual(['4 ! [5] start: must be string']);
+    });
+
+    it('marks the first line of an item, not all of it', () => {
+        expect(marked('events:\n  A:\n    instances:\n      - end: +1h\n        note: a')).toEqual(['5 ! [end] instances: must have required property \'start\'']);
+    });
+
+    it('marks what the calendar refuses', () => {
+        expect(marked('events:\n  A:\n    start: tomorrow')).toEqual(['4 ! [tomorrow] Invalid start "tomorrow" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00']);
+        expect(marked(event('end: later'))).toEqual(['5 ! [later] Invalid end "later" of "A". Write it as +1h, +90m, +2d, 12:00 or 2026-12-24 12:00:00+09:00']);
+        expect(marked(event('category: metting'))).toEqual(['5 ! [metting] Invalid category "metting" of "A". Did you mean meeting?']);
+        expect(marked(event('category: party'))).toEqual(['5 ! [party] Invalid category "party" of "A"']);
+        expect(marked(event('category: metting'), { path: 'a.md' })).toEqual([]);
+        expect(marked(event('repeat:', '  freq: weekly', '  until: 2026-01-01'))[0]).toMatch(/^5 ! \[repeat\] The rule of "A": until "2026-01-01" is before start/);
+        expect(marked(event('repeat:', '  freq: weekly', 'exclusions:', '  - 2026-12-31 10:00:00+09:00'))).toEqual(['8 ! [2026-12-31 10:00:00+09:00] The rule of "A" has no occurrence at "2026-12-31 10:00:00+09:00"']);
+        expect(marked(event('repeat:', '  freq: weekly', 'exclusions:', '  - soon'))).toEqual(['8 ! [soon] Invalid exclusions "soon" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00']);
+        expect(marked(event('repeat:', '  freq: weekly', 'overrides:', '  - at: 2026-12-31', '    name: b'))).toEqual(['8 ! [2026-12-31] The rule of "A" has no occurrence at "2026-12-31"']);
+    });
+
+    it('marks each listed occurrence at fault, and not those beside it', () => {
+        expect(marked('events:\n  A:\n    instances:\n      - start: 2026-12-24\n      - start: 2026/13/45\n      - start: 2026-12-26')).toEqual([
+            '6 ! [2026/13/45] Invalid start "2026/13/45" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00',
+        ]);
+    });
+
+    it('marks a task\'s dates and estimate no reader takes, and what the older model stored', () => {
+        const of = (...lines: string[]) => marked(['task:', '  status:', '    kind: todo', ...lines.map((line) => `  ${line}`)].join('\n'), task);
+        expect(of('due_by: soon')).toEqual(['5 ! [soon] due_by "soon" is not read.']);
+        expect(of('deadline: 2026-12-24 10:00:00.5+09:00')).toEqual(['5 ! [2026-12-24 10:00:00.5+09:00] Invalid deadline "2026-12-24 10:00:00.5+09:00" of "this task". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00']);
+        expect(of('available_from: soon')).toEqual(['5 ! [soon] available_from "soon" is not read.']);
+        expect(of('estimate: 99999999999999999999h')).toEqual(['5 ! [99999999999999999999h] estimate "99999999999999999999h" is not read.']);
+        expect(of('progress: 30')).toEqual(['5 ? [progress] progress is what the older task model stored.']);
+    });
+
+    // Each met in real notes, where nothing said so.
+    it('marks a key nothing reads, and the one it is nearly', () => {
+        expect(marked(event('categori: meeting'))).toEqual(['5 ? [categori] categori is no key mory reads here. Did you mean category?']);
+        expect(marked(event('desc: a'))).toEqual(['5 ? [desc] desc is no key mory reads here.']);
+        expect(marked('events:\n  A:\n    times:\n      - start: 2026-12-24\n        skipped: true')).toEqual(['6 ? [skipped] skipped is no key mory reads here.']);
+        expect(marked(event('times: []', 'ical: { uid: a, calender: b }'))).toEqual(['6 ? [calender] calender is no key mory reads here. Did you mean calendar?']);
+    });
+
+    it('lets a note hold keys of its own at the top, short of one that is nearly mory\'s', () => {
+        expect(marked('title: A\nauthor: me\naliases: [b]')).toEqual([]);
+        expect(marked('event: {}\ntag: [a]')).toEqual([
+            '2 ? [event] event is no key mory reads here. Did you mean events?',
+            '3 ? [tag] tag is no key mory reads here. Did you mean tags?',
+        ]);
+    });
+
+    it('reads through an alias, and survives one that names nothing', () => {
+        expect(marked('events:\n  A: &a\n    start: soon\n  B: *a')[0]).toBe('4 ! [soon] Invalid start "soon" of "A". Write it as 2026-12-24 or 2026-12-24 10:00:00+09:00');
+        expect(marked('events: *none')).toEqual(['2 ! [events: *none] Unresolved alias (the anchor must be set before the alias): none']);
+    });
+});

@@ -245,6 +245,7 @@
                 v-bind:editor-visible="editorIsVisible"
                 v-bind:viewer-visible="viewerIsVisible"
                 v-bind:lock-scroll="lockScroll"
+                v-bind:frontmatter="frontmatter"
                 v-on:rendered="onRendered"
                 v-on:viewer-scroll="highlightVisibleTOCItems"
                 ref="editableViewer"
@@ -281,62 +282,42 @@
                             <v-expansion-panel-title>
                                 <span>
                                     Metadata
-                                    <template v-if="Object.hasOwn(rendered.metadata, 'validationErrors')">
-                                        <v-tooltip location="bottom" color="success">
-                                            <template v-slot:activator="{ props: tooltipProps }">
-                                                <v-icon color="success" v-bind="tooltipProps">
-                                                    {{ mdiCheck }}
-                                                </v-icon>
-                                            </template>
-                                            <span>YAML parse succeeded</span>
-                                        </v-tooltip>
-                                        <template v-if="rendered.metadata.validationErrors === null">
-                                            <v-tooltip location="bottom" color="success">
-                                                <template v-slot:activator="{ props: tooltipProps }">
-                                                    <v-icon color="success" v-bind="tooltipProps">
-                                                        {{ mdiCheck }}
-                                                    </v-icon>
-                                                </template>
-                                                <span>Schema validation succeeded</span>
-                                            </v-tooltip>
+                                    <v-tooltip
+                                        location="bottom"
+                                        v-bind:color="problemsColor"
+                                    >
+                                        <template v-slot:activator="{ props: tooltipProps }">
+                                            <v-icon
+                                                v-bind="tooltipProps"
+                                                v-bind:color="problemsColor"
+                                            >
+                                                {{ problems.length === 0 ? mdiCheck : mdiAlert }}
+                                            </v-icon>
                                         </template>
-                                        <template v-else>
-                                            <v-tooltip location="bottom" color="error">
-                                                <template v-slot:activator="{ props: tooltipProps }">
-                                                    <v-icon color="error" v-bind="tooltipProps">
-                                                        {{ mdiAlert }}
-                                                    </v-icon>
-                                                </template>
-                                                <span>Schema validation failed</span>
-                                            </v-tooltip>
-                                        </template>
-                                    </template>
-                                    <template v-else>
-                                        <v-tooltip location="bottom" color="error">
-                                            <template v-slot:activator="{ props: tooltipProps }">
-                                                <v-icon color="error" v-bind="tooltipProps">
-                                                    {{ mdiAlert }}
-                                                </v-icon>
-                                            </template>
-                                            <span>YAML parse failed</span>
-                                        </v-tooltip>
-                                    </template>
+                                        <span>{{ problemsText }}</span>
+                                    </v-tooltip>
                                 </span>
                             </v-expansion-panel-title>
                             <v-expansion-panel-text>
-                                <template v-if="Object.hasOwn(rendered.metadata, 'validationErrors')">
-                                    <template v-if="rendered.metadata.validationErrors !== null">
-                                        <ul>
-                                            <li v-for="error of rendered.metadata.validationErrors" v-bind:key="error.instancePath + error.schemaPath">
-                                                <span class="font-weight-bold">{{error.instancePath}}: <span class="text-error">error:</span> {{error.message}}</span> (schema path: {{error.schemaPath}})
-                                            </li>
-                                        </ul>
-                                    </template>
-                                    <pre class="metadata-content">{{ JSON.stringify(rendered.metadata.value, null, 2) }}</pre>
-                                </template>
-                                <template v-else>
-                                    <span class="text-error font-weight-bold">{{ rendered.metadata.parseError.toString() }}</span>
-                                </template>
+                                <!-- As the editor says each where it marks it, for a note open in the viewer alone. -->
+                                <ul
+                                    v-if="problems.length > 0"
+                                    class="problems"
+                                >
+                                    <li
+                                        v-for="problem of problems"
+                                        v-bind:key="`${problem.from}-${problem.to}`"
+                                    >
+                                        <span
+                                            v-bind:class="problem.severity"
+                                        >Line {{ problem.line }}:</span>
+                                        {{ problem.message }}
+                                    </li>
+                                </ul>
+                                <pre
+                                    v-if="rendered.metadata.parseError === null"
+                                    class="metadata-content"
+                                >{{ JSON.stringify(rendered.metadata.value, null, 2) }}</pre>
                             </v-expansion-panel-text>
                         </v-expansion-panel>
                         <v-expansion-panel
@@ -449,11 +430,7 @@ import {
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import type { RouteLocationNormalized } from 'vue-router';
 
-import metadataSchema from '@/metadata-schema.json';
-
-import Ajv from 'ajv';
 import axios from 'axios';
-import type { DefinedError } from 'ajv';
 import AppBarContent from '@/components/AppBarContent.vue';
 import EditableViewer from '@/components/EditableViewer.vue';
 import NoteParentDialog from '@/components/NoteParentDialog.vue';
@@ -462,11 +439,12 @@ import { withoutCreationTime } from '@/note-copy';
 import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboard';
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
+import { useFrontmatterNote } from '@/composables/frontmatterNote';
+import { takesFrontmatter } from '@/frontmatter-note';
+import { frontmatterProblems } from '@/frontmatter-problems';
 import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
 import { useAppStore } from '@/stores/app';
-
-const ajv = new Ajv();
-const validateMetadata = ajv.compile(metadataSchema);
+import { presentIn } from '@/present';
 
 // Emits
 const emit = defineEmits<{
@@ -486,6 +464,7 @@ function notePathOf(location: RouteLocationNormalized): string {
 }
 
 const notePath = computed<string>(() => notePathOf(route));
+const frontmatter = useFrontmatterNote(() => notePath.value);
 
 // Reactive states
 const text = ref('');
@@ -506,7 +485,7 @@ let baseVersion: string | undefined = 'absent';
 // what they were told of, and nothing newer still. `undefined` where it was read without one.
 let upstreamVersion: string | undefined = 'absent';
 const showUpstreamState = ref(false);
-const rendered = ref({ metadata: null as null | any, content: '' });
+const rendered = ref({ metadata: null as null | { value: unknown, parseError: unknown }, content: '' });
 const defaultLockScroll = useConfigValue('lock-scroll', false);
 const lockScroll = ref(defaultLockScroll.value);
 watch(defaultLockScroll, (value) => {
@@ -593,6 +572,39 @@ const editorMode = computed(() => {
     else {
         return 'markdown';
     }
+});
+
+// The text as it was when the typing last paused, so that a word is not called a mistake before it is
+// finished, as the editor's own marks wait.
+const settledText = ref('');
+let settling: number | undefined;
+watch(text, (value) => {
+    window.clearTimeout(settling);
+    // Just loaded or saved, not typed.
+    if (value === initialText.value) {
+        settledText.value = value;
+        return;
+    }
+    settling = window.setTimeout(() => {
+        settledText.value = value;
+    }, 500);
+});
+onUnmounted(() => window.clearTimeout(settling));
+
+const problems = computed(() => (takesFrontmatter(notePath.value)
+    ? frontmatterProblems(settledText.value, frontmatter.value, presentIn(frontmatter.value.zone))
+    : []));
+
+const problemsText = computed(() => {
+    const { length } = problems.value;
+    return length === 0 ? 'No mistakes found' : length === 1 ? '1 mistake' : `${length} mistakes`;
+});
+
+const problemsColor = computed(() => {
+    if (problems.value.length === 0) {
+        return 'success';
+    }
+    return problems.value.some(({ severity }) => severity === 'error') ? 'error' : 'warning';
 });
 
 const selectedMode = computed(() => {
@@ -882,64 +894,11 @@ function highlightTOCItem(
 }
 
 function onRendered({ metadata, parseError, content }: { metadata: unknown, parseError: unknown, content: string }) {
-    // Validate metadata
-    const validationErrors = (() => {
-        if (metadata !== null) {
-            if (validateMetadata(metadata)) {
-                return null;
-            }
-            else {
-                const errors = [];
-                for (const err of validateMetadata.errors as DefinedError[]) {
-                    errors.push(err);
-                }
-                errors.sort((a, b) => {
-                    if (a.instancePath < b.instancePath) {
-                        return -1;
-                    }
-                    else if (a.instancePath > b.instancePath) {
-                        return 1;
-                    }
-                    else {
-                        return 0;
-                    }
-                });
-                return errors;
-            }
-        }
-        else {
-            return null;
-        }
-    })();
-
-    // Set this.rendered
-    if (metadata !== null) {
-        // Metadata could be parsed correctly
-        rendered.value = {
-            metadata: {
-                validationErrors: validationErrors,
-                value: metadata
-            },
-            content: content,
-        };
-    }
-    else if (parseError !== null) {
-        // YAML parse error
-        rendered.value = {
-            metadata: {
-                parseError: parseError,
-                value: null,
-            },
-            content: content,
-        };
-    }
-    else {
-        // Metadata part does not exist
-        rendered.value = {
-            metadata: null,
-            content: content,
-        };
-    }
+    // A note without frontmatter has neither, and no panel for it.
+    rendered.value = {
+        metadata: metadata === null && parseError === null ? null : { value: metadata, parseError },
+        content,
+    };
 
     updatePageTitle();
 }
@@ -1679,6 +1638,24 @@ watch(notePath, async (newPath, oldPath) => {
         z-index: 1;
         // Opaque, as the panel behind it is: the text scrolls underneath.
         background-color: rgb(var(--v-theme-surface));
+    }
+}
+
+.problems {
+    margin-bottom: 1em;
+    padding-left: 1.5em;
+
+    // The colours the editor gives the lines' numbers.
+    .error, .warning {
+        font-weight: bold;
+    }
+
+    .error {
+        color: #d32f2f;
+    }
+
+    .warning {
+        color: #b26a00;
     }
 }
 

@@ -58,6 +58,7 @@
                     v-bind:mode="language"
                     v-bind:readonly="aiActionRunning"
                     v-bind:line-wrapping="lineWrapping"
+                    v-bind:frontmatter="frontmatter"
                     v-on:change="onEditorChange"
                     v-on:scroll="onEditorScroll"
                     ref="richEditor"
@@ -120,6 +121,7 @@ import { useNoteLinks } from '@/composables/noteLinks';
 import { fillPrompt, hasInputPlaceholder, loadAiActions, updateAiActions } from '@/ai-actions';
 import type { AiAction } from '@/ai-actions';
 import { useConfigValue } from '@/config';
+import type { FrontmatterNote } from '@/frontmatter-note';
 import { CliPrettify } from 'markdown-table-prettify';
 import { chunkMarkdownByHeadings } from '@/markdown-utils';
 import { buildScrollMap, lineAtOffset, offsetAtLine, type ScrollAnchor } from '@/scroll-map';
@@ -141,10 +143,13 @@ const props = withDefaults(defineProps<{
     editorVisible: boolean;
     viewerVisible: boolean;
     lockScroll?: boolean;
+    // For a text that is a whole note, what helping to write its frontmatter takes.
+    frontmatter?: FrontmatterNote;
 }>(), {
     textId: undefined,
     beingReplaced: false,
     path: undefined,
+    frontmatter: undefined,
     language: 'markdown',
     lockScroll: false,
 });

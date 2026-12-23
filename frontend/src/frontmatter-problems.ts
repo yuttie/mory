@@ -1,0 +1,286 @@
+// What is wrong in one note's frontmatter, and where in its text: what the health page would say of
+// the note, for the editor to mark as it is written, and the keys nothing reads, which no other
+// check looks for.
+
+import YAML from 'yaml';
+
+import type { ListEntry2 } from '@/api';
+import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@/events';
+import { sameValue } from '@/frontmatter';
+import type { FrontmatterNote } from '@/frontmatter-note';
+import { frontmatterSpan } from '@/frontmatter-place';
+import { LEGACY_TASK_KEYS, eventErrorMessage, metadataProblems, unreadTaskValues } from '@/metadata-problems';
+import { type MetadataPath, isMapping, shapesAt } from '@/metadata-shape';
+import { type Present, daysAfter } from '@/present';
+import { parseWallClock } from '@/recurrence';
+
+export interface FrontmatterProblem {
+    /// Its span in the note's text.
+    from: number;
+    to: number;
+    /// The line it starts on, from 1.
+    line: number;
+    severity: 'error' | 'warning';
+    message: string;
+}
+
+/// Every mistake in the note's frontmatter, in the order they are written; none for a note without.
+export function frontmatterProblems(
+    text: string,
+    note: Pick<FrontmatterNote, 'path'> & Partial<FrontmatterNote>,
+    present: Present,
+): FrontmatterProblem[] {
+    const span = frontmatterSpan(text);
+    if (span === null) {
+        return [];
+    }
+    const source = text.slice(span.from, span.to);
+    const found: Omit<FrontmatterProblem, 'line'>[] = [];
+    // One mistake is said once, by whichever check comes to it first.
+    const add = (severity: FrontmatterProblem['severity'], message: string, [from, to]: [number, number]) => {
+        if (!found.some((one) => one.from === span.from + from && one.to === span.from + to)) {
+            found.push({ from: span.from + from, to: span.from + to, severity, message });
+        }
+    };
+
+    if (!span.closed) {
+        // A rule drawn across the top of a note is no frontmatter, so only what looks like it is.
+        return /^(?:tags|events|task):/m.test(source)
+            ? [{ from: 0, to: 3, line: 1, severity: 'error', message: 'The frontmatter has no --- line to end it, so nothing reads it.' }]
+            : [];
+    }
+
+    const document = YAML.parseDocument(source, { prettyErrors: false });
+    if (document.errors.length > 0) {
+        for (const { message, pos: [from, to] } of document.errors) {
+            // A mistake is often at a single letter, or at none, which would mark next to nothing.
+            const word = /^[^\s:,[\]{}]*/.exec(source.slice(from))![0];
+            add('error', message, [from, Math.max(from + word.length, Math.min(to, source.length))]);
+        }
+        return finished(text, found);
+    }
+    let metadata: unknown;
+    try {
+        metadata = document.toJS();
+    }
+    catch (error) {
+        // An alias that names nothing, or too many of them. It does not say where.
+        add('error', (error as Error).message, [0, source.split('\n', 1)[0].length]);
+        return finished(text, found);
+    }
+    if (metadata === null || metadata === undefined) {
+        return [];
+    }
+    if (!isMapping(metadata)) {
+        add('error', 'The frontmatter must be a mapping: a key, a colon and its value on each line.', [0, source.trimEnd().length]);
+        return finished(text, found);
+    }
+
+    const at = new Places(document.contents, source);
+    const refusedRules = new Set<string>();
+    for (const { at: pointer, key, message } of metadataProblems(metadata)) {
+        const path = pointer.split('/').slice(1).map((step) => step.replace(/~1/g, '/').replace(/~0/g, '~'));
+        if (path[0] === 'events' && path[2] === 'repeat') {
+            refusedRules.add(path[1]);
+        }
+        const name = path.findLast((step) => !/^\d+$/.test(step));
+        add('error', name === undefined ? message : `${name}: ${message}`, key === undefined ? at.valueAt(path) : at.keyAt([...path, key]));
+    }
+    if (isMapping(metadata.task)) {
+        for (const key of LEGACY_TASK_KEYS.filter((legacy) => Object.hasOwn(metadata.task as object, legacy))) {
+            add('warning', `${key} is what the older task model stored.`, at.keyAt(['task', key]));
+        }
+        for (const { key, message } of unreadTaskValues(metadata.task)) {
+            add('error', message, at.valueAt(['task', key]));
+        }
+    }
+    const entry = { path: note.path, size: 0, mime_type: 'text/markdown', metadata, title: 'this task', time: '' } as ListEntry2;
+    // The span of days the health page checks a series over.
+    const days = { from: daysAfter(present.today, -365), to: daysAfter(present.today, 365) };
+    const refusals = [
+        ...eventsFromEntries([entry], days, note).errors.map((error) => ({ error, under: ['events', error[2]] })),
+        ...taskDatesFromEntries([entry], days, note).errors.map((error) => ({ error, under: ['task'] })),
+    ];
+    for (const { error: [property, value, name], under } of refusals) {
+        // Said already, in the schema's words: what is missing, and a rule it refuses a part of.
+        if (value === undefined || (property === 'repeat' && refusedRules.has(name))) {
+            continue;
+        }
+        if ((property === 'exclusions' || property === 'at') && parseWallClock(value) !== null) {
+            // Written as it should be, and naming nothing.
+            for (const place of at.holding(under, property, value)) {
+                add('error', `The rule of "${name}" has no occurrence at "${value}"`, place);
+            }
+            continue;
+        }
+        for (const place of at.holding(under, property, value)) {
+            add('error', eventErrorMessage(property, value, name) + hintFor(property, value, note), place);
+        }
+    }
+    for (const { path, message } of unknownKeys(metadata)) {
+        add('warning', message, at.keyAt(path));
+    }
+    return finished(text, found);
+}
+
+function finished(text: string, found: readonly Omit<FrontmatterProblem, 'line'>[]): FrontmatterProblem[] {
+    return found
+        .map((problem) => ({ ...problem, line: text.slice(0, problem.from).split('\n').length }))
+        .sort((a, b) => a.from - b.from);
+}
+
+// What to write instead of a value the calendar refuses, where there is something to say.
+function hintFor(property: string, value: unknown, { categories }: { categories?: EventCategories }): string {
+    if (property === 'category') {
+        const nearest = nearestOf(String(value), new Set(categories?.keys()));
+        return nearest === undefined ? '' : `. Did you mean ${nearest}?`;
+    }
+    const spelt = property === 'end' ? 'end' : ['start', 'at', 'exclusions', 'due_by', 'deadline'].includes(property) ? 'start' : undefined;
+    const examples = spelt === undefined ? [] : shapesAt(['events', '', spelt], null).flatMap(({ schema }) => schema.examples ?? []);
+    return examples.length === 0 ? '' : `. Write it as ${examples.slice(0, -1).join(', ')} or ${examples.at(-1)}`;
+}
+
+// Where the keys and values of a document are written, as spans of its source.
+class Places {
+    constructor(private readonly root: unknown, private readonly source: string) {}
+
+    private pairAt(path: readonly string[]): { key: unknown; value: unknown } {
+        let found: { key: unknown; value: unknown } = { key: null, value: this.root };
+        for (const step of path) {
+            const node = resolved(found.value, this.root);
+            if (YAML.isMap(node)) {
+                const pair = node.items.find(({ key }) => String(YAML.isScalar(key) ? key.value : key) === step);
+                if (pair === undefined) {
+                    return found;
+                }
+                found = pair;
+            }
+            else if (YAML.isSeq(node) && node.items[Number(step)] !== undefined) {
+                // An item has no key of its own, and is known by its first one.
+                const item = node.items[Number(step)];
+                found = { key: YAML.isMap(item) ? item.items[0]?.key ?? null : null, value: item };
+            }
+            else {
+                return found;
+            }
+        }
+        return found;
+    }
+
+    // The nearest key or value of its own a pair has: a value in full where it is one text, as a
+    // whole mapping or list would mark every line of it.
+    private span({ key, value }: { key: unknown; value: unknown }, isKey = false): [number, number] {
+        for (const node of isKey ? [key, value] : [YAML.isScalar(value) ? value : null, key, value]) {
+            const range = YAML.isNode(node) ? node.range : null;
+            if (range && range[1] > range[0]) {
+                // Its first line, of a text of several.
+                const line = this.source.slice(range[0], range[1]).split('\n', 1)[0].trimEnd();
+                return [range[0], range[0] + line.length];
+            }
+        }
+        return [0, 0];
+    }
+
+    /// The key a path ends with, or the nearest above it that is written.
+    keyAt(path: readonly string[]): [number, number] {
+        return this.span(this.pairAt(path), true);
+    }
+
+    /// The value at a path, or its key where it is empty, a mapping or a list.
+    valueAt(path: readonly string[]): [number, number] {
+        return this.span(this.pairAt(path));
+    }
+
+    /// Each place under `path` where `property` holds `value`, alone or in a list; the key `path`
+    /// ends with where there is none, as for a start that is missing.
+    holding(path: readonly string[], property: string, value: unknown): [number, number][] {
+        const found: [number, number][] = [];
+        const root = this.pairAt(path);
+        const visit = (node: unknown): void => {
+            if (YAML.isMap(node)) {
+                for (const pair of node.items) {
+                    if (YAML.isScalar(pair.key) && pair.key.value === property) {
+                        const items = YAML.isSeq(pair.value) ? pair.value.items : [];
+                        // What is said of a rule is a sentence, and about the whole of it.
+                        if (property === 'repeat' || (YAML.isScalar(pair.value) && sameValue(pair.value.value, value))) {
+                            found.push(this.span(pair, property === 'repeat'));
+                        }
+                        found.push(...items.filter((item) => YAML.isNode(item) && sameValue(item.toJSON(), value)).map((item) => this.span({ key: pair.key, value: item })));
+                    }
+                    visit(pair.value);
+                }
+            }
+            else if (YAML.isSeq(node)) {
+                node.items.forEach(visit);
+            }
+        };
+        visit(root.value);
+        return found.length > 0 ? found : [this.span(root, true)];
+    }
+}
+
+function resolved(node: unknown, root: unknown): unknown {
+    if (!YAML.isAlias(node)) {
+        return node;
+    }
+    let source: unknown;
+    YAML.visit(root as YAML.Node, {
+        Node(_key, one) {
+            if (!YAML.isAlias(one) && one.anchor === node.source) {
+                source = one;
+            }
+        },
+    });
+    return source;
+}
+
+// The keys of mappings the schema describes that it does not know, and leaves be: `categori`. At the
+// top a note may hold keys of its reader's own, so only one that is nearly a key of mory's is told.
+function unknownKeys(metadata: unknown): { path: string[]; message: string }[] {
+    const unknown: { path: string[]; message: string }[] = [];
+    const visit = (value: unknown, path: MetadataPath): void => {
+        if (Array.isArray(value)) {
+            value.forEach((item, index) => visit(item, [...path, index]));
+            return;
+        }
+        if (!isMapping(value)) {
+            return;
+        }
+        const shapes = shapesAt(path, metadata);
+        const known = new Set(shapes.flatMap(({ schema }) => Object.keys(schema.properties ?? {})));
+        const isOpen = known.size > 0 && !shapes.some(({ schema }) => schema.additionalProperties !== undefined);
+        for (const [key, item] of Object.entries(value)) {
+            const nearest = isOpen && !known.has(key) ? nearestOf(key, known) : undefined;
+            if (nearest !== undefined || (isOpen && !known.has(key) && path.length > 0)) {
+                unknown.push({
+                    path: [...path, key].map(String),
+                    message: `${key} is no key mory reads here.${nearest === undefined ? '' : ` Did you mean ${nearest}?`}`,
+                });
+            }
+            visit(item, [...path, key]);
+        }
+    };
+    visit(metadata, []);
+    return unknown;
+}
+
+// The known key a misspelt one is within two letters of, and nearer to than it is to nothing.
+function nearestOf(key: string, known: ReadonlySet<string>): string | undefined {
+    const [nearest] = [...known]
+        .map((other) => ({ other, distance: editDistance(key.toLowerCase(), other) }))
+        .filter(({ other, distance }) => distance <= 2 && distance * 2 < other.length)
+        .sort((a, b) => a.distance - b.distance);
+    return nearest?.other;
+}
+
+function editDistance(a: string, b: string): number {
+    let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= a.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= b.length; j++) {
+            next.push(Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+        }
+        row = next;
+    }
+    return row[b.length];
+}
