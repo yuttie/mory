@@ -6,7 +6,7 @@ import YAML from 'yaml';
 
 import type { ListEntry2 } from '@/api';
 import { type EventCategories, eventsFromEntries, taskDatesFromEntries } from '@/events';
-import { sameValue } from '@/frontmatter';
+import { MORIED_SCALARS, sameValue } from '@/frontmatter';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { frontmatterSpan } from '@/frontmatter-place';
 import { LEGACY_TASK_KEYS, eventErrorMessage, metadataProblems, unreadTaskValues } from '@/metadata-problems';
@@ -50,7 +50,8 @@ export function frontmatterProblems(
             : [];
     }
 
-    const document = YAML.parseDocument(source, { prettyErrors: false });
+    // As moried reads it, whose listing every view and the health page take a note's values from.
+    const document = YAML.parseDocument(source, { prettyErrors: false, ...MORIED_SCALARS });
     if (document.errors.length > 0) {
         for (const { message, pos: [from, to] } of document.errors) {
             // A mistake is often at a single letter, or at none, which would mark next to nothing.

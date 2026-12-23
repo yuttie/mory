@@ -49,6 +49,13 @@ describe('frontmatterProblems', () => {
         expect(marked('task:\n  status:\n    kind: finished', task)).toEqual(['4 ! [finished] kind: must be one of backlog, todo, in_progress, waiting, blocked, on_hold, done, canceled']);
     });
 
+    // `fixtures/calendar/configurations.yaml` holds the two readers to each other.
+    it('takes for text what moried does', () => {
+        expect(marked('tags: [007, 1e400]')).toEqual([]);
+        expect(marked(event('note: 0123'))).toEqual([]);
+        expect(marked('tags: [0b101, 7]')).toEqual(['2 ! [0b101] tags: must be string', '2 ! [7] tags: must be string']);
+    });
+
     it('marks the key where that is the mistake, or where nothing is written to mark', () => {
         expect(marked('task:\n  status:\n    kind: todo\n  owner: me', task)).toEqual(['5 ! [owner] task: must not have owner']);
         expect(marked('task:\n  status:\n    kind: done', task)).toEqual(['3 ! [status] status: must have required property \'completed_at\'']);
