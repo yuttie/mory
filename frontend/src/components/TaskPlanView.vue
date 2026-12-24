@@ -603,7 +603,7 @@ import { statusColor, statusGround } from '@/status-color';
 import { statusIcon } from '@/status-icon';
 import { tagsOf } from '@/tags';
 import { useFilesStore } from '@/stores/files';
-import { useTasksStore } from '@/stores/tasks';
+import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { usePlansStore } from '@/stores/plans';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { useZoneStore } from '@/stores/zone';
@@ -1063,7 +1063,15 @@ async function add(): Promise<void> {
         added.value = '';
     }
     catch (failure) {
-        tellAddFailure(failure instanceof Error ? failure.message : String(failure));
+        const why = failure instanceof Error ? failure.message : String(failure);
+        if (failure instanceof SavedUnlisted) {
+            // Made all the same, so it is not left to be made again.
+            added.value = '';
+            tellAddFailure(`Added "${task.title}", but ${why}`);
+        }
+        else {
+            tellAddFailure(why);
+        }
     }
     finally {
         adding.value = false;
