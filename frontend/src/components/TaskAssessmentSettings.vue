@@ -154,6 +154,9 @@ watch(draft, (value) => {
     }
 });
 
+// A read that failed for an assessment asked for no login, which the reader opening this is asked for.
+void assessment.ready();
+
 // Methods
 function followFile() {
     if (isSaving.value || assessment.version === basedOn) {

@@ -147,6 +147,12 @@ describe('the files store, where the session has expired', () => {
         });
     }
 
+    it('asks for no login for a file read quietly', async () => {
+        await expect(files().readVersion('a.md', undefined, true)).rejects.toMatchObject({ response: { status: 401 } });
+        expect(app.logins).toBe(0);
+        expect(api.asked).toEqual(['getFile as first']);
+    });
+
     it('sends an upload only once the session is known to hold', async () => {
         const uploaded = files().upload(new FormData());
         await vi.waitFor(() => expect(app.waiting).toHaveLength(1));
