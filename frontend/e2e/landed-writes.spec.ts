@@ -144,3 +144,82 @@ for (const mode of ['plan', 'schedule']) {
         expect(repository.planChanges).toHaveLength(1);
     });
 }
+
+// A month with one imported event.
+async function openCalendar(page: Page): Promise<void> {
+    await page.route(`${API_URL}v2/imported-events**`, (route) => route.fulfill({ json: {
+        calendars: [{ id: 'work', name: 'Work', error: null }],
+        events: [{ calendar: 'work', uid: 'sync@example.com', recurrence_id: '2026-10-07', name: 'Sync', start: '2026-10-07' }],
+        series: { 'sync@example.com': { name: 'Sync', start: '2026-10-07' } },
+        truncated: false,
+    } }));
+    await page.goto('/calendar/month/2026/10/07');
+}
+
+async function convert(page: Page): Promise<void> {
+    await page.getByText('Sync').first().click();
+    await page.getByRole('button', { name: 'Convert to note' }).click();
+}
+
+// Drawn afresh, as Firefox opens the popup again on the converted event only then.
+async function expectConverted(page: Page, path: string): Promise<void> {
+    await page.reload();
+    await page.getByText('Sync').first().click();
+    await expect(page.getByRole('link', { name: path })).toBeVisible();
+}
+
+// The event is drawn as imported until the listing shows the note, so its button is there to be
+// pressed again, from the calendar left and come back to as well.
+test('converts an event once, though the calendar was not refreshed', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    let asked = 0;
+    page.on('request', (request) => {
+        asked += request.method() === 'PUT' ? 1 : 0;
+    });
+    await openCalendar(page);
+    await expect(page.getByText('Sync').first()).toBeVisible();
+    await failListing(page);
+    await convert(page);
+    await expect(notice(page, 'Converted "Sync" to a note, but the calendar could not be refreshed')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Convert to note' })).toBeHidden();
+
+    await page.evaluate(() => {
+        const app = document.querySelector('#app') as unknown as {
+            __vue_app__: { config: { globalProperties: { $router: { push: (to: string) => Promise<unknown> } } } },
+        };
+        const router = app.__vue_app__.config.globalProperties.$router;
+        return router.push('/files').then(() => router.push('/calendar/month/2026/10/07'));
+    });
+    await expect(page.getByText('Sync').first()).toBeVisible();
+    await convert(page);
+    await expect(page.getByRole('button', { name: 'Convert to note' })).toBeHidden();
+    expect(asked).toBe(2);
+    expect(repository.writes).toHaveLength(1);
+    await page.unroute(`${API_URL}v2/entries*`);
+    await expectConverted(page, repository.writes[0].path);
+});
+
+// Nobody knows whether it was made, so it is told as failed, and tried again finds it there.
+test('converts an event once, though the answer of the first try was lost', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await openCalendar(page);
+    await expect(page.getByText('Sync').first()).toBeVisible();
+    let lost = false;
+    await page.route(`${API_URL}notes/.events/**`, async (route) => {
+        if (lost) {
+            await route.fallback();
+            return;
+        }
+        lost = true;
+        const request = route.request();
+        await page.evaluate(([url, body]) => fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }), [request.url(), request.postData()!]);
+        await route.abort();
+    });
+    await convert(page);
+    await expect(notice(page, 'Could not convert "Sync"')).toBeVisible();
+    expect(repository.writes).toHaveLength(1);
+    await page.getByRole('button', { name: 'Convert to note' }).click();
+    await expect(page.getByRole('button', { name: 'Convert to note' })).toBeHidden();
+    expect(repository.writes).toHaveLength(1);
+    await expectConverted(page, repository.writes[0].path);
+});
