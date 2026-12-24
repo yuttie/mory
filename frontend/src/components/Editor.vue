@@ -535,9 +535,11 @@ watch([() => props.value, () => props.textId], ([value, textId], [, textIdBefore
     }
     else if (value !== currentValue) {
         const selection = editor.state.selection.main;
+        // As the editor counts it, with one character for the end of each line, CRLF or not.
+        const text = editor.state.toText(value);
         editor.dispatch({
-            changes: { from: 0, to: currentValue.length, insert: value },
-            selection: { anchor: Math.min(selection.anchor, value.length) }
+            changes: { from: 0, to: currentValue.length, insert: text },
+            selection: { anchor: Math.min(selection.anchor, text.length) }
         });
 
         // Note: Metadata folding can be added later with CodeMirror's folding extension
