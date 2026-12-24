@@ -657,7 +657,7 @@ const error = ref('');
 function showError(message: string): void {
     error.value = message;
 }
-const { tellFailure } = useFailureNotice(showError);
+const { tellFailure } = useFailureNotice(showError, 'Plan');
 const draggedFrom = ref<string | null>(null);
 const logDate = ref<string | null>(null);
 const logTask = ref<string | null>(null);
@@ -1038,7 +1038,7 @@ async function collect(): Promise<void> {
 // alike, since a task in the backlog is no candidate and would vanish as it is added.
 const added = ref('');
 const addError = ref('');
-const { tellFailure: tellAddFailure } = useFailureNotice((message) => {
+const { tellFailure: tellAddFailure, isLeft } = useFailureNotice((message) => {
     addError.value = message;
 });
 const adding = ref(false);
@@ -1070,7 +1070,8 @@ async function add(): Promise<void> {
             tellAddFailure(`Added "${task.title}", but ${why}`);
         }
         else {
-            tellAddFailure(why);
+            // The field, there still, says what it is of and holds what was typed.
+            tellAddFailure(isLeft() ? `Could not add "${task.title}": ${why}` : why, isLeft() ? line : undefined);
         }
     }
     finally {

@@ -140,7 +140,7 @@ test('gives what a new task held where it is refused once its dialog was closed'
     );
 });
 
-for (const mode of ['plan', 'schedule']) {
+for (const [mode, view] of [['plan', 'Plan'], ['schedule', 'Schedule']]) {
     test(`says of the ${mode} left that a change was refused`, async ({ context, page }) => {
         await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
         await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
@@ -150,9 +150,50 @@ for (const mode of ['plan', 'schedule']) {
         await asked;
         await leave(page);
         answer();
-        await expect(notice(page, 'No room for it.')).toBeVisible();
+        await expect(notice(page, `From the ${view} view, left meanwhile: `)).toContainText('No room for it.');
     });
 }
+
+test('gives the task typed into the plan left that was not added', async ({ context, page }) => {
+    await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
+    await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
+    await keepCopied(page);
+    const { asked, answer } = await refuse(page, 'POST', 'v2/tasks');
+    await page.goto('/tasks-next/_/descendants/plan');
+    const field = page.locator('.candidate-add').getByRole('textbox');
+    await field.fill('Ask for a quote [2h]');
+    await field.press('Enter');
+    await asked;
+    await leave(page);
+    answer();
+    await expectToCopy(page, notice(page, 'Could not add "Ask for a quote": No room for it.'), 'Ask for a quote [2h]');
+});
+
+test('says of the calendar left which event was not made a note', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await context.route(`${API_URL}v2/imported-events**`, (route) => route.fulfill({ json: {
+        calendars: [{ id: 'work', name: 'Work', error: null }],
+        events: [{ calendar: 'work', uid: 'sync@example.com', recurrence_id: '2026-10-07', name: 'Sync', start: '2026-10-07' }],
+        series: { 'sync@example.com': { name: 'Sync', start: '2026-10-07' } },
+        truncated: false,
+    } }));
+    let answer = (): void => {};
+    const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+    });
+    await page.route(`${API_URL}notes/.events/**`, async (route) => {
+        await answered;
+        await route.fulfill({ status: 409, body: 'No room for it.', contentType: 'text/plain' });
+    });
+    await page.goto('/calendar/month/2026/10/07');
+    await page.getByText('Sync').first().click();
+    const asked = page.waitForRequest((request) => request.method() === 'PUT');
+    await page.getByRole('button', { name: 'Convert to note' }).click();
+    await asked;
+    await leave(page);
+    answer();
+    await expect(notice(page, 'Could not convert "Sync"')).toBeVisible();
+});
 
 // One notice for all of them, naming each and why, rather than one after another to be closed.
 for (const left of [true, false]) {

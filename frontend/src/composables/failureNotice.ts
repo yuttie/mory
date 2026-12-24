@@ -8,8 +8,9 @@ import { useAppStore } from '@/stores/app';
 //
 // `lost` is what they had typed, given where nothing holds it any more: the view was left, or the
 // editor it was typed in was closed, though the view is there. It is told the second way in either
-// case, to be copied, as what a view shows goes by itself after a moment.
-export function useFailureNotice(show: (message: string) => void) {
+// case, to be copied, as what a view shows goes by itself after a moment. `view` names a view whose
+// messages say nothing of what they are about, which its reader sees while it is there.
+export function useFailureNotice(show: (message: string) => void, view?: string) {
     const appStore = useAppStore();
     let left = false;
     onUnmounted(() => {
@@ -19,7 +20,7 @@ export function useFailureNotice(show: (message: string) => void) {
     return {
         tellFailure(message: string, lost?: string): void {
             if (left || lost !== undefined) {
-                appStore.tellLate(message, lost);
+                appStore.tellLate(left && view !== undefined ? `From the ${view} view, left meanwhile: ${message}` : message, lost);
             }
             else {
                 show(message);
