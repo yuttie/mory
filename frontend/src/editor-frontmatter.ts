@@ -2,12 +2,12 @@
 
 import { type Completion, type CompletionContext, type CompletionResult, autocompletion, snippet, startCompletion } from '@codemirror/autocomplete';
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
-import { type LanguageSupport, indentService } from '@codemirror/language';
+import type { LanguageSupport } from '@codemirror/language';
 import { linter, setDiagnosticsEffect } from '@codemirror/lint';
-import { type Extension, Prec, RangeSetBuilder, StateEffect, StateField, type RangeSet, type Text } from '@codemirror/state';
-import { EditorView, GutterMarker, gutterLineClass, keymap, tooltips } from '@codemirror/view';
+import { type EditorState, type Extension, RangeSetBuilder, StateEffect, StateField, type RangeSet, type Text } from '@codemirror/state';
+import { EditorView, GutterMarker, gutterLineClass, tooltips } from '@codemirror/view';
 
-import { continueYamlList } from '@/editor-yaml-list';
+import { continuedLists, yamlIndentation } from '@/editor-yaml';
 import { type FrontmatterOption, completionsAt } from '@/frontmatter-completion';
 import { type FrontmatterNote, takesFrontmatter } from '@/frontmatter-note';
 import { frontmatterSpan, isInFrontmatter } from '@/frontmatter-place';
@@ -81,7 +81,7 @@ const withinPanes: Extension = [
 export function withFrontmatter(text: LanguageSupport): Extension {
     return [
         yamlFrontmatter({ content: text }),
-        Prec.high(keymap.of([{ key: 'Enter', run: continueYamlList }])),
+        continuedLists,
     ];
 }
 
@@ -108,6 +108,9 @@ export function frontmatterMarks(noteOf: () => FrontmatterNote | undefined): Ext
     ];
 }
 
+// Where a note's frontmatter is not closed, the language reads all of the note as YAML.
+const isFrontmatter = (state: EditorState, pos: number) => isInFrontmatter(frontmatterSpan(state.doc.toString()), pos);
+
 /// Offers what may be written at the cursor, in the frontmatter alone: this takes the place of what
 /// the language itself would offer, which for Markdown is every HTML tag at each `<`.
 export function frontmatterCompletion(noteOf: () => FrontmatterNote | undefined): Extension {
@@ -121,7 +124,7 @@ export function frontmatterCompletion(noteOf: () => FrontmatterNote | undefined)
             ? null
             : { from: found.from, to: found.to, options: found.options.map(completionOf), filter: found.narrows };
     };
-    return [autocompletion({ override: [offered] }), indentUnderKey, withinPanes];
+    return [autocompletion({ override: [offered] }), yamlIndentation(isFrontmatter), withinPanes];
 }
 
 const COMPLETION_TYPES = { key: 'property', value: 'constant', example: 'text' } as const;
@@ -144,12 +147,3 @@ function completionOf({ label, detail, info, kind, insert, goesOn }: Frontmatter
         },
     };
 }
-
-// A line begun under a key that has no value yet is indented, as whatever goes there is.
-const indentUnderKey = indentService.of((context, pos) => {
-    if (context.simulatedBreak !== pos || !isInFrontmatter(frontmatterSpan(context.state.doc.toString()), pos)) {
-        return undefined;
-    }
-    const key = /^((?:[ ]|- )*)[^ #].*:[ ]*$/.exec(context.state.doc.lineAt(pos).text.slice(0, pos - context.state.doc.lineAt(pos).from));
-    return key === null ? undefined : key[1].length + context.unit;
-});
