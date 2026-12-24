@@ -324,6 +324,35 @@ for (const binding of ['default', 'vim']) {
     });
 }
 
+// The note view stays from a note to a file its text links to.
+test('reads a YAML file as YAML throughout', async ({ context, page }) => {
+    await mockBackend(context, {
+        'a.md': '# A\n\n[Settings](/.mory/calendars.yaml)\n',
+        '.mory/calendars.yaml': 'categories:\n  meeting: # with others\n    alarms:\n      - -10m\n',
+    });
+    await openEditor(page, 'a.md');
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await expect(page.locator('.cm-line').first()).toHaveText('categories:');
+    const { meeting: key, '# with others': comment } = await colours(page, 1);
+    expect(new Set([key, comment, await page.locator('.cm-content').evaluate((content) => window.getComputedStyle(content).color)]).size).toBe(3);
+
+    await clickLine(page, 3);
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('0m');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('color: green');
+    await clickLine(page, 2);
+    await page.keyboard.press('Control+/');
+    await expect(page.locator('.cm-line')).toHaveText(['categories:', '  meeting: # with others', '    # alarms:', '      - -10m', '      - 0m', '    color: green', '']);
+    // What a note's frontmatter may hold is not what this file may.
+    await page.keyboard.press('Alt+/');
+    await page.waitForTimeout(300);
+    await expect(offers(page)).toHaveCount(0);
+    await expect(page.locator('.cm-lintRange')).toHaveCount(0);
+});
+
 test('leaves Vim\'s insert mode at the first Escape, with something offered or not', async ({ context, page }) => {
     await useBinding(context, 'vim');
     await mockBackend(context, { 'a.md': '---\n\n---\n' });

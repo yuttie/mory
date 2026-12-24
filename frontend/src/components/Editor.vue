@@ -516,6 +516,10 @@ async function getLangExtension(lang: string): Promise<LanguageSupport | null> {
         const { less } = await import('@codemirror/lang-less');
         return less();
     }
+    else if (lang === 'yaml') {
+        const { yamlFile } = await import('@/editor-yaml');
+        return yamlFile();
+    }
     else if (lang === 'markdown') {
         const { markdown, markdownLanguage } = await import('@codemirror/lang-markdown');
         return markdown({

@@ -1,6 +1,8 @@
-// What the editor adds to CodeMirror's own reading of YAML.
+// What the editor adds to CodeMirror's own reading of YAML, for a note's frontmatter and for a file
+// that is YAML from its first line to its last, such as the settings under `.mory/`.
 
-import { indentService } from '@codemirror/language';
+import { yamlLanguage } from '@codemirror/lang-yaml';
+import { LanguageSupport, indentService } from '@codemirror/language';
 import { type EditorState, type Extension, Prec } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 
@@ -29,4 +31,9 @@ export function yamlIndentation(isYaml: (state: EditorState, pos: number) => boo
         const key = OPEN_KEY.exec(before);
         return key === null ? undefined : key[1].length + unit;
     });
+}
+
+/// The language of a file that is YAML throughout.
+export function yamlFile(): LanguageSupport {
+    return new LanguageSupport(yamlLanguage, [continuedLists, yamlIndentation(() => true)]);
 }
