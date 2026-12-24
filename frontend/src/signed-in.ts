@@ -19,8 +19,12 @@ export function provideSession(provided: Session | null): void {
 ///
 /// For what the reader has asked to have done, a save above all: refused with 401 it was not done, and
 /// a view told of the failure could only have them ask for it again. moried refuses so before it
-/// reads anything of the request, so asking again does nothing twice, and a write is as good after
-/// the login as before it, since it names the version it is made over, or a path nothing is at yet.
+/// reads anything of the request, so asking again does nothing twice. What changed elsewhere before
+/// the login meets the write as it would one made from a view not yet showing it. A save, a change of
+/// a task and a new file name a version, or a path nothing is at yet, and are refused where that no
+/// longer holds. A move, a rename and a change of the day plans name none: they are made of what
+/// moried holds by then, or refused where what they change is gone. A deletion from the Files view
+/// takes the file as it is by then, and the default settings replace the ones there.
 ///
 /// Not for what is asked in the background, as a task's assessment is while its title is typed: the
 /// login would take the focus, and with it the keys, from what is being written.
