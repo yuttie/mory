@@ -1027,6 +1027,8 @@ watch([() => props.modelValue, () => props.textId], ([value, textId], [, previou
         window.clearTimeout(renderTimeoutId.value);
         renderTimeoutId.value = null;
     }
+    // What was typed before is the owner's too now, should it come back, as in a note changed back.
+    lastEmittedValue = null;
     if (simpleEditor.value !== null && textId === previousTextId) {
         void keepSelection(simpleEditor.value);
     }
