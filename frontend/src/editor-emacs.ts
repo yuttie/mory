@@ -41,6 +41,10 @@ EmacsHandler.getKey = (event) => {
     return keyByPlace({ code, key, ctrlKey, metaKey, altKey, shiftKey } as KeyboardEvent);
 };
 
+// Ctrl+G gives up a Ctrl+X as it does all else. Not bound after it, the key went on to the editor,
+// where it opens the search or goes to the next match.
+EmacsHandler.bindKey('C-x C-g', 'keyboardQuit');
+
 // The keys that open the search go on with it from the panel it is typed in. The bindings act in the
 // text alone, and left Ctrl+S there to the view, which saved, and Ctrl+R to the browser, which loads
 // the page again. After Ctrl+X, which cuts as in any field, Ctrl+S saves there too.
