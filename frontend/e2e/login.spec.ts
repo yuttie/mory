@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { API_URL, mockBackend } from './backend';
+import { API_URL, mockBackend, uuid } from './backend';
 
 const NOTES = {
     'retried.md': '# Retried\n\nLoaded after the login.\n',
@@ -74,7 +74,7 @@ test('retries a template that failed for want of a token once the user logs in',
     expect(repository.writes[0].content).toMatch(/^---\ncreated_at: /);
 });
 
-test('takes a login over a dialog left open', async ({ context, page }) => {
+test('takes a login over a dialog left open, which goes on after it', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     let expired = true;
     await context.route(`${API_URL}v2/note-moves`, async (route) => {
@@ -90,7 +90,8 @@ test('takes a login over a dialog left open', async ({ context, page }) => {
     const dialog = page.getByRole('dialog').filter({ hasText: 'Move Note' });
     await dialog.getByText('Template', { exact: true }).click();
     await logIn(page);
-    await expect(dialog).toBeVisible();
+    // The place chosen is still there to be asked about, as the notes are still listed.
+    await expect(dialog.getByRole('button', { name: 'Move Here' })).toBeEnabled();
 });
 
 // Ends the session: moried refuses whatever is asked of it from here on, until the reader logs in.
@@ -142,4 +143,71 @@ test('gives the focus back once the reader has logged in', async ({ context, pag
     await expect(editor).toBeFocused();
     await page.keyboard.type(' two');
     await expect(editor).toContainText('one two');
+});
+
+// Comes back to the tab, which asks moried what is new, until that finds the session expired: a
+// listing still on its way from before is joined rather than asked for again.
+async function comeBackExpired(page: Page): Promise<void> {
+    await expireSession(page);
+    await expect(async () => {
+        await page.evaluate(() => {
+            document.dispatchEvent(new Event('visibilitychange'));
+            window.dispatchEvent(new FocusEvent('focus'));
+        });
+        await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible({ timeout: 500 });
+    }).toPass();
+}
+
+test('leaves a task being edited as it was typed', async ({ context, page }) => {
+    const repository = await mockBackend(context, { [`.tasks/${uuid(1)}.md`]: '---\ntask:\n    status: {kind: todo}\n---\n\n# Ask\n' });
+    await page.goto('/tasks-next/_/descendants/status');
+    await page.locator('.status-view .task-list-item').filter({ hasText: 'Ask' }).click();
+    const dialog = page.getByRole('dialog').filter({ has: page.locator('.task-editor-next') });
+    const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
+    await title.fill('Ask for the figures');
+    await comeBackExpired(page);
+    await logIn(page);
+    await expect(title).toHaveValue('Ask for the figures');
+    await dialog.getByRole('button', { name: 'Save & Close', exact: true }).click();
+    await expect.poll(() => repository.taskChanges.map(({ change }) => change)).toEqual([{ title: 'Ask for the figures' }]);
+});
+
+test('leaves the settings as they were typed', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/retried.md?config=1');
+    const config = page.getByRole('dialog', { name: 'Config' });
+    await config.getByRole('tab', { name: 'Task Assessment', exact: true }).click();
+    const prompt = config.getByRole('textbox', { name: 'Prompt' });
+    await prompt.fill('Say how long it takes.');
+    await comeBackExpired(page);
+    await logIn(page);
+    await expect(prompt).toHaveValue('Say how long it takes.');
+});
+
+test('leaves a search for a file as it was typed', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/retried.md');
+    await page.keyboard.press('Control+k');
+    const palette = page.getByRole('dialog', { name: 'Search files' });
+    const query = palette.getByRole('combobox', { name: 'Search' });
+    await query.fill('template');
+    await comeBackExpired(page);
+    await logIn(page);
+    await expect(query).toHaveValue('template');
+    await expect(palette.getByRole('option', { name: /Template/ }).first()).toBeVisible();
+});
+
+test('shows no settings before the first login', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await context.addInitScript(() => {
+        if (sessionStorage.getItem('signed-out') === null) {
+            sessionStorage.setItem('signed-out', 'yes');
+            localStorage.removeItem('token');
+        }
+    });
+    await page.goto('/note/retried.md?config=1');
+    await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Config' })).toHaveCount(0);
+    await logIn(page);
+    await expect(page.getByRole('dialog', { name: 'Config' })).toBeVisible();
 });
