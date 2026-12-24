@@ -19,7 +19,7 @@ import { changesBetween, selectionAfter } from '@/text-changes';
 import { isSaveKey } from '@/keyboard';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { Compartment, EditorState, Extension, Prec, SelectionRange } from '@codemirror/state';
-import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers, highlightActiveLine, highlightActiveLineGutter, scrollPastEnd, BlockInfo } from '@codemirror/view';
+import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers, highlightActiveLine, highlightActiveLineGutter, scrollPastEnd, runScopeHandlers, BlockInfo } from '@codemirror/view';
 import { type LanguageSupport, defaultHighlightStyle, syntaxHighlighting, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
 import { defaultKeymap, emacsStyleKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
@@ -568,10 +568,14 @@ async function getThemeExtension(theme: string): Promise<Extension | null> {
 async function getKeybindingExtension(keybinding: string): Promise<Extension | null> {
     if (keybinding === 'vim') {
         const { vim, getCM } = await import('@replit/codemirror-vim');
-        // Vim leaves the key alone in every mode, and something taken from the list outside insert
-        // mode would be typed there.
+        // Vim leaves the key alone, and something taken from the list outside insert mode would be
+        // typed there.
         const listOnlyInInsertMode = keymap.of([{ key: 'Alt-/', run: (view) => getCM(view)?.state.vim?.insertMode === false }]);
-        return [vim(), listOnlyInInsertMode];
+        // Except in Replace mode, whose letters it writes itself, one pressed with Alt too.
+        const keepAltInReplaceMode = Prec.highest(EditorView.domEventHandlers({
+            keydown: (event, view) => event.altKey && getCM(view)?.state.overwrite === true && runScopeHandlers(view, event, 'editor'),
+        }));
+        return [vim(), listOnlyInInsertMode, keepAltInReplaceMode];
     }
     else if (keybinding === 'emacs') {
         const { emacs } = await import('@/editor-emacs');
