@@ -591,6 +591,7 @@
                     </div>
                     <EditableViewer
                         v-model="form.note"
+                        v-bind:text-id="noteTextId"
                         v-bind:path="taskPath"
                         v-bind:editor-visible="notePanes !== 'viewer'"
                         v-bind:viewer-visible="notePanes !== 'editor'"
@@ -743,6 +744,8 @@ const form = reactive<EditableTask>({
     deadline_alarms: null,
     note: '',
 });
+// Counts the tasks the form has been filled from, for undo in the note to stay within one.
+const noteTextId = ref(0);
 const uiValid = ref(true);
 // The path of the task the form was last filled from, which tells a move of that task from a
 // switch to another.
@@ -768,6 +771,10 @@ const lockScroll = useConfigValue('lock-scroll', false);
 const taskAssessment = ref<TaskAssessmentResponse | null>(null);
 const assessmentLoading = ref(false);
 let assessmentTimeout: number | null = null;
+// Counts the assessments asked for and the tasks opened, for one overtaken to be dropped: it is of
+// another task, or of this one as it no longer reads. Nothing is lost with it, as each task is
+// assessed again when it is opened.
+let latestAssessment = 0;
 const assessmentMaxHeight = ref<number>();
 // The room Vuetify keeps clear of each edge of the window, given to the assessment's menu here
 // because its cap counts it too.
@@ -1028,6 +1035,7 @@ function getNewTaskTitle(): string {
 
 function resetFromTask(t?: Task | undefined | null): void {
     // Clear task assessment when switching tasks
+    latestAssessment += 1;
     taskAssessment.value = null;
     assessmentLoading.value = false;
     if (assessmentTimeout) {
@@ -1042,6 +1050,7 @@ function resetFromTask(t?: Task | undefined | null): void {
     emitted = null;
     formEtag = t?.etag;
     formSource = t?.source;
+    noteTextId.value += 1;
     Object.assign(form, formOf(t));
 
     // Automatically assess the task for existing tasks
@@ -1329,8 +1338,10 @@ function statusEqual(a: Status, b: Status): boolean {
 
 // Task assessment functions
 async function performTaskAssessment(title: string) {
+    const asked = ++latestAssessment;
     if (!title || title.length < 3) {
         taskAssessment.value = null;
+        assessmentLoading.value = false;
         return;
     }
 
@@ -1348,13 +1359,22 @@ async function performTaskAssessment(title: string) {
             note: form.note,
         };
         const instructions = await assessmentPrompt.current();
+        if (asked !== latestAssessment) {
+            return;
+        }
         const response = await assessTask(taskForAssessment, ancestorTitles.value, instructions);
-        taskAssessment.value = response;
+        if (asked === latestAssessment) {
+            taskAssessment.value = response;
+        }
     } catch (error) {
         console.warn('Failed to assess task:', error);
-        taskAssessment.value = null;
+        if (asked === latestAssessment) {
+            taskAssessment.value = null;
+        }
     } finally {
-        assessmentLoading.value = false;
+        if (asked === latestAssessment) {
+            assessmentLoading.value = false;
+        }
     }
 }
 

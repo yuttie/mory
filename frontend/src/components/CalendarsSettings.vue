@@ -297,6 +297,7 @@ import AlarmDefaultsSettings from '@/components/AlarmDefaultsSettings.vue';
 import InheritableAlarms from '@/components/InheritableAlarms.vue';
 import ColorField from '@/components/ColorField.vue';
 import StoredInRepository from '@/components/StoredInRepository.vue';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { parseEventColor } from '@/event-color';
 import {
     DEFAULT_DEADLINE_COLOR,
@@ -324,6 +325,9 @@ const dialogOpen = ref(false);
 const editingIndex = ref<number | null>(null);
 const isSaving = ref(false);
 const error = ref('');
+const { tellFailure } = useFailureNotice((message) => {
+    error.value = message;
+});
 const draftError = ref('');
 const draft = reactive<CalendarSubscription>({
     id: '',
@@ -337,6 +341,9 @@ const draft = reactive<CalendarSubscription>({
 
 const isSavingColors = ref(false);
 const colorError = ref('');
+const { tellFailure: tellColorFailure } = useFailureNotice((message) => {
+    colorError.value = message;
+});
 // Edited as text, so an empty field can mean "the default" rather than an unset key.
 const taskDateDraft = reactive<Record<'due_by' | 'deadline', string>>({ due_by: '', deadline: '' });
 
@@ -344,6 +351,9 @@ const categoryDialogOpen = ref(false);
 const editingCategoryIndex = ref<number | null>(null);
 const isSavingCategories = ref(false);
 const categoryError = ref('');
+const { tellFailure: tellCategoryFailure } = useFailureNotice((message) => {
+    categoryError.value = message;
+});
 const categoryDraftError = ref('');
 // Text, for the same reason as the task date colours: empty means "inherit".
 const categoryDraft = reactive({ id: '', name: '', color: '' });
@@ -503,7 +513,7 @@ async function saveTaskDateColors() {
         await calendars.saveTaskDateColors(next);
     }
     catch (err) {
-        colorError.value = `Could not save ${CALENDARS_PATH}: ${err}`;
+        tellColorFailure(`Could not save ${CALENDARS_PATH}: ${err}`);
     }
     finally {
         isSavingColors.value = false;
@@ -606,8 +616,9 @@ async function persistCategories(
         onSaved?.();
     }
     catch (err) {
-        categoryError.value = `Could not save ${CALENDARS_PATH}: ${err}`;
-        onFailed?.(categoryError.value);
+        const message = `Could not save ${CALENDARS_PATH}: ${err}`;
+        tellCategoryFailure(message);
+        onFailed?.(message);
     }
     finally {
         isSavingCategories.value = false;
@@ -627,8 +638,9 @@ async function persist(
         onSaved?.();
     }
     catch (err) {
-        error.value = `Could not save ${CALENDARS_PATH}: ${err}`;
-        onFailed?.(error.value);
+        const message = `Could not save ${CALENDARS_PATH}: ${err}`;
+        tellFailure(message);
+        onFailed?.(message);
     }
     finally {
         isSaving.value = false;

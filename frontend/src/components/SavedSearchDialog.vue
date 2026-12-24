@@ -93,6 +93,7 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue';
 
+import { useFailureNotice } from '@/composables/failureNotice';
 import type { SavedSearch } from '@/saved-searches';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { isQueryEmpty, parseTaskQuery } from '@/task-tree-filter';
@@ -118,6 +119,10 @@ const name = ref('');
 const query = ref('');
 const busy = ref(false);
 const failure = ref<string | null>(null);
+// The dialog waits for a change it was asked for, but goes with the task view, left meanwhile.
+const { tellFailure, isLeft } = useFailureNotice((message) => {
+    failure.value = message;
+});
 // Whether Delete has been pressed once, and waits to be pressed again.
 const confirming = ref(false);
 
@@ -156,7 +161,7 @@ function close() {
     }
 }
 
-async function run(change: () => Promise<void>) {
+async function run(change: () => Promise<void>, asked: string, typed?: string) {
     // A button loading still takes Enter while it has the focus, as a key held down repeats it, and
     // a second write of the change would be refused for the first, or end the wait while it runs.
     if (busy.value) {
@@ -169,7 +174,9 @@ async function run(change: () => Promise<void>) {
         open.value = false;
     }
     catch (error) {
-        failure.value = error instanceof Error ? error.message : String(error);
+        const why = error instanceof Error ? error.message : String(error);
+        // The dialog says what it is of itself, and the app does not.
+        tellFailure(isLeft() ? `Could not ${asked}: ${why}` : why, isLeft() ? typed : undefined);
     }
     finally {
         busy.value = false;
@@ -186,7 +193,7 @@ function save() {
     void run(async () => {
         await taskSettings.editSavedSearches(before === undefined ? { kind: 'add', search } : { kind: 'update', name: before, search });
         emit('saved', search, before);
-    });
+    }, `save the search "${search.name}"`, search.query);
 }
 
 function remove() {
@@ -197,6 +204,6 @@ function remove() {
     void run(async () => {
         await taskSettings.editSavedSearches({ kind: 'remove', name: before });
         emit('removed', before);
-    });
+    }, `delete the search "${before}"`);
 }
 </script>

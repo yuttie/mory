@@ -544,6 +544,32 @@
             v-on:after-leave="focusConfigActivator"
         />
         <FileSearchDialog v-if="appStore.hasToken" />
+        <!-- One at a time, each until its reader has taken it or let it go. The next takes its place
+             at once, so the second click of a double click lands on that one, which nobody has read
+             yet, and does nothing. -->
+        <v-snackbar
+            v-for="answer in appStore.hasToken ? appStore.lateAnswers.slice(0, 1) : []"
+            v-bind:key="answer.id"
+            model-value
+            timeout="-1"
+        >
+            {{ answer.message }}
+            <template #actions>
+                <v-btn
+                    v-if="answer.content"
+                    variant="text"
+                    v-on:click="$event.detail > 1 || copyLateAnswer(answer.id, answer.content)"
+                >
+                    Copy
+                </v-btn>
+                <v-btn
+                    variant="text"
+                    v-on:click="$event.detail > 1 || appStore.letGoOfLateAnswer(answer.id)"
+                >
+                    Close
+                </v-btn>
+            </template>
+        </v-snackbar>
 
         <div v-if="!appStore.hasToken" class="login-overlay">
             <div class="form">
@@ -1112,6 +1138,12 @@ function uploadFailure(error: unknown): string {
 
 function copyToClipboard(text: string) {
     navigator.clipboard.writeText(text);
+}
+
+// Closed only once it is copied: this is the last there is of it.
+async function copyLateAnswer(id: number, content: string): Promise<void> {
+    await navigator.clipboard.writeText(content);
+    appStore.letGoOfLateAnswer(id);
 }
 
 // The path to link the file by, once it is there under it: a refused upload's name is that of

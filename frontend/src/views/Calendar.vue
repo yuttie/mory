@@ -337,6 +337,7 @@ import {
     useCalendarsStore,
 } from '@/stores/calendars';
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { useLocalStorage } from '@/composables/localStorage';
 import { useNoteLinks } from '@/composables/noteLinks';
 import Color from 'color';
@@ -371,6 +372,10 @@ const calendarTypes: { value: CalendarType, title: string, short: string }[] = [
 const isLoading = ref(false);
 const error = ref(false);
 const errorText = ref('');
+const { tellFailure } = useFailureNotice((message) => {
+    errorText.value = message;
+    error.value = true;
+});
 const calendarType = ref<CalendarType>('month');
 const calendarCursor = ref(dayjs().format('YYYY-MM-DD'));
 const selectedEvent = ref<CalendarEvent | null>(null);
@@ -670,8 +675,7 @@ async function convertSelected() {
         selectedEvent.value = null;
     }
     catch (err) {
-        error.value = true;
-        errorText.value = `Could not convert the event: ${err}`;
+        tellFailure(`Could not convert "${event.name}": ${err}`);
     }
     finally {
         isConverting.value = false;

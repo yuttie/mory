@@ -22,10 +22,14 @@ import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } 
 // Props
 const props = withDefaults(defineProps<{
     value: string;
+    // Which text `value` is, for an owner that puts one in the place of another: undo and redo stay
+    // within one.
+    textId?: number;
     mode: string;
     readonly?: boolean;
     lineWrapping?: boolean;
 }>(), {
+    textId: undefined,
     // Vue reads an absent boolean prop as `false`, which here would silently
     // turn wrapping off.
     lineWrapping: true,
@@ -71,6 +75,7 @@ const lineWrappingCompartment = new Compartment();
 const themeCompartment = new Compartment();
 const keybindingCompartment = new Compartment();
 const indentCompartment = new Compartment();
+const historyCompartment = new Compartment();
 
 const fontSize = useConfigValue('editor-font-size', EDITOR_FONT_SIZE);
 const fontFamily = useConfigValue('editor-font-family', 'Menlo, monospace');
@@ -207,7 +212,7 @@ onMounted(async () => {
         lineNumbers(),
         foldGutter(),
         highlightSpecialChars(),
-        history(),
+        historyCompartment.of(history()),
         drawSelection(),
         dropCursor(),
         EditorState.allowMultipleSelections.of(true),
@@ -494,9 +499,16 @@ watch(indentSize, (size) => {
     editor?.dispatch({ effects: indentCompartment.reconfigure(indentUnit.of(' '.repeat(size))) });
 });
 
-watch(() => props.value, (value: string) => {
+watch([() => props.value, () => props.textId], ([value, textId], [, textIdBefore]) => {
     if (!editor) {
         return;
+    }
+
+    // The history goes with the text it is of: taken out here and put back empty below, once the
+    // text is another. Told by its name, as another can read the same as the one before it.
+    const isAnotherText = textId !== textIdBefore;
+    if (isAnotherText) {
+        editor.dispatch({ effects: historyCompartment.reconfigure([]) });
     }
 
     const currentValue = editor.state.doc.toString();
@@ -509,6 +521,10 @@ watch(() => props.value, (value: string) => {
 
         // Note: Metadata folding can be added later with CodeMirror's folding extension
         // For now, we'll skip this feature to keep the migration minimal
+    }
+
+    if (isAnotherText) {
+        editor.dispatch({ effects: historyCompartment.reconfigure(history()) });
     }
 });
 

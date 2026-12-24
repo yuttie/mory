@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Status, type Task, STATUS_KINDS, changeOf, hasFields, makeDefaultStatus, withoutBlanks } from '@/task';
+import { type Status, type Task, STATUS_KINDS, changeOf, draftText, hasFields, makeDefaultStatus, withoutBlanks } from '@/task';
 
 function task(overrides: Partial<Task> = {}): Task {
     return {
@@ -120,5 +120,38 @@ describe('withoutBlanks', () => {
     it('keeps every field that says something', () => {
         const done: Status = { kind: 'done', completed_at: '2026-09-27', completion_note: 'Shipped' };
         expect(withoutBlanks(done)).toEqual(done);
+    });
+});
+
+describe('draftText', () => {
+    it('holds every field of the editor, as a note would', () => {
+        expect(draftText(task({ estimate: '3h', deadline: '2026-10-05 17:00:00+09:00', alarms: { deadline: ['-1d 18:00'] } }))).toBe([
+            '---',
+            'tags:',
+            '    - work',
+            'task:',
+            '    status:',
+            '        kind: waiting',
+            '        waiting_for: the figures',
+            '        contact: Alice',
+            '    importance: medium',
+            '    estimate: 3h',
+            '    due_by: 2026-10-01',
+            '    deadline: 2026-10-05 17:00:00+09:00',
+            '    alarms:',
+            '        deadline:',
+            '            - -1d 18:00',
+            '---',
+            '',
+            '# Write the report',
+            '',
+            'Some notes.',
+            '',
+        ].join('\n'));
+    });
+
+    it('leaves out what the editor held nothing of', () => {
+        expect(draftText(task({ tags: [], status: { kind: 'todo' }, importance: undefined, due_by: undefined, note: '' })))
+            .toBe('---\ntask:\n    status:\n        kind: todo\n---\n\n# Write the report\n\n');
     });
 });

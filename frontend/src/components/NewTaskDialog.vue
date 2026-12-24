@@ -95,8 +95,9 @@ import TaskEditorNext from '@/components/TaskEditorNext.vue';
 import type { VDialog } from 'vuetify/components';
 
 import type { TaskWritten } from '@/api';
-import type { Task, UUID } from '@/task';
+import { type Task, type UUID, draftText } from '@/task';
 import { taskRoute, treeViewOf } from '@/task-route';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 
 // Props
@@ -131,6 +132,10 @@ const moving = reactive(new Set<UUID>());
 const deleting = reactive(new Set<UUID>());
 const error = ref(false);
 const errorText = ref('');
+const { tellFailure, isLeft } = useFailureNotice((message) => {
+    errorText.value = message;
+    error.value = true;
+});
 const successMessage = ref(false);
 const successText = ref('');
 const createdTaskUuid = ref<UUID | null>(null);
@@ -232,8 +237,7 @@ async function onParentChosen(chosen: UUID | null): Promise<void> {
         await tasks.move(id, chosen);
     }
     catch (e) {
-        errorText.value = `Could not move "${title}": ${e instanceof Error ? e.message : String(e)}`;
-        error.value = true;
+        tellFailure(`Could not move "${title}": ${e instanceof Error ? e.message : String(e)}`);
     }
     finally {
         moving.delete(id);
@@ -258,11 +262,12 @@ async function onSave(task: Task, close: boolean): Promise<void> {
     }
     catch (e) {
         if (!(e instanceof SavedUnlisted)) {
-            // The editor stays open with what was typed, so it can be tried again.
-            errorText.value = making
+            // The editor stays open with what was typed, so it can be tried again, unless it was
+            // closed while the save ran, which leaves this dialog to the next draft.
+            const held = !isLeft() && isOpen.value && taskUuid.value === task.uuid;
+            tellFailure(making
                 ? `Failed to create task: ${e instanceof Error ? e.message : String(e)}`
-                : `Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`;
-            error.value = true;
+                : `Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`, held ? undefined : draftText(task));
             saving.delete(task.uuid);
             return;
         }
@@ -278,8 +283,7 @@ async function onSave(task: Task, close: boolean): Promise<void> {
             announce(task.uuid, task.title, unlisted);
         }
         else if (unlisted !== null) {
-            errorText.value = `Saved "${task.title}", but ${unlisted.message}`;
-            error.value = true;
+            tellFailure(`Saved "${task.title}", but ${unlisted.message}`);
         }
         return;
     }
@@ -297,8 +301,7 @@ async function onSave(task: Task, close: boolean): Promise<void> {
         return;
     }
     if (unlisted !== null) {
-        errorText.value = `${making ? 'Created' : 'Saved'} "${task.title}", but ${unlisted.message}`;
-        error.value = true;
+        tellFailure(`${making ? 'Created' : 'Saved'} "${task.title}", but ${unlisted.message}`);
     }
     // Open still, on the note as written, which the editor reads again to count the next change
     // from. The progress bar runs until it has, and Change Parent waits for that.
@@ -306,8 +309,10 @@ async function onSave(task: Task, close: boolean): Promise<void> {
         await editorRef.value?.saved(task, written);
     }
     catch (e) {
-        errorText.value = `${making ? 'Created' : 'Saved'} "${task.title}", but could not read it again: ${e instanceof Error ? e.message : String(e)}`;
-        error.value = true;
+        // Written as asked, and read again only for the editor, which is gone with the view left.
+        if (!isLeft()) {
+            tellFailure(`${making ? 'Created' : 'Saved'} "${task.title}", but could not read it again: ${e instanceof Error ? e.message : String(e)}`);
+        }
     }
     finally {
         saving.delete(task.uuid);
@@ -326,8 +331,7 @@ async function onDelete(path: string, version: string): Promise<void> {
         await tasks.remove(path, version);
     }
     catch (e) {
-        errorText.value = `Could not delete "${title}": ${e instanceof Error ? e.message : String(e)}`;
-        error.value = true;
+        tellFailure(`Could not delete "${title}": ${e instanceof Error ? e.message : String(e)}`);
         return;
     }
     finally {

@@ -109,6 +109,7 @@ import { mdiRestore } from '@mdi/js';
 import type { VTextarea } from 'vuetify/components';
 
 import StoredInRepository from '@/components/StoredInRepository.vue';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { TaskAssessmentPromptConflict, useTaskAssessmentStore } from '@/stores/taskAssessment';
 import { DEFAULT_TASK_ASSESSMENT_PROMPT, TASK_ASSESSMENT_PROMPT_PATH, readTaskAssessmentPrompt } from '@/task-assessment';
 
@@ -119,6 +120,9 @@ const assessment = useTaskAssessmentStore();
 const draft = ref(assessment.prompt);
 const isSaving = ref(false);
 const error = ref('');
+const { tellFailure, isLeft } = useFailureNotice((message) => {
+    error.value = message;
+});
 // Whether the file moved on under an edited field.
 const conflict = ref(false);
 // What the field held before a reset, while that can still be undone.
@@ -196,18 +200,20 @@ function undoReset() {
 }
 
 async function save() {
+    const typed = draft.value;
     isSaving.value = true;
     error.value = '';
     try {
-        await assessment.save(draft.value, basedOn);
+        await assessment.save(typed, basedOn);
         fill();
     }
     catch (err) {
-        if (err instanceof TaskAssessmentPromptConflict) {
+        if (err instanceof TaskAssessmentPromptConflict && !isLeft()) {
             conflict.value = true;
         }
         else {
-            error.value = `Could not save ${TASK_ASSESSMENT_PROMPT_PATH}: ${err}`;
+            const why = err instanceof TaskAssessmentPromptConflict ? 'it was changed elsewhere meanwhile.' : err;
+            tellFailure(`Could not save ${TASK_ASSESSMENT_PROMPT_PATH}: ${why}`, isLeft() ? typed : undefined);
         }
     }
     finally {

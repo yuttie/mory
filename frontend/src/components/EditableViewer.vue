@@ -37,7 +37,10 @@
                     </template>
                 </v-sheet>
                 <template v-if="useSimpleEditor">
+                    <!-- Made anew for another text: a textarea keeps what it can undo and redo for as
+                         long as it lasts. -->
                     <textarea
+                        v-bind:key="textId"
                         v-bind:value="modelValue"
                         v-bind:readonly="aiActionRunning"
                         v-on:input="onEditorChange($event.target.value)"
@@ -51,6 +54,7 @@
                     v-show="!useSimpleEditor"
                     v-bind:key="language"
                     v-bind:value="modelValue"
+                    v-bind:text-id="textId"
                     v-bind:mode="language"
                     v-bind:readonly="aiActionRunning"
                     v-bind:line-wrapping="lineWrapping"
@@ -123,6 +127,11 @@ import { renderMarkdown } from '@/markdown';
 // Props
 const props = withDefaults(defineProps<{
     modelValue: string;
+    // Which text that is, for an owner that puts one in the place of another, as the next note
+    // opened. Undo goes back within one, over its own saves and reloads, and never into another.
+    textId?: number;
+    // Whether the owner is reading another text to put in its place.
+    beingReplaced?: boolean;
     // The repository path of the note the text is, which its links to other files are read from.
     path?: string;
     language?: string;
@@ -130,6 +139,8 @@ const props = withDefaults(defineProps<{
     viewerVisible: boolean;
     lockScroll?: boolean;
 }>(), {
+    textId: undefined,
+    beingReplaced: false,
     path: undefined,
     language: 'markdown',
     lockScroll: false,
@@ -149,6 +160,16 @@ const appStore = useAppStore();
 const files = useFilesStore();
 const { linkHref, embedSrc, followLink } = useNoteLinks(() => props.path, renderAfresh);
 
+// A range of the text, for an answer made of it to go in the place of, and the text it was taken of,
+// which may no longer be the one here once the answer has come.
+interface TakenRange {
+    from: number;
+    to: number;
+    text: string;
+    textId: number | undefined;
+    whole: string;
+}
+
 // Reactive states
 const useSimpleEditor = useConfigValue('use-simple-editor', false);
 // Keep a rich editor once started, so a temporary switch to the textarea retains its undo history.
@@ -161,11 +182,13 @@ const error = ref(false);
 const errorText = ref('');
 const renderTimeoutId = ref(null as null | number);
 const aiActions = ref([] as AiAction[]);
-const aiActionRunning = ref(false);
+// The texts an action is running for, by `textId`: one left while it runs holds back no other.
+const aiActionsRunIn = ref(new Set<number | undefined>());
+const aiActionRunning = computed((): boolean => aiActionsRunIn.value.has(props.textId));
 const adHocDialogIsVisible = ref(false);
 // Captured when the ad-hoc dialog opens, so the dialog can offer its "use the
 // selected text" checkbox and the run afterwards acts on the very same range.
-const adHocSelection = ref(null as null | { from: number, to: number, text: string });
+const adHocSelection = ref(null as null | TakenRange);
 const inputDialogIsVisible = ref(false);
 const inputDialogActionName = ref('');
 
@@ -177,6 +200,7 @@ let chunkElements: HTMLElement[] = [];
 let pendingProgrammaticViewerScrollPosition: { top: number; left: number } | null = null;
 let highlightStyle: HTMLStyleElement | null = null;
 let highlightRevision = 0;
+let unmounted = false;
 
 // The render last started, so a jump can wait for the headings it looks for.
 let latestRender: Promise<void> = Promise.resolve();
@@ -250,6 +274,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+    unmounted = true;
     highlightStyle = null;
     if (renderTimeoutId.value) {
         window.clearTimeout(renderTimeoutId.value);
@@ -365,20 +390,35 @@ function formatTable() {
     }
 }
 
-function getEditorSelection(): { from: number, to: number, text: string } {
+function getEditorSelection(): TakenRange {
+    const takenOf = { textId: props.textId, whole: props.modelValue };
     if (useSimpleEditor.value) {
         const textArea = editor.value as HTMLTextAreaElement;
         return {
             from: textArea.selectionStart,
             to: textArea.selectionEnd,
             text: textArea.value.slice(textArea.selectionStart, textArea.selectionEnd),
+            ...takenOf,
         };
     }
     else {
         const editorComponent = editor.value as InstanceType<typeof Editor>;
         const range = editorComponent.getSelectionRange();
-        return { ...range, text: editorComponent.getSelection() };
+        return { ...range, text: editorComponent.getSelection(), ...takenOf };
     }
+}
+
+// Where a range taken before a wait is by now, or `null` where it is nowhere in the text here: that
+// is another, or about to be, or was changed from the range on. A change above it moves it, as the
+// `created_at` moried writes into a new note does, saved while an action runs.
+function placeOf(range: TakenRange): { from: number, to: number } | null {
+    if (unmounted || props.beingReplaced || props.textId !== range.textId) {
+        return null;
+    }
+    const moved = props.modelValue.length - range.whole.length;
+    return props.modelValue.slice(range.from + moved) === range.whole.slice(range.from)
+        ? { from: range.from + moved, to: range.to + moved }
+        : null;
 }
 
 function replaceEditorRange(from: number, to: number, newText: string) {
@@ -452,30 +492,41 @@ function runAiAction(action: AiAction) {
 
 async function executeAiAction(
     action: { name?: string, prompt: string },
-    selection: { from: number, to: number, text: string },
+    selection: TakenRange,
 ) {
+    const name = action.name ?? 'AI Action';
     let prompt = action.prompt;
     if (hasInputPlaceholder(action.prompt)) {
-        const input = selection.text !== '' ? selection.text : await askForInput(action.name ?? 'AI Action');
+        const input = selection.text !== '' ? selection.text : await askForInput(name);
         if (input === null) {
             return;
         }
         prompt = fillPrompt(action.prompt, input);
     }
 
-    aiActionRunning.value = true;
+    aiActionsRunIn.value.add(selection.textId);
     try {
         const result = await runAiActionRequest(prompt);
+        const place = placeOf(selection);
+        if (place === null) {
+            // Kept for its reader, who would otherwise find nothing of what they asked for.
+            appStore.tellLate(`"${name}" finished after its text was left or changed, so its result was not put in.`, result);
+            return;
+        }
         // An empty range is an insertion at the cursor, so this covers both
         // replacing a selection and generating at the cursor.
-        replaceEditorRange(selection.from, selection.to, result);
+        replaceEditorRange(place.from, place.to, result);
     }
     catch (err) {
+        if (placeOf(selection) === null) {
+            appStore.tellLate(`"${name}" failed after its text was left or changed: ${err}`);
+            return;
+        }
         error.value = true;
         errorText.value = `AI Action failed: ${err}`;
     }
     finally {
-        aiActionRunning.value = false;
+        aiActionsRunIn.value.delete(selection.textId);
     }
 }
 
@@ -491,8 +542,8 @@ async function runAdHocAiAction(prompt: string, preset: { id: string, name: stri
             ]);
         }
         catch (err) {
-            error.value = true;
-            errorText.value = `Failed to save the AI Action: ${err}`;
+            // Its dialog closed as it was asked for, so the prompt is nowhere else.
+            appStore.tellLate(`Failed to save the AI Action "${preset.name}": ${err}`, prompt);
         }
     }
     await executeAiAction({ name: preset?.name, prompt: prompt }, selection);
@@ -946,8 +997,17 @@ watch(useSimpleEditor, async (simple) => {
     }
 });
 
-watch(() => props.modelValue, (value: string) => {
-    if (value === lastEmittedValue) {
+watch(() => props.textId, async () => {
+    // Still the textarea of the text before, which had the focus or was given it just now.
+    if (simpleEditor.value !== null && document.activeElement === simpleEditor.value) {
+        await nextTick();
+        simpleEditor.value?.focus();
+    }
+});
+
+watch([() => props.modelValue, () => props.textId], ([value, textId], [, previousTextId]) => {
+    // Another text is the owner's whatever it says, as one typed here, left, and come back to.
+    if (value === lastEmittedValue && textId === previousTextId) {
         return;
     }
     // Whatever was scheduled for the previous text is moot.
