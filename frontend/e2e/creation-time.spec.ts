@@ -58,7 +58,7 @@ test('reports malformed new-note frontmatter and allows a corrected save', async
     await save.click();
     // moried refuses it, having no frontmatter to write the time into, and says so.
     await expect(page.getByRole('status').filter({ hasText: 'its frontmatter is not YAML' })).toBeVisible();
-    await expect(save).toBeEnabled();
+    await expect(save).not.toHaveClass(/v-icon-btn--disabled/);
     expect(repository.writes).toEqual([]);
     await page.getByRole('textbox').first().fill('# Repaired\n');
     await save.click();
