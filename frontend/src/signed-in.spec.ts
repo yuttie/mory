@@ -146,4 +146,16 @@ describe('the files store, where the session has expired', () => {
             expect(api.asked).toEqual([`${name} as first`, `${name} as second`]);
         });
     }
+
+    // Its reader can leave the note under the login and come back to it.
+    it('reads a note only once the save of it that waits for the login is made', async () => {
+        const saving = files().writeNote('a.md', '# A', 'v1');
+        await vi.waitFor(() => expect(app.waiting).toHaveLength(1));
+        const reading = files().readVersion('a.md');
+        app.logIn('second');
+        await Promise.all([saving, reading]);
+        expect(api.asked).toEqual(['saveNoteChecked as first', 'saveNoteChecked as second', 'getFile as second']);
+        await files().readVersion('a.md');
+        expect(api.asked).toHaveLength(4);
+    });
 });
