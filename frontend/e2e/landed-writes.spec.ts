@@ -106,3 +106,41 @@ for (const mode of ['plan', 'schedule']) {
         expect(repository.taskChanges).toEqual([{ path: `.tasks/${ALPHA}.md`, change: { status: expect.objectContaining({ kind: 'done' }) } }]);
     });
 }
+
+// The month is read again after each change of it, which is what fails here.
+async function failPlans(page: Page): Promise<void> {
+    await page.route(`${API_URL}v2/files/.mory/plans/**`, (route) => route.fulfill({ status: 500, body: '' }));
+}
+
+for (const mode of ['plan', 'schedule']) {
+    test(`closes the ${mode}'s dialog on work logged, though the plan could not be read again`, async ({ context, page }) => {
+        await page.clock.setFixedTime(MORNING);
+        const repository = await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
+        await page.goto(`/tasks-next/_/descendants/${mode}`);
+        await expect(page.locator('.plan-entry, .planned-entry')).toContainText('Alpha');
+        await page.getByRole('button', { name: 'Log work' }).first().click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByRole('combobox', { name: 'Task worked on' }).click();
+        await page.getByRole('option', { name: 'Beta', exact: true }).click();
+        await failPlans(page);
+        await dialog.getByRole('button', { name: 'Log work' }).click();
+        await expect(dialog).toBeHidden();
+        await expect(page.getByRole('alert').filter({ hasText: 'The change was made, but the day plans could not be refreshed: 2026-10: ' })).toBeVisible();
+        expect(repository.planChanges).toHaveLength(1);
+    });
+
+    test(`completes a task from the ${mode} whose work was recorded, though the plan could not be read again`, async ({ context, page }) => {
+        await page.clock.setFixedTime(MORNING);
+        const repository = await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
+        await page.goto(`/tasks-next/_/descendants/${mode}`);
+        if (mode === 'plan') {
+            await page.locator('.plan-entry').click();
+        }
+        await expect(page.getByText('Complete task')).toBeVisible();
+        await failPlans(page);
+        await page.getByText('Complete task').click();
+        await expect.poll(() => repository.taskChanges).toEqual([{ path: `.tasks/${ALPHA}.md`, change: { status: expect.objectContaining({ kind: 'done' }) } }]);
+        await expect(page.getByRole('alert').filter({ hasText: 'The change was made, but the day plans could not be refreshed: 2026-10: ' })).toBeVisible();
+        expect(repository.planChanges).toHaveLength(1);
+    });
+}
