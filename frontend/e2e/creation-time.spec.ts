@@ -30,6 +30,27 @@ test('leaves a new note\'s creation time, and a new task\'s, to moried', async (
     expect(repository.taskCreations[0].map(({ task }) => task)).toEqual([{ title: 'New task', status: { kind: 'backlog' } }]);
 });
 
+// Made from another note, a note is a new one all the same: the time the other was made is not its own,
+// and moried would refuse it.
+for (const [what, address] of [['a copy of a note', '/note/made.md'], ['a note from a template', '/create?from=made.template']] as const) {
+    test(`saves ${what} with a creation time of its own`, async ({ context, page }) => {
+        const rest = 'tags: [work] # kept\n---\n\n# Made\n';
+        const made = `---\ncreated_at: 2020-10-04 14:05:12+09:00\n${rest}`;
+        const repository = await mockBackend(context, { 'made.md': made, 'made.template': made });
+        await page.goto(address);
+        await expect(page.getByRole('heading', { name: 'Made' })).toBeVisible();
+        if (address === '/note/made.md') {
+            await page.getByRole('listitem').filter({ hasText: /^Add$/ }).first().click();
+            await page.locator('a[href="/create?from=made.md"]').click();
+        }
+        await expect(page).toHaveURL(/\/note\/[0-9a-f-]{36}\.md\?mode=create/);
+        await expect(page.locator('.cm-line')).toHaveText(['---', 'tags: [work] # kept', '---', '', '# Made', '']);
+        const save = page.getByRole('button', { name: 'Save', exact: true });
+        await save.click();
+        await expect.poll(() => repository.writes.map((write) => write.content)).toEqual([`---\ncreated_at: ${CREATED_AT}\n${rest}`]);
+    });
+}
+
 test('reports malformed new-note frontmatter and allows a corrected save', async ({ context, page }) => {
     const repository = await mockBackend(context, { 'broken.template': '---\ntags: [\n---\n# Broken\n' });
     await page.goto('/create?from=broken.template');
