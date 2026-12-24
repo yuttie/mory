@@ -1,14 +1,20 @@
+import { cursorLineDown } from '@codemirror/commands';
+import type { EditorView } from '@codemirror/view';
 import { EmacsHandler, emacsKeys } from '@replit/codemirror-emacs';
 import { describe, expect, it } from 'vitest';
 
 import '@/editor-emacs';
 
 // What the browser says of a key: what it types, where it is, and the keys held with it.
-function press(held: string, key: string, code: string, keyCode = key.toUpperCase().charCodeAt(0)): string {
-    const [name, modifier] = EmacsHandler.getKey({
+function keydown(held: string, key: string, code: string, keyCode = key.toUpperCase().charCodeAt(0)): KeyboardEvent {
+    return {
         key, code, keyCode,
         ctrlKey: held.includes('C'), altKey: held.includes('M'), shiftKey: held.includes('S'), metaKey: false,
-    } as KeyboardEvent);
+    } as KeyboardEvent;
+}
+
+function press(...pressed: Parameters<typeof keydown>): string {
+    const [name, modifier] = EmacsHandler.getKey(keydown(...pressed));
     return `${modifier}${name}`;
 }
 
@@ -49,6 +55,20 @@ describe('the keys of the Emacs bindings', () => {
             expect(press('C', key, code, 0)).toBe(`C-${name}`);
         }
         expect(press('C', 'Control', 'ControlLeft', 17)).toBe('');
+    });
+
+    // Ctrl+U 1 5 Ctrl+N goes down fifteen lines. The package takes a name of one character for text,
+    // which ends the argument.
+    it('add a digit typed after Ctrl+U to the argument', () => {
+        // The last as a French keyboard types one.
+        for (const [held, code] of [['', 'Digit5'], ['', 'Numpad5'], ['S', 'Digit5']]) {
+            const handler = new EmacsHandler({} as EditorView);
+            const find = (...pressed: Parameters<typeof keydown>) => handler.findCommand(EmacsHandler.getKey(keydown(...pressed)));
+            find('C', 'u', 'KeyU');
+            expect(find('', '1', 'Digit1')).toEqual({ command: 'null' });
+            expect(find(held, '5', code)).toEqual({ command: 'null' });
+            expect(find('C', 'n', 'KeyN')).toMatchObject({ args: [cursorLineDown, expect.anything()], count: 15 });
+        }
     });
 
     // Those of one key with modifiers, each as a US keyboard sends it.

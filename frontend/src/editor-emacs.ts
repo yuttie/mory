@@ -14,12 +14,18 @@ function typedKey({ key, keyCode, shiftKey }: KeyboardEvent): string {
         return key;
     }
     if (/^[!-~]$/.test(key)) {
-        return (shiftKey ? UNSHIFTED[key] : undefined) ?? key;
+        return (shiftKey ? UNSHIFTED[key] : undefined) ?? nameOf(key);
     }
     // A letter of another script, or what Option makes of one on a Mac. The browser still gives the
     // Latin letter or the digit the key is taken for in a shortcut.
     const taken = String.fromCharCode(keyCode);
-    return /^[A-Z0-9]$/.test(taken) ? taken : key;
+    return /^[A-Z0-9]$/.test(taken) ? nameOf(taken) : key;
+}
+
+// A digit keeps the name of its place. After Ctrl+U the package adds one so named to the argument,
+// and takes any name of a single character for text to repeat, which fails there and types it.
+function nameOf(typed: string): string {
+    return /\d/.test(typed) ? `Digit${typed}` : typed;
 }
 
 // The package goes by where a key is on the keyboard, which is what it types on a US layout alone:
