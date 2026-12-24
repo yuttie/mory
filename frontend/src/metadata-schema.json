@@ -1,40 +1,88 @@
 {
     "definitions": {
+        "moment": {
+            "description": "A date, or a datetime with its offset. A date alone is the whole day.",
+            "type": "string",
+            "examples": ["2026-12-24", "2026-12-24 10:00:00+09:00"]
+        },
+        "tag": {
+            "description": "A tag.",
+            "type": "string"
+        },
+        "event-end": {
+            "description": "How long it lasts, a time of day, or a date or datetime. A whole-day event ends on its last day.",
+            "type": "string",
+            "examples": ["+1h", "+90m", "+2d", "12:00", "2026-12-24 12:00:00+09:00"]
+        },
+        "time-zone": {
+            "description": "An IANA time zone name.",
+            "type": "string",
+            "examples": ["Asia/Tokyo", "America/New_York"]
+        },
         "event-weekday": {
             "description": "A weekday, optionally prefixed with an ordinal selecting it within the period: 3wed is the third Wednesday, -1fri the last Friday. Ordinals mean nothing under freq: weekly.",
             "type": "string",
             "pattern": "^-?[0-9]*(sun|mon|tue|wed|thu|fri|sat)$"
         },
         "event-repeat": {
-            "description": "A recurrence rule. Absent tz means the reader's own timezone; a name is required rather than an offset because a zone maps a date to an offset and a series crosses DST boundaries.",
+            "description": "A recurrence rule, counted from the event's start. Absent tz means the reader's own timezone; a name is required rather than an offset because a zone maps a date to an offset and a series crosses DST boundaries.",
             "type": "object",
             "properties": {
-                "freq": { "enum": ["daily", "weekly", "monthly", "yearly"] },
-                "interval": { "type": "integer", "minimum": 1 },
+                "freq": {
+                    "description": "How often it happens.",
+                    "enum": ["daily", "weekly", "monthly", "yearly"]
+                },
+                "interval": {
+                    "description": "Every how many days, weeks, months or years: 2 under freq: weekly is every other week.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "examples": [2, 3]
+                },
                 "byday": {
+                    "description": "The weekdays it falls on: [mon, wed]. Under freq: monthly or yearly they may be counted, so [3wed] is the third Wednesday and [-1fri] the last Friday.",
                     "type": "array",
-                    "items": { "$ref": "#/definitions/event-weekday" }
+                    "items": { "$ref": "#/definitions/event-weekday" },
+                    "examples": [["mon", "wed"], ["3wed"], ["-1fri"]]
                 },
                 "bymonthday": {
+                    "description": "The days of the month it falls on: [1, 15]. -1 is the month's last day. Not under freq: weekly.",
                     "type": "array",
-                    "items": { "type": "integer", "minimum": -31, "maximum": 31 }
+                    "items": { "type": "integer", "minimum": -31, "maximum": 31, "examples": [1, 15, -1] },
+                    "examples": [[1, 15], [-1]]
                 },
                 "bymonth": {
+                    "description": "The months it happens in, from 1 to 12.",
                     "type": "array",
-                    "items": { "type": "integer", "minimum": 1, "maximum": 12 }
+                    "items": { "type": "integer", "minimum": 1, "maximum": 12 },
+                    "examples": [[4, 10]]
                 },
-                "wkst": { "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] },
-                "tz": { "type": "string" },
-                "until": { "type": "string" },
-                "count": { "type": "integer", "minimum": 1 }
+                "wkst": {
+                    "description": "The day a week starts on, which decides the weeks an interval counts. Monday if not given.",
+                    "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+                },
+                "tz": {
+                    "description": "The time zone its times are in, by name. The reader's own if not given.",
+                    "$ref": "#/definitions/time-zone"
+                },
+                "until": {
+                    "description": "The last day it may happen on. Not together with count.",
+                    "$ref": "#/definitions/moment"
+                },
+                "count": {
+                    "description": "How many times it happens in all. Not together with until.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "examples": [5, 10]
+                }
             },
             "required": ["freq"],
-            "not": { "required": ["until", "count"] },
+            "not": { "type": "object", "required": ["until", "count"] },
             "additionalProperties": false
         },
         "event-alarm": {
             "description": "When one alarm rings. An offset from the start, [+-]N unit (-10m, +1h, -2 days), with the units w d h m s or weeks days hours minutes seconds; or a time on the start's day, [[+-]N d|w ]HH:MM (09:00, -1d 18:00). The sign is required unless N is 0, so 10m is not read as ten minutes after. d and w take whole numbers and count calendar days; h, m and s count elapsed time. No alarm is more than a year from its start.",
             "type": "string",
+            "examples": ["-10m", "-1h", "+0m", "-1d", "-1d 18:00", "09:00"],
             "pattern": "^\\s*(?:(?:[+-][0-9]+|0+) *(?:weeks?|days?|w|d)|(?:[+-][0-9]+(?:\\.[0-9]+)?|0+(?:\\.0+)?) *(?:hours?|minutes?|seconds?|h|m|s)|(?:(?:[+-][0-9]+|0+) *(?:weeks?|days?|w|d) +)?(?:[01][0-9]|2[0-3]):[0-5][0-9])\\s*$"
         },
         "event-alarms": {
@@ -52,79 +100,180 @@
             "description": "Text, or an empty value, which the calendar and moried read as though the key were absent: an occurrence takes its event's, and a colour its category's or the default.",
             "oneOf": [{ "type": "null" }, { "type": "string" }]
         },
+        "event-color": {
+            "description": "A colour: a name such as light-green, or a code in quotes such as '#ff8800'. An empty value is not set, as for any text.",
+            "oneOf": [
+                { "type": "null" },
+                {
+                    "type": "string",
+                    "examples": ["red", "pink", "purple", "indigo", "blue", "cyan", "teal", "green", "light-green", "yellow", "orange", "brown", "grey"]
+                }
+            ]
+        },
+        "event-category": {
+            "description": "The id of a category in .mory/calendars.yaml, or an empty value for none.",
+            "oneOf": [{ "type": "null" }, { "type": "string" }]
+        },
         "event-ical": {
             "description": "Where an imported event came from. recurrence_id narrows the claim to one occurrence; without it the note shadows the whole series.",
             "type": "object",
             "properties": {
-                "calendar": { "type": "string" },
-                "uid": { "type": "string" },
-                "recurrence_id": { "type": "string" }
+                "calendar": {
+                    "description": "The id of the calendar in .mory/calendars.yaml.",
+                    "type": "string"
+                },
+                "uid": {
+                    "description": "The event's own id in that calendar.",
+                    "type": "string"
+                },
+                "recurrence_id": {
+                    "description": "The one occurrence this stands in for, by its start.",
+                    "$ref": "#/definitions/moment"
+                }
             },
             "required": ["uid"]
         },
         "event-occurrence": {
-            "description": "One occurrence. With at, it changes the occurrence the rule generates at that time; with its own start, it is an occurrence the rule does not generate.",
+            "description": "What one occurrence says of itself: one the rule generates, changed, or one with a start of its own.",
             "type": "object",
             "properties": {
-                "at": { "type": "string" },
-                "start": { "type": "string" },
-                "end": { "type": "string" },
-                "finished": { "type": "boolean" },
-                "color": { "$ref": "#/definitions/event-text" },
-                "note": { "$ref": "#/definitions/event-text" },
-                "name": { "$ref": "#/definitions/event-text" },
-                "location": { "$ref": "#/definitions/event-text" },
-                "url": { "$ref": "#/definitions/event-text" },
-                "alarms": { "$ref": "#/definitions/event-alarms" }
+                "start": {
+                    "description": "When this one starts. A changed one without it starts when the rule says.",
+                    "$ref": "#/definitions/moment"
+                },
+                "end": {
+                    "description": "When this one ends: how long it lasts, a time of day, or a date or datetime.",
+                    "$ref": "#/definitions/event-end"
+                },
+                "name": {
+                    "description": "What this one is called, in place of the event's name.",
+                    "$ref": "#/definitions/event-text"
+                },
+                "location": {
+                    "description": "Where this one is.",
+                    "$ref": "#/definitions/event-text"
+                },
+                "note": {
+                    "description": "Details of this one, in Markdown.",
+                    "$ref": "#/definitions/event-text"
+                },
+                "alarms": {
+                    "description": "When this one rings: one alarm or a list. [] is never.",
+                    "$ref": "#/definitions/event-alarms"
+                },
+                "finished": {
+                    "description": "Whether this one is over and done with. A finished event does not ring.",
+                    "type": "boolean"
+                },
+                "color": {
+                    "description": "This one's colour.",
+                    "$ref": "#/definitions/event-color"
+                },
+                "url": {
+                    "description": "A link for this one.",
+                    "$ref": "#/definitions/event-text"
+                }
             }
         },
         "event-override": {
             "allOf": [
                 { "$ref": "#/definitions/event-occurrence" },
-                { "required": ["at"] }
+                {
+                    "type": "object",
+                    "properties": {
+                        "at": {
+                            "description": "The occurrence to change, by the start the rule gives it.",
+                            "$ref": "#/definitions/moment"
+                        }
+                    },
+                    "required": ["at"]
+                }
             ]
         },
         "event-instance": {
             "allOf": [
                 { "$ref": "#/definitions/event-occurrence" },
-                { "required": ["start"] }
+                {
+                    "$comment": "An `at` is an override's, and no reader reads one here: checked by a pattern, it is refused as ever where it is not text, and is no key to offer.",
+                    "type": "object",
+                    "patternProperties": { "^at$": { "type": "string" } },
+                    "required": ["start"]
+                }
             ]
         },
         "event": {
             "description": "An event is a base occurrence (start), a list of occurrences (instances, or its older spelling times), or a rule (repeat) with adjustments to what it generates.",
             "type": "object",
             "properties": {
-                "start": { "type": "string" },
-                "end": { "type": "string" },
-                "finished": { "type": "boolean" },
-                "color": { "$ref": "#/definitions/event-text" },
-                "note": { "$ref": "#/definitions/event-text" },
-                "name": { "$ref": "#/definitions/event-text" },
-                "location": { "$ref": "#/definitions/event-text" },
-                "url": { "$ref": "#/definitions/event-text" },
-                "alarms": { "$ref": "#/definitions/event-alarms" },
+                "start": {
+                    "description": "When it starts: a date for a whole day, or a datetime. A rule repeats from here.",
+                    "$ref": "#/definitions/moment"
+                },
+                "end": {
+                    "description": "When it ends: how long it lasts, a time of day, or a date or datetime.",
+                    "$ref": "#/definitions/event-end"
+                },
+                "repeat": {
+                    "description": "The rule it repeats by, counted from start.",
+                    "$ref": "#/definitions/event-repeat"
+                },
                 "category": {
                     "description": "The id of a category under categories: in .mory/calendars.yaml, which supplies a default color, a name template and alarms. A nested id such as meeting/1on1 takes whatever it does not set from meeting. An empty value names none.",
-                    "oneOf": [{ "type": "null" }, { "type": "string" }]
+                    "$ref": "#/definitions/event-category"
                 },
-                "repeat": { "$ref": "#/definitions/event-repeat" },
+                "location": {
+                    "description": "Where it is.",
+                    "$ref": "#/definitions/event-text"
+                },
+                "note": {
+                    "description": "Details, in Markdown, shown where the event is opened.",
+                    "$ref": "#/definitions/event-text"
+                },
+                "alarms": {
+                    "description": "When it rings: one alarm or a list. [] is never.",
+                    "$ref": "#/definitions/event-alarms"
+                },
+                "color": {
+                    "description": "Its colour: a name such as light-green, or a code in quotes such as '#ff8800'.",
+                    "$ref": "#/definitions/event-color"
+                },
+                "url": {
+                    "description": "A link, shown where the event is opened.",
+                    "$ref": "#/definitions/event-text"
+                },
+                "name": {
+                    "description": "What it is called, in place of its key. Only a start without a rule takes it: an occurrence of a rule or a list has the key, or a name of its own.",
+                    "$ref": "#/definitions/event-text"
+                },
+                "finished": {
+                    "description": "Whether it is over and done with. A finished event does not ring. Only a start without a rule takes it: each occurrence of a rule or a list has its own.",
+                    "type": "boolean"
+                },
                 "exclusions": {
+                    "description": "Occurrences of the rule to leave out, each by its start.",
                     "type": "array",
-                    "items": { "type": "string" }
+                    "items": { "$ref": "#/definitions/moment" }
                 },
                 "overrides": {
+                    "description": "Occurrences of the rule to change: each says which one with at, then the keys that differ.",
                     "type": "array",
                     "items": { "$ref": "#/definitions/event-override" }
                 },
                 "instances": {
+                    "description": "Occurrences listed one by one, each with its own start.",
                     "type": "array",
                     "items": { "$ref": "#/definitions/event-instance" }
                 },
                 "times": {
+                    "description": "The older spelling of instances.",
+                    "deprecated": true,
                     "type": "array",
                     "items": { "$ref": "#/definitions/event-instance" }
                 },
-                "ical": { "$ref": "#/definitions/event-ical" }
+                "ical": {
+                    "description": "The imported event this one is drawn in place of.",
+                    "$ref": "#/definitions/event-ical"
+                }
             },
             "anyOf": [
                 { "required": ["start"] },
@@ -140,7 +289,7 @@
         "backlog-status": {
             "type": "object",
             "properties": {
-                "kind": { "const": "backlog" }
+                "kind": { "description": "Not to be done yet.", "const": "backlog" }
             },
             "required": ["kind"],
             "additionalProperties": false
@@ -148,7 +297,7 @@
         "todo-status": {
             "type": "object",
             "properties": {
-                "kind": { "const": "todo" }
+                "kind": { "description": "To be done.", "const": "todo" }
             },
             "required": ["kind"],
             "additionalProperties": false
@@ -156,7 +305,7 @@
         "in-progress-status": {
             "type": "object",
             "properties": {
-                "kind": { "const": "in_progress" }
+                "kind": { "description": "Being done.", "const": "in_progress" }
             },
             "required": ["kind"],
             "additionalProperties": false
@@ -164,11 +313,11 @@
         "waiting-status": {
             "type": "object",
             "properties": {
-                "kind": { "const": "waiting" },
-                "waiting_for": { "type": "string" },
-                "expected_by": { "type": "string" },
-                "contact": { "type": "string" },
-                "follow_up_at": { "type": "string" }
+                "kind": { "description": "Waiting for someone or something.", "const": "waiting" },
+                "waiting_for": { "description": "What or whom it waits for.", "type": "string" },
+                "expected_by": { "description": "When that is expected.", "$ref": "#/definitions/moment" },
+                "contact": { "description": "Whom to ask about it.", "type": "string" },
+                "follow_up_at": { "description": "When to ask again.", "$ref": "#/definitions/moment" }
             },
             "required": ["kind", "waiting_for"],
             "additionalProperties": false
@@ -176,8 +325,8 @@
         "blocked-status": {
             "type": "object",
             "properties": {
-                "kind": { "const": "blocked" },
-                "blocked_by": { "type": "string" }
+                "kind": { "description": "Held up by something in its way.", "const": "blocked" },
+                "blocked_by": { "description": "What is in its way.", "type": "string" }
             },
             "required": ["kind", "blocked_by"],
             "additionalProperties": false
@@ -185,9 +334,9 @@
         "on-hold-status": {
             "type": "object",
             "properties": {
-                "kind": { "const": "on_hold" },
-                "hold_reason": { "type": "string" },
-                "review_at": { "type": "string" }
+                "kind": { "description": "Put aside for now.", "const": "on_hold" },
+                "hold_reason": { "description": "Why it is on hold.", "type": "string" },
+                "review_at": { "description": "When to look at it again.", "$ref": "#/definitions/moment" }
             },
             "required": ["kind", "hold_reason"],
             "additionalProperties": false
@@ -195,9 +344,9 @@
         "done-status": {
             "type": "object",
             "properties": {
-                "kind": { "const": "done" },
-                "completed_at": { "type": "string" },
-                "completion_note": { "type": "string" }
+                "kind": { "description": "Done.", "const": "done" },
+                "completed_at": { "description": "When it was done.", "$ref": "#/definitions/moment" },
+                "completion_note": { "description": "What there is to say of how it went.", "type": "string" }
             },
             "required": ["kind", "completed_at"],
             "additionalProperties": false
@@ -205,14 +354,15 @@
         "canceled-status": {
             "type": "object",
             "properties": {
-                "kind": { "const": "canceled" },
-                "canceled_at": { "type": "string" },
-                "cancel_reason": { "type": "string" }
+                "kind": { "description": "Not to be done after all.", "const": "canceled" },
+                "canceled_at": { "description": "When it was canceled.", "$ref": "#/definitions/moment" },
+                "cancel_reason": { "description": "Why it was canceled.", "type": "string" }
             },
             "required": ["kind", "canceled_at", "cancel_reason"],
             "additionalProperties": false
         },
         "task-status": {
+            "description": "Where a task stands: its kind, and what that kind says besides.",
             "oneOf": [
                 { "$ref": "#/definitions/backlog-status" },
                 { "$ref": "#/definitions/todo-status" },
@@ -227,17 +377,38 @@
         "task": {
             "type": "object",
             "properties": {
-                "status": { "$ref": "#/definitions/task-status" },
-                "importance": { "enum": ["low", "medium", "high"] },
-                "available_from": { "type": "string" },
-                "lead_time": { "type": "string", "pattern": "^[0-9]+ *(weeks?|days?|w|d)$" },
+                "status": {
+                    "description": "Where it stands: a kind, and what that kind says besides.",
+                    "$ref": "#/definitions/task-status"
+                },
+                "importance": {
+                    "description": "How much it matters.",
+                    "enum": ["low", "medium", "high"]
+                },
+                "available_from": {
+                    "description": "When it can be started.",
+                    "$ref": "#/definitions/moment"
+                },
+                "lead_time": {
+                    "description": "How far ahead of its date it wants starting, in days or weeks.",
+                    "type": "string",
+                    "pattern": "^[0-9]+ *(weeks?|days?|w|d)$",
+                    "examples": ["3d", "1w", "2w"]
+                },
                 "estimate": {
                     "description": "How long the work that is left takes, in hours and minutes: 3h, 90m, 1h 30m.",
                     "type": "string",
-                    "pattern": "^(?=.*[0-9])([0-9]+ *h)? *([0-9]+ *m)?$"
+                    "pattern": "^(?=.*[0-9])([0-9]+ *h)? *([0-9]+ *m)?$",
+                    "examples": ["30m", "1h", "1h 30m", "3h"]
                 },
-                "due_by": { "type": "string" },
-                "deadline": { "type": "string" },
+                "due_by": {
+                    "description": "When it is meant to be done by.",
+                    "$ref": "#/definitions/moment"
+                },
+                "deadline": {
+                    "description": "When it must be done by.",
+                    "$ref": "#/definitions/moment"
+                },
                 "alarms": {
                     "description": "When due_by and deadline ring. Without these, they ring as .mory/calendars.yaml says, which is not at all unless it says so.",
                     "oneOf": [
@@ -245,8 +416,14 @@
                         {
                             "type": "object",
                             "properties": {
-                                "due_by": { "$ref": "#/definitions/event-alarms" },
-                                "deadline": { "$ref": "#/definitions/event-alarms" }
+                                "due_by": {
+                                    "description": "When due_by rings: one alarm or a list. [] is never.",
+                                    "$ref": "#/definitions/event-alarms"
+                                },
+                                "deadline": {
+                                    "description": "When deadline rings: one alarm or a list. [] is never.",
+                                    "$ref": "#/definitions/event-alarms"
+                                }
                             },
                             "additionalProperties": false
                         }
@@ -260,21 +437,23 @@
     "type": "object",
     "properties": {
         "created_at": {
+            "description": "When mory made the note. It writes this itself, and refuses a save that changes it.",
+            "readOnly": true,
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}$"
         },
         "tags": {
+            "description": "What the note is about, as a list of text.",
             "oneOf": [
                 { "type": "null" },
                 {
                     "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
+                    "items": { "$ref": "#/definitions/tag" }
                 }
             ]
         },
         "events": {
+            "description": "Events for the calendar, each under its name.",
             "oneOf": [
                 { "type": "null" },
                 {
@@ -284,6 +463,7 @@
             ]
         },
         "task": {
+            "description": "What the task tree keeps of a task. Only a note under .tasks/ is one.",
             "oneOf": [
                 { "type": "null" },
                 { "$ref": "#/definitions/task" }

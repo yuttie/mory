@@ -76,16 +76,31 @@ describe('frontmatterChecks', () => {
         ['a nested tag', { tags: [['a']] }, ['/tags/0: must be string']],
         ['tags as a mapping', { tags: { a: 1 } }, ['/tags: must be array']],
         ['a value no alternative fits', { events: { standup: { start: '2026-10-01', alarms: 5 } } }, ['/events/standup/alarms: must be string or array']],
-        ['an alarm', { events: { standup: { start: '2026-10-01', alarms: ['10m'] } } }, ['/events/standup/alarms/0: is not in the form it should be: "10m"']],
+        ['an alarm', { events: { standup: { start: '2026-10-01', alarms: ['10m'] } } }, ['/events/standup/alarms/0: is not in the form it should be, such as -10m or -1h: "10m"']],
         ['an event naming no occurrence', { events: { e: { end: '2026-01-01' } } }, ['/events/e: must have one of start, instances, times']],
+        ['each of two such events', { events: { e: { note: 'a' }, f: { note: 'b' } } }, ['/events/e: must have one of start, instances, times', '/events/f: must have one of start, instances, times']],
         ['a key not allowed', { task: { status: { kind: 'todo' }, foo: 3 } }, ['/task: must not have foo']],
         ['a status missing what its kind needs', { task: { status: { kind: 'done' } } }, ['/task/status: must have required property \'completed_at\'']],
         ['a status of no kind', { task: { status: { kind: 'finished' } } }, ['/task/status/kind: must be one of backlog, todo, in_progress, waiting, blocked, on_hold, done, canceled']],
         ['a status that is not a mapping', { task: { status: 'todo' } }, ['/task/status: must be a mapping with a kind']],
+        ['a rule bounded twice', { events: { e: { start: '2026-01-01', repeat: { freq: 'daily', until: '2026-02-01', count: 3 } } } }, ['/events/e/repeat: must not have both until and count']],
+        // Text holds no keys, so `not` alone took it for a rule holding both.
+        ['a rule that is no mapping', { events: { e: { start: '2026-01-01', repeat: 'weekly' } } }, ['/events/e/repeat: must be object']],
+        ['a rule not yet written', { events: { e: { start: '2026-01-01', repeat: null } } }, ['/events/e/repeat: must be object']],
+        ['an at no occurrence listed by itself takes', { events: { e: { times: [{ start: '2026-01-01', at: 5 }] } } }, ['/events/e/times/0/at: must be string']],
         ['an importance', { task: { status: { kind: 'todo' }, importance: 'urgent' } }, ['/task/importance: must be one of low, medium, high']],
     ])('reports %s in one line', (_name, metadata, expected) => {
         expect(problemsOf(frontmatterChecks([entry('bad.md', metadata)]))['frontmatter-schema']).toEqual(
             expected.map((message) => ({ path: 'bad.md', message })));
+    });
+
+    // Each alternative was held against every error of the note, which took 3000 such occurrences
+    // seven seconds, past what a test is given.
+    it('reads the mistakes of a long list in time', () => {
+        const times = Array.from({ length: 3000 }, () => ({ start: '2026-01-01', note: 5, color: 5, url: 5 }));
+        const problems = problemsOf(frontmatterChecks([entry('bad.md', { events: { e: { times } } })]))['frontmatter-schema'];
+        expect(problems).toHaveLength(9000);
+        expect(problems.at(-1)?.message).toBe('/events/e/times/2999/url: must be string');
     });
 
     it('names every property at fault, not only the first', () => {

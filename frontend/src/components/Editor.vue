@@ -17,12 +17,13 @@ import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { EDITOR_FONT_SIZE, useConfigValue } from '@/config';
 import { changesBetween, selectionAfter } from '@/text-changes';
 import { isSaveKey } from '@/keyboard';
+import type { FrontmatterNote } from '@/frontmatter-note';
 import { Compartment, EditorState, Extension, Prec, SelectionRange } from '@codemirror/state';
-import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers, highlightActiveLine, highlightActiveLineGutter, scrollPastEnd, BlockInfo } from '@codemirror/view';
-import { defaultHighlightStyle, syntaxHighlighting, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
+import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers, highlightActiveLine, highlightActiveLineGutter, scrollPastEnd, runScopeHandlers, BlockInfo } from '@codemirror/view';
+import { type LanguageSupport, defaultHighlightStyle, syntaxHighlighting, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
 import { defaultKeymap, emacsStyleKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
-import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
 
 // Props
 const props = withDefaults(defineProps<{
@@ -33,8 +34,11 @@ const props = withDefaults(defineProps<{
     mode: string;
     readonly?: boolean;
     lineWrapping?: boolean;
+    // Given for the text of a whole note, whose frontmatter the editor then helps write.
+    frontmatter?: FrontmatterNote;
 }>(), {
     textId: undefined,
+    frontmatter: undefined,
     // Vue reads an absent boolean prop as `false`, which here would silently
     // turn wrapping off.
     lineWrapping: true,
@@ -44,6 +48,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
     (e: 'change', value: string): void;
     (e: 'scroll', lineNumber: number): void;
+    // Where the cursor is, as an offset, after a change of the text has been told of.
+    (e: 'cursor', offset: number): void;
 }>();
 
 // Non-reactive state
@@ -52,6 +58,12 @@ let disposed = false;
 let themeRevision = 0;
 let keybindingRevision = 0;
 let lastKnownScrollTop = 0;
+let onFrontmatterNoteChange: ((view: EditorView) => void) | null = null;
+let setMade: () => void;
+// Until then, what the editor is asked to change is lost.
+const made = new Promise<void>((resolve) => {
+    setMade = resolve;
+});
 
 // `scrollTo()` applies its scroll asynchronously over one or more measure
 // cycles, and a scroll that moves nothing never produces an event at all, so a
@@ -234,7 +246,6 @@ onMounted(async () => {
         syntaxHighlighting(defaultHighlightStyle),
         bracketMatching(),
         closeBrackets(),
-        autocompletion(),
         rectangularSelection(),
         crosshairCursor(),
         highlightActiveLine(),
@@ -248,11 +259,17 @@ onMounted(async () => {
             ...historyKeymap,
             ...foldKeymap,
             ...completionKeymap,
+            // Input methods take Ctrl+Space, to be turned on and off with. Emacs' bindings list with
+            // this one already.
+            { key: 'Alt-/', run: startCompletion },
             indentWithTab,
         ]),
         EditorView.updateListener.of((update) => {
             if (update.docChanged) {
                 emit('change', update.state.doc.toString());
+            }
+            if (update.docChanged || update.selectionSet) {
+                emit('cursor', update.state.selection.main.head);
             }
         }),
         // Report scrolling from the DOM event rather than from the update
@@ -267,16 +284,30 @@ onMounted(async () => {
         EditorView.scrollHandler.of(scrollWithinEditor),
     ];
 
-    // Add language support
-    const langExtension = await getLangExtension(props.mode);
+    // Add language support, and for a note what helps with its frontmatter
+    const [langExtension, help] = await Promise.all([
+        getLangExtension(props.mode),
+        getFrontmatterHelp(),
+    ]);
     if (disposed) {
         return;
     }
     if (langExtension) {
-        extensions.push(langExtension);
+        extensions.push(help === null ? langExtension : help.withFrontmatter(langExtension));
+    }
+    if (props.mode !== 'markdown') {
+        extensions.push(autocompletion());
+    }
+    else if (help === null) {
+        // Markdown offers nothing but HTML tags, which come up at every `<` typed in a text.
+        extensions.push(autocompletion({ override: [] }));
+    }
+    else {
+        extensions.push(help.frontmatterCompletion(() => props.frontmatter), help.frontmatterMarks(() => props.frontmatter));
+        onFrontmatterNoteChange = (view) => view.dispatch({ effects: help.frontmatterNoteChanged.of(null) });
     }
 
-    // Pushed after the awaits above rather than declared with the rest, so the
+    // Pushed after the await above rather than declared with the rest, so the
     // editor starts in whatever lock and wrapping state holds once it is
     // actually created.
     extensions.push(editableCompartment.of(editableExtension(props.readonly === true)));
@@ -296,7 +327,7 @@ onMounted(async () => {
 
     applyFont();
     applyTheme();
-    applyKeybinding();
+    applyKeybinding().finally(setMade);
     // Asked for while this loaded, and not gone elsewhere since.
     if (document.activeElement === editorEl.value) {
         editor.focus();
@@ -327,6 +358,11 @@ function focus() {
 
 function blur() {
     (editor?.contentDOM ?? editorEl.value)?.blur();
+}
+
+// Resolves once there is an editor to change, its key bindings loaded: never, where it cannot be made.
+function whenMade(): Promise<void> {
+    return made;
 }
 
 function resize() {
@@ -437,8 +473,9 @@ function getSelectionRange(): { from: number, to: number } {
 
 // Replace an explicitly given range rather than the current selection, for
 // callers that captured a range before an await and must not act on wherever
-// the user has since moved the cursor.
-function replaceRange(from: number, to: number, newText: string) {
+// the user has since moved the cursor. Leaves the cursor after the new text, or
+// `select` selected.
+function replaceRange(from: number, to: number, newText: string, select?: { from: number, to: number }) {
     if (!editor) return;
 
     // The document may have been edited since the range was captured.
@@ -447,11 +484,30 @@ function replaceRange(from: number, to: number, newText: string) {
     const end = Math.min(Math.max(to, start), length);
     editor.dispatch({
         changes: { from: start, to: end, insert: newText },
-        selection: { anchor: start + newText.length }
+        selection: select ? { anchor: select.from, head: select.to } : { anchor: start + newText.length },
+        scrollIntoView: select !== undefined,
     });
 }
 
-async function getLangExtension(lang: string): Promise<Extension | null> {
+// Take what is typed next in place of the selection. Vim's normal mode would run it as commands.
+async function typeOverSelection() {
+    if (keybinding.value !== 'vim') {
+        return;
+    }
+    const { Vim, getCM } = await import('@replit/codemirror-vim');
+    const cm = editor && getCM(editor);
+    if (!editor || !cm || cm.state.vim?.insertMode) {
+        return;
+    }
+    const { selection } = editor.state;
+    if (cm.state.vim?.visualMode) {
+        Vim.handleKey(cm, '<Esc>', 'user');
+    }
+    Vim.handleKey(cm, 'i', 'user');
+    editor.dispatch({ selection });
+}
+
+async function getLangExtension(lang: string): Promise<LanguageSupport | null> {
     if (lang === 'css') {
         const { css } = await import('@codemirror/lang-css');
         return css();
@@ -459,6 +515,10 @@ async function getLangExtension(lang: string): Promise<Extension | null> {
     else if (lang === 'less') {
         const { less } = await import('@codemirror/lang-less');
         return less();
+    }
+    else if (lang === 'yaml') {
+        const { yamlFile } = await import('@/editor-yaml');
+        return yamlFile();
     }
     else if (lang === 'markdown') {
         const { markdown, markdownLanguage } = await import('@codemirror/lang-markdown');
@@ -468,6 +528,21 @@ async function getLangExtension(lang: string): Promise<Extension | null> {
     }
 
     return null;
+}
+
+// What helps write a note's frontmatter; `null` for any other text, and where it does not load, which
+// leaves the note to be edited without it.
+async function getFrontmatterHelp(): Promise<typeof import('@/editor-frontmatter') | null> {
+    if (props.mode !== 'markdown' || props.frontmatter === undefined) {
+        return null;
+    }
+    try {
+        return await import('@/editor-frontmatter');
+    }
+    catch (err) {
+        console.error(err);
+        return null;
+    }
 }
 
 async function getThemeExtension(theme: string): Promise<Extension | null> {
@@ -492,8 +567,15 @@ async function getThemeExtension(theme: string): Promise<Extension | null> {
 
 async function getKeybindingExtension(keybinding: string): Promise<Extension | null> {
     if (keybinding === 'vim') {
-        const { vim } = await import('@replit/codemirror-vim');
-        return vim();
+        const { vim, getCM } = await import('@replit/codemirror-vim');
+        // Vim leaves the key alone, and something taken from the list outside insert mode would be
+        // typed there.
+        const listOnlyInInsertMode = keymap.of([{ key: 'Alt-/', run: (view) => getCM(view)?.state.vim?.insertMode === false }]);
+        // Except in Replace mode, whose letters it writes itself, one pressed with Alt too.
+        const keepAltInReplaceMode = Prec.highest(EditorView.domEventHandlers({
+            keydown: (event, view) => event.altKey && getCM(view)?.state.overwrite === true && runScopeHandlers(view, event, 'editor'),
+        }));
+        return [vim(), listOnlyInInsertMode, keepAltInReplaceMode];
     }
     else if (keybinding === 'emacs') {
         const { emacs } = await import('@/editor-emacs');
@@ -551,6 +633,12 @@ watch([() => props.value, () => props.textId], ([value, textId], [, textIdBefore
     }
 });
 
+watch(() => props.frontmatter, () => {
+    if (editor) {
+        onFrontmatterNoteChange?.(editor);
+    }
+});
+
 watch(() => props.readonly, (isReadonly?: boolean) => {
     if (!editor) {
         return;
@@ -598,11 +686,13 @@ watch(() => props.mode, (_mode: string) => {
 defineExpose({
     focus,
     blur,
+    whenMade,
     resize,
     getSelection,
     replaceSelection,
     getSelectionRange,
     replaceRange,
+    typeOverSelection,
     scrollTo,
 });
 </script>
