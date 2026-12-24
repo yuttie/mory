@@ -592,7 +592,7 @@ import {
 } from '@mdi/js';
 
 import type { TaskNode } from '@/task-forest';
-import { makeDefaultStatus } from '@/task';
+import { type UUID, makeDefaultStatus } from '@/task';
 import type { PlanEntry } from '@/plans';
 import { DEFAULT_WORK_HOURS, estimateMinutes, formatEstimate, resolvedEstimate, type ResolvedEstimate } from '@/estimate';
 import { DEFAULT_EVENT_COLOR, eventsFromEntries, mergeImported, taskDatesFromEntries, type CalendarEvent } from '@/events';
@@ -1054,6 +1054,10 @@ const { tellFailure: tellAddFailure, isLeft } = useFailureNotice((message) => {
     addError.value = message;
 });
 const adding = ref(false);
+// The line last asked for, the task it goes under and the UUID it was given, kept until it is made.
+// A try whose answer was lost may have made it all the same, and the same line tried again there
+// under the same name is refused as already there, as Quick add has it, rather than made twice.
+let asked: { line: string; root: string | null; uuid: UUID } | null = null;
 async function add(): Promise<void> {
     const line = added.value.replace(/\s*\n\s*/g, ' ').trim();
     if (line === '' || adding.value || props.nowhereToAdd) {
@@ -1068,16 +1072,24 @@ async function add(): Promise<void> {
     if (task.fields.status === 'backlog') {
         task.fields.status = 'todo';
     }
+    const root = props.listRoot ?? null;
+    if (asked?.line !== line || asked.root !== root) {
+        asked = { line, root, uuid: crypto.randomUUID() };
+    }
+    const { uuid } = asked;
     adding.value = true;
+    addError.value = '';
     try {
-        const writes = writesOf(outline.tasks, (uuid) => tasks.pathUnder(props.listRoot ?? null, uuid));
+        const writes = writesOf(outline.tasks, (id) => tasks.pathUnder(root, id), () => uuid);
         await tasks.createAll(writes);
+        asked = null;
         added.value = '';
     }
     catch (failure) {
         const why = failure instanceof Error ? failure.message : String(failure);
         if (failure instanceof SavedUnlisted) {
             // Made all the same, so it is not left to be made again.
+            asked = null;
             added.value = '';
             tellAddFailure(`Added "${task.title}", but ${why}`);
         }
