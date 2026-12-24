@@ -247,7 +247,11 @@ function isMediaFile(mimeType: string): boolean {
            mimeType === 'application/pdf';
 }
 
-function onMediaError() {
+function onMediaError(event: Event) {
+    // An image or a video left while it loads goes on loading out of the page, and may yet fail there.
+    if (!(event.target as Element).isConnected) {
+        return;
+    }
     error.value = true;
     errorMessage.value = 'Failed to load media content';
 }
