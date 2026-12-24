@@ -48,6 +48,9 @@ describe('continueYamlList', () => {
         ['under a key beside a marker', 'instances:\n  - alarms:\n      - -10m\n      - |', 'instances:\n  - alarms:\n      - -10m\n    |'],
         ['after a comment further left', 'events:\n  A:\n    alarms:\n# none\n      - |', 'events:\n  A:\n    alarms:\n# none\n    |'],
         ['of a text in lines', 'note: >-\n  Bring\n  - this\n  - |', 'note: >-\n  Bring\n  - this\n  |'],
+        ['in a list in a list, at the column of the other', 'a:\n  - - b\n    - |', 'a:\n  - - b\n  |'],
+        ['in a list on the lines under a marker', 'a:\n  - \n    - b\n    - |', 'a:\n  - \n    - b\n  |'],
+        ['the first of a list in a list, whose marker stays', 'a:\n  - - |', 'a:\n  - |'],
         ['with an item after it', 'tags:\n  - work\n  - |\n  - home', 'tags:\n  - work\n|\n  - home'],
     ])('ends the list from an item with nothing in it, %s', (_what, yaml, expected) => {
         expect(enter(inNote(yaml))).toBe(inNote(expected));
