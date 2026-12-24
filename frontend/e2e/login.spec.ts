@@ -110,6 +110,17 @@ test('keeps the focus in the login from a dialog still opening under it', async 
     await expect(page.getByRole('dialog').filter({ hasText: 'Move Note' })).toBeVisible();
 });
 
+// Told as it always was: over the login, as it is gone by the time the reader has logged in.
+test('leaves what a view tells of over it', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await context.route(`${API_URL}v2/imported-events**`, (route) => route.fulfill({ status: 500, json: {} }));
+    await page.goto('/calendar/month/2026/10/07');
+    const told = page.getByText('Could not load imported events');
+    await expect(told).toBeVisible();
+    await comeBackExpired(page);
+    await told.click({ trial: true });
+});
+
 test('gives the focus back once the reader has logged in', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.goto('/note/retried.md');
