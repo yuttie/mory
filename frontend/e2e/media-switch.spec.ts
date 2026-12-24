@@ -93,6 +93,25 @@ test('drops the file left where it comes after the one moved to', async ({ conte
     await expect(page).toHaveTitle(/^second\.pdf /);
 });
 
+// A PDF is held as a blob, which stays as long as the page does unless its address is let go of.
+test('lets go of each PDF once it is left', async ({ context, page }) => {
+    await mockBackend(context, { ...FILES, 'ideas.md': '# Ideas\n' });
+    await serve(context);
+    const address = () => page.locator('.pdf-viewer object').getAttribute('data');
+    const isHeld = (url: string | null) => page.evaluate((blob) => fetch(blob!).then(() => true, () => false), url);
+    await page.goto('/media/first.pdf');
+    await expect.poll(() => shownPdf(page)).toBe('the first');
+    const first = await address();
+    expect(await isHeld(first)).toBe(true);
+    await push(page, '/media/second.pdf');
+    await expect.poll(() => shownPdf(page)).toBe('the second');
+    const second = await address();
+    expect(await isHeld(first)).toBe(false);
+    await push(page, '/note/ideas.md');
+    await expect(page).toHaveTitle(/^Ideas /);
+    expect(await isHeld(second)).toBe(false);
+});
+
 // The image or the video taken out of the page still loads, and tells of its failure.
 for (const slow of ['large.png', 'talk.mp4']) {
     test(`shows the image moved to though ${slow}, left while it loaded, fails`, async ({ context, page }) => {
