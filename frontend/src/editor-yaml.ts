@@ -11,8 +11,15 @@ import { continueYamlList, yamlNodesAt } from '@/editor-yaml-list';
 /// Goes on with a list at Enter, ahead of the bindings that would only start a line.
 export const continuedLists: Extension = Prec.high(keymap.of([{ key: 'Enter', run: continueYamlList }]));
 
-// A key with no value yet, up to its colon; one in a comment is none.
-const OPEN_KEY = /^((?:- | )*)[^ #](?:(?! #).)*:[ ]*$/;
+// A line that leaves to those below it the value of a key, or a text of several lines, whose header
+// stands beside the key or an item's marker. A colon in a comment is no key's.
+const MARKERS = String.raw`(?:- | )*`;
+const KEY = String.raw`(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|(?!- )[^\s#"'](?:(?! #).)*)`;
+const PROPERTIES = String.raw`(?: +[&!]\S*)*`;
+const TEXT_HEADER = String.raw` +[|>]\S*`;
+const REST = String.raw`(?: +#.*| *)$`;
+const OPEN_KEY = new RegExp(`^(${MARKERS})${KEY}:${PROPERTIES}(?:${TEXT_HEADER})?${REST}`);
+const TEXT_ITEM = new RegExp(`^(${MARKERS})-${PROPERTIES}${TEXT_HEADER}${REST}`);
 
 /// Indents a line begun where `isYaml` says the text is YAML: one under a key that has no value yet,
 /// as whatever goes there is, and one within a text of several lines, such as a prompt, as the line
@@ -28,8 +35,8 @@ export function yamlIndentation(isYaml: (state: EditorState, pos: number) => boo
             const indent = before.search(/[^ ]/);
             return indent === -1 ? undefined : indent;
         }
-        const key = OPEN_KEY.exec(before);
-        return key === null ? undefined : key[1].length + unit;
+        const open = OPEN_KEY.exec(before) ?? TEXT_ITEM.exec(before);
+        return open === null ? undefined : open[1].length + unit;
     });
 }
 
