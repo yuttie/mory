@@ -756,6 +756,46 @@ describe('setStatus', () => {
     });
 });
 
+// Only the listing failed to follow. Taken for a failed change, it told the reader of the board that
+// the task was not moved, or of the plan that it was not completed.
+describe('a listing that cannot be refreshed after a change', () => {
+    type TasksStore = Awaited<ReturnType<typeof storeWith>>['store'];
+    const path = `.tasks/${uuid(3)}.md`;
+
+    it.each([
+        ['status', (store: TasksStore) => store.setStatus(path, { kind: 'in_progress' }, '"drawn"')],
+        ['estimate', (store: TasksStore) => store.setEstimate(path, '2h', '"drawn"')],
+    ])('leaves the change of the %s said to be made', async (_what, change) => {
+        const { store, SavedUnlisted } = await storeWith(sample);
+        apiMocks.getEntries.mockRejectedValue(new Error('offline'));
+
+        const changing = change(store);
+
+        await expect(changing).rejects.toBeInstanceOf(SavedUnlisted);
+        await expect(changing).rejects.toThrow('the task list could not be refreshed: offline');
+        expect(apiMocks.changeTask).toHaveBeenCalledTimes(1);
+    });
+
+    // Made in the listing here as moried answers, so there is nothing it does not show.
+    it('leaves a deletion like any other', async () => {
+        const { store } = await storeWith(sample);
+        apiMocks.getEntries.mockRejectedValue(new Error('offline'));
+
+        await expect(store.remove(path)).resolves.toBe(true);
+
+        expect(store.node(uuid(3))).toBeUndefined();
+    });
+
+    it('leaves a move like any other', async () => {
+        const { store } = await storeWith(sample);
+        apiMocks.getEntries.mockRejectedValue(new Error('offline'));
+
+        await store.move(uuid(3), uuid(4));
+
+        expect(store.parentOf(uuid(3))).toBe(uuid(4));
+    });
+});
+
 describe('setEstimate', () => {
     it('asks moried for the estimate alone, of the version the view drew, and waits for the listing', async () => {
         const { store, repo } = await storeWith(sample);

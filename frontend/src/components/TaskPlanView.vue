@@ -961,7 +961,8 @@ async function run(operation: () => Promise<void>, uuid?: string | null, tell = 
         await operation();
     }
     catch (failure) {
-        tell(failure instanceof Error ? failure.message : String(failure), undefined, about);
+        // Written all the same, though the view goes on showing the task as it was.
+        tell(failure instanceof SavedUnlisted ? `The change was made, but ${failure.message}` : failure instanceof Error ? failure.message : String(failure), undefined, about);
     }
     finally {
         busy.value = false;

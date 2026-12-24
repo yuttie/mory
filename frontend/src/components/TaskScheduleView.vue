@@ -272,7 +272,7 @@ import draggable from 'vuedraggable';
 import type { TaskNode } from '@/task-forest';
 import { makeDefaultStatus } from '@/task';
 import type { PlanEntry } from '@/plans';
-import { useTasksStore } from '@/stores/tasks';
+import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { usePlansStore } from '@/stores/plans';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { statusGround } from '@/status-color';
@@ -344,7 +344,8 @@ async function run(operation: () => Promise<void>, uuid?: string | null, tell = 
         await operation();
     }
     catch (failure) {
-        tell(String(failure), undefined, about);
+        // Written all the same, though the view goes on showing the task as it was.
+        tell(failure instanceof SavedUnlisted ? `The change was made, but ${failure.message}` : String(failure), undefined, about);
     }
     finally {
         busy.value = false;
