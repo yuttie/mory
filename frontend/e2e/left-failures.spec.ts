@@ -425,30 +425,48 @@ test('gives the prompt of an AI action that was not saved as it ran', async ({ c
     await expectToCopy(page, notice(page, 'Failed to save the AI Action "In a word"'), 'Say it in a word');
 });
 
-// Each notice is the last there is of a text, so none goes unseen with the one before it.
-test('lets go of one notice at a time, however often its button is pressed', async ({ context, page }) => {
-    const other = uuid(2);
-    await mockBackend(context, { ...NOTES, [`.tasks/${other}.md`]: NOTES[`.tasks/${TASK}.md`] });
-    await keepCopied(page);
-    const { answer } = await refuse(page, 'POST', 'v2/task-changes');
-    await page.goto('/tasks-next/_/descendants/status');
-    // Of one title, so told in the same words.
-    for (const [task, estimate] of [[TASK, '1h'], [other, '2h']]) {
-        await push(page, `/tasks-next/_/descendants/status?task=${task}`);
-        await expect(editor(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Write the report');
-        await editor(page).getByRole('textbox', { name: 'Estimate' }).fill(estimate);
-        const asked = page.waitForRequest((request) => request.url() === `${API_URL}v2/task-changes`);
-        await editor(page).getByRole('button', { name: 'Save', exact: true }).click();
-        await asked;
-        await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-        await expect(editor(page)).toBeHidden();
-    }
-    answer();
-    const told = notice(page, 'Could not save "Write the report": No room for it.');
-    const body = page.locator('body');
-    await told.getByRole('button', { name: 'Copy' }).dblclick();
-    await expect(body).toHaveAttribute('data-copied', /estimate: 1h/);
-    await told.getByRole('button', { name: 'Copy' }).click();
-    await expect(body).toHaveAttribute('data-copied', /estimate: 2h/);
-    await expect(told).toHaveCount(0);
-});
+// Each notice is the last there is of a text, so none goes unseen with the one before it, which it
+// takes the place of between the clicks of a double click.
+for (const name of ['Copy', 'Close']) {
+    test(`lets go of one notice at a time by a double click on ${name}`, async ({ context, page }) => {
+        const other = uuid(2);
+        await mockBackend(context, { ...NOTES, [`.tasks/${other}.md`]: NOTES[`.tasks/${TASK}.md`] });
+        await keepCopied(page);
+        const { answer } = await refuse(page, 'POST', 'v2/task-changes');
+        await page.goto('/tasks-next/_/descendants/status');
+        // Of one title, so told in the same words.
+        for (const [task, estimate] of [[TASK, '1h'], [other, '2h']]) {
+            await push(page, `/tasks-next/_/descendants/status?task=${task}`);
+            await expect(editor(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Write the report');
+            await editor(page).getByRole('textbox', { name: 'Estimate' }).fill(estimate);
+            const asked = page.waitForRequest((request) => request.url() === `${API_URL}v2/task-changes`);
+            await editor(page).getByRole('button', { name: 'Save', exact: true }).click();
+            await asked;
+            await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+            await expect(editor(page)).toBeHidden();
+        }
+        let refusals = 0;
+        page.on('response', (response) => {
+            refusals += response.url() === `${API_URL}v2/task-changes` ? 1 : 0;
+        });
+        answer();
+        // Both are to be told of, in whichever order they were answered.
+        await expect.poll(() => refusals).toBe(2);
+        const told = notice(page, 'Could not save "Write the report": No room for it.');
+        const button = told.getByRole('button', { name, exact: true });
+        await button.click({ trial: true });
+        const { x, y, width, height } = (await button.boundingBox())!;
+        await page.mouse.click(x + width / 2, y + height / 2);
+        await page.waitForTimeout(150);
+        // `click` with a count of two would send both of them.
+        await page.mouse.down({ clickCount: 2 });
+        await page.mouse.up({ clickCount: 2 });
+        await page.waitForTimeout(150);
+        const copied = async () => /estimate: (\dh)/.exec(await page.locator('body').getAttribute('data-copied') ?? '')?.[1];
+        const first = await copied();
+        await told.getByRole('button', { name: 'Copy' }).click();
+        await expect(told).toHaveCount(0);
+        const second = await copied();
+        expect([first, second].sort()).toEqual(name === 'Copy' ? ['1h', '2h'] : [expect.stringMatching(/^[12]h$/), undefined]);
+    });
+}
