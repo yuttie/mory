@@ -100,8 +100,8 @@ export function frontmatterMarks(noteOf: () => FrontmatterNote | undefined): Ext
         markedLines,
         withinPanes,
         EditorView.baseTheme({
-            '.cm-lineNumbers .cm-line-with-error': { color: '#d32f2f', fontWeight: 'bold' },
-            '.cm-lineNumbers .cm-line-with-warning': { color: '#b26a00', fontWeight: 'bold' },
+            '.cm-lineNumbers .cm-line-with-error': { color: '#c62828', fontWeight: 'bold' },
+            '.cm-lineNumbers .cm-line-with-warning': { color: '#9a5b00', fontWeight: 'bold' },
             '&dark .cm-lineNumbers .cm-line-with-error': { color: '#ff8a80' },
             '&dark .cm-lineNumbers .cm-line-with-warning': { color: '#ffb74d' },
         }),
