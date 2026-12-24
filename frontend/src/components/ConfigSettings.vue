@@ -256,6 +256,7 @@ import CalendarsSettings from '@/components/CalendarsSettings.vue';
 import StoredInBrowser from '@/components/StoredInBrowser.vue';
 import TaskAssessmentSettings from '@/components/TaskAssessmentSettings.vue';
 import TasksSettings from '@/components/TasksSettings.vue';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { useFilesStore } from '@/stores/files';
 import {
     DEFAULT_CONFIG_PATH,
@@ -300,6 +301,9 @@ const selectedTab = ref('general');
 // none can start a second commit while the first is under way.
 const defaultConfigBusy = ref<'load' | 'save' | null>(null);
 const defaultConfigError = ref('');
+const { tellFailure } = useFailureNotice((message) => {
+    defaultConfigError.value = message;
+});
 const editorThemes = ref([
     { name: 'Default (Light)',         value: 'default'                 },
     { name: 'One Dark',                value: 'one-dark'                },
@@ -634,7 +638,7 @@ async function saveAsDefault() {
         await files.write(DEFAULT_CONFIG_PATH, YAML.stringify(config));
     }
     catch (err) {
-        defaultConfigError.value = `Could not save ${DEFAULT_CONFIG_PATH}: ${err}`;
+        tellFailure(`Could not save ${DEFAULT_CONFIG_PATH}: ${err}`);
     }
     finally {
         defaultConfigBusy.value = null;

@@ -545,8 +545,8 @@ async function runAdHocAiAction(prompt: string, preset: { id: string, name: stri
             ]);
         }
         catch (err) {
-            error.value = true;
-            errorText.value = `Failed to save the AI Action: ${err}`;
+            // Its dialog closed as it was asked for, so the prompt is nowhere else.
+            appStore.lateAnswers.push({ message: `Failed to save the AI Action "${preset.name}": ${err}`, content: prompt });
         }
     }
     await executeAiAction({ name: preset?.name, prompt: prompt }, selection);
