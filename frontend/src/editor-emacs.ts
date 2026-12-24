@@ -4,7 +4,7 @@ import { EmacsHandler, emacs } from '@replit/codemirror-emacs';
 // `S-C--` is Ctrl+_.
 const SHIFTED: Record<string, string> = { '<': ',', '>': '.', '?': '/', '_': '-', '%': '5' };
 
-function typedKey({ key, keyCode }: KeyboardEvent): string {
+function typedKey({ key, code, keyCode, altKey }: KeyboardEvent): string {
     if (key === ' ') {
         return 'Space';
     }
@@ -15,7 +15,11 @@ function typedKey({ key, keyCode }: KeyboardEvent): string {
     // A letter of another script, or what Option makes of one on a Mac. The browser still gives the
     // Latin letter or the digit the key is taken for in a shortcut.
     const taken = String.fromCharCode(keyCode);
-    return /^[A-Z0-9]$/.test(taken) ? taken : key;
+    if (/^[A-Z0-9]$/.test(taken)) {
+        return taken;
+    }
+    // Of a symbol, as the one Option+/ types, only its place is left to go by.
+    return altKey ? code : key;
 }
 
 // The package goes by where a key is on the keyboard, which is what it types on a US layout alone:
