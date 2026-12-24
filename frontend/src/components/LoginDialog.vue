@@ -167,3 +167,11 @@ function isUnderLogin(element: Element): boolean {
     }
 }
 </style>
+
+<!-- Not scoped: what a view tells of meanwhile is drawn over the login, or it would be gone unread by
+     the time the reader has logged in. -->
+<style lang="scss">
+.v-overlay-container:has(.login-dialog) .v-snackbar {
+    z-index: 9020 !important;
+}
+</style>
