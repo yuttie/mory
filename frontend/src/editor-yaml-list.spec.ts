@@ -48,6 +48,7 @@ describe('continueYamlList', () => {
         ['under a key beside a marker', 'instances:\n  - alarms:\n      - -10m\n      - |', 'instances:\n  - alarms:\n      - -10m\n    |'],
         ['after a comment further left', 'events:\n  A:\n    alarms:\n# none\n      - |', 'events:\n  A:\n    alarms:\n# none\n    |'],
         ['of a text in lines', 'note: >-\n  Bring\n  - this\n  - |', 'note: >-\n  Bring\n  - this\n  |'],
+        ['with an item after it', 'tags:\n  - work\n  - |\n  - home', 'tags:\n  - work\n|\n  - home'],
     ])('ends the list from an item with nothing in it, %s', (_what, yaml, expected) => {
         expect(enter(inNote(yaml))).toBe(inNote(expected));
     });
@@ -58,6 +59,11 @@ describe('continueYamlList', () => {
         ['a line that is no item', inNote('tags: [work]|')],
         ['the marker itself', inNote('tags:\n  |- work')],
         ['a text in quotes', inNote('tags:\n  - "wo|rk"')],
+        ['an item with a text in lines', inNote('a:\n  - >-|')],
+        ['an item with a text in lines, and the text', inNote('a:\n  - >-|\n    Bring this')],
+        ['a marker with its keys below', inNote('instances:\n  -|\n    start: 2026-12-23')],
+        ['a marker with a comment, and its keys below', inNote('instances:\n  - # first|\n    start: 2026-12-23')],
+        ['a marker with its keys further below', inNote('instances:\n  - |\n\n# first\n    start: 2026-12-23\n  - start: 2026-12-24')],
         ['what is in brackets', inNote('a:\n  - [b,| c]')],
         ['the text of the note', '---\ntags: [work]\n---\n\n- one|\n'],
         ['a note without frontmatter', '- one|\n'],
