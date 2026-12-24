@@ -77,6 +77,46 @@ test('marks a mistake in the frontmatter where it is, and says it beside the not
     await expect(page.locator('.problems')).toHaveCount(0);
 });
 
+// How far apart the colours of a text and of what is behind it are, as WCAG measures it.
+function contrast(text: Locator): Promise<number> {
+    return text.evaluate((element) => {
+        const parts = (color: string) => (color.match(/[\d.]+/g) ?? []).map(Number);
+        let behind: Element | null = element;
+        while (behind !== null && parts(getComputedStyle(behind).backgroundColor)[3] === 0) {
+            behind = behind.parentElement;
+        }
+        const luminance = (color: string) => {
+            const [red, green, blue] = parts(color).map((part) => part / 255).map((part) => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        };
+        const [darker, lighter] = [getComputedStyle(element).color, behind === null ? 'rgb(255, 255, 255)' : getComputedStyle(behind).backgroundColor]
+            .map(luminance)
+            .sort((a, b) => a - b);
+        return (lighter + 0.05) / (darker + 0.05);
+    });
+}
+
+for (const theme of ['default', 'one-dark']) {
+    test(`numbers a line with a mistake in a colour that can be read in the ${theme} theme`, async ({ context, page }) => {
+        await context.addInitScript((value) => localStorage.setItem('editor-theme', JSON.stringify(value)), theme);
+        await mockBackend(context, { 'weekly.md': NOTE, '.mory/calendars.yaml': CALENDARS }, { zone: 'Asia/Tokyo' });
+        await openEditor(page, 'weekly.md');
+        const numbers = [page.locator('.cm-lineNumbers .cm-line-with-warning'), page.locator('.cm-lineNumbers .cm-line-with-error')];
+        // On the gutter, and where the cursor is, whose line has a background of its own.
+        for (const [cursorAt, active] of [[0, []], [5, [0]], [6, [1]]] as const) {
+            await clickLine(page, cursorAt);
+            for (const [i, number] of numbers.entries()) {
+                await expect(number).toHaveClass((active as readonly number[]).includes(i) ? /cm-activeLineGutter/ : /^(?!.*cm-activeLineGutter)/);
+                expect(await contrast(number)).toBeGreaterThanOrEqual(4.5);
+            }
+        }
+        const metadata = await openMetadata(page);
+        for (const severity of ['warning', 'error']) {
+            expect(await contrast(metadata.locator(`.problems .${severity}`))).toBeGreaterThanOrEqual(4.5);
+        }
+    });
+}
+
 test('marks nothing in a file that is no note', async ({ context, page }) => {
     await mockBackend(context, { 'settings.yaml': '---\ntag: a\nevents: 5\n---\nmore: 1\n' });
     await page.goto('/note/settings.yaml');

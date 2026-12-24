@@ -1723,11 +1723,11 @@ watch(notePath, async (newPath, oldPath) => {
     }
 
     .error {
-        color: #d32f2f;
+        color: #c62828;
     }
 
     .warning {
-        color: #b26a00;
+        color: #9a5b00;
     }
 }
 
