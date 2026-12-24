@@ -544,7 +544,9 @@
             v-on:after-leave="focusConfigActivator"
         />
         <FileSearchDialog v-if="appStore.hasToken" />
-        <!-- One at a time, each until its reader has taken it or let it go. -->
+        <!-- One at a time, each until its reader has taken it or let it go. The next takes its place
+             at once, so the second click of a double click lands on that one, which nobody has read
+             yet, and does nothing. -->
         <v-snackbar
             v-for="answer in appStore.hasToken ? appStore.lateAnswers.slice(0, 1) : []"
             v-bind:key="answer.id"
@@ -556,13 +558,13 @@
                 <v-btn
                     v-if="answer.content"
                     variant="text"
-                    v-on:click="copyLateAnswer(answer.id, answer.content)"
+                    v-on:click="$event.detail > 1 || copyLateAnswer(answer.id, answer.content)"
                 >
                     Copy
                 </v-btn>
                 <v-btn
                     variant="text"
-                    v-on:click="appStore.letGoOfLateAnswer(answer.id)"
+                    v-on:click="$event.detail > 1 || appStore.letGoOfLateAnswer(answer.id)"
                 >
                     Close
                 </v-btn>
