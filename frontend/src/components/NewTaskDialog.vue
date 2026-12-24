@@ -309,7 +309,10 @@ async function onSave(task: Task, close: boolean): Promise<void> {
         await editorRef.value?.saved(task, written);
     }
     catch (e) {
-        tellFailure(`${making ? 'Created' : 'Saved'} "${task.title}", but could not read it again: ${e instanceof Error ? e.message : String(e)}`);
+        // Written as asked, and read again only for the editor, which is gone with the view left.
+        if (!isLeft()) {
+            tellFailure(`${making ? 'Created' : 'Saved'} "${task.title}", but could not read it again: ${e instanceof Error ? e.message : String(e)}`);
+        }
     }
     finally {
         saving.delete(task.uuid);

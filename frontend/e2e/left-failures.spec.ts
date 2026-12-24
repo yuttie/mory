@@ -140,6 +140,34 @@ test('gives what a new task held where it is refused once its dialog was closed'
     );
 });
 
+// Only for what was asked: the note read again is for an editor to go on from, and there is none.
+test('tells nothing of a task made that could not be read again once the view was left', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/tasks-next/_/descendants/status');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await editor(page).getByRole('textbox', { name: 'Title', exact: true }).fill('Book the room');
+    let answer = (): void => {};
+    const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+    });
+    await page.route(`${API_URL}v2/files/.tasks/**`, async (route) => {
+        await answered;
+        await route.fulfill({ status: 500, body: '' });
+    });
+    const asked = page.waitForRequest((request) => request.url().startsWith(`${API_URL}v2/files/.tasks/`));
+    await editor(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await asked;
+    expect(repository.taskCreations).toHaveLength(1);
+    await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(editor(page)).toBeHidden();
+    await leave(page);
+    const failed = page.waitForResponse((response) => response.url().startsWith(`${API_URL}v2/files/.tasks/`));
+    answer();
+    await failed;
+    await page.waitForTimeout(300);
+    await expect(page.locator('.v-snackbar')).toHaveCount(0);
+});
+
 for (const [mode, view] of [['plan', 'Plan'], ['schedule', 'Schedule']]) {
     test(`says of the ${mode} left that a change was refused`, async ({ context, page }) => {
         await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
