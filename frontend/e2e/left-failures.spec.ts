@@ -58,6 +58,8 @@ async function keepCopied(page: Page): Promise<void> {
         Object.defineProperty(navigator, 'clipboard', {
             value: {
                 writeText: async (text: string) => {
+                    // As a browser takes a moment to.
+                    await new Promise((resolve) => setTimeout(resolve, 50));
                     document.body.dataset.copied = text;
                 },
             },
@@ -296,4 +298,32 @@ test('gives the prompt of an AI action that was not saved as it ran', async ({ c
     await asked;
     answer();
     await expectToCopy(page, notice(page, 'Failed to save the AI Action "In a word"'), 'Say it in a word');
+});
+
+// Each notice is the last there is of a text, so none goes unseen with the one before it.
+test('lets go of one notice at a time, however often its button is pressed', async ({ context, page }) => {
+    const other = uuid(2);
+    await mockBackend(context, { ...NOTES, [`.tasks/${other}.md`]: NOTES[`.tasks/${TASK}.md`] });
+    await keepCopied(page);
+    const { answer } = await refuse(page, 'POST', 'v2/task-changes');
+    await page.goto('/tasks-next/_/descendants/status');
+    // Of one title, so told in the same words.
+    for (const [task, estimate] of [[TASK, '1h'], [other, '2h']]) {
+        await push(page, `/tasks-next/_/descendants/status?task=${task}`);
+        await expect(editor(page).getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Write the report');
+        await editor(page).getByRole('textbox', { name: 'Estimate' }).fill(estimate);
+        const asked = page.waitForRequest((request) => request.url() === `${API_URL}v2/task-changes`);
+        await editor(page).getByRole('button', { name: 'Save', exact: true }).click();
+        await asked;
+        await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(editor(page)).toBeHidden();
+    }
+    answer();
+    const told = notice(page, 'Could not save "Write the report": No room for it.');
+    const body = page.locator('body');
+    await told.getByRole('button', { name: 'Copy' }).dblclick();
+    await expect(body).toHaveAttribute('data-copied', /estimate: 1h/);
+    await told.getByRole('button', { name: 'Copy' }).click();
+    await expect(body).toHaveAttribute('data-copied', /estimate: 2h/);
+    await expect(told).toHaveCount(0);
 });

@@ -510,10 +510,7 @@ async function executeAiAction(
         const place = placeOf(selection);
         if (place === null) {
             // Kept for its reader, who would otherwise find nothing of what they asked for.
-            appStore.lateAnswers.push({
-                message: `"${name}" finished after its text was left or changed, so its result was not put in.`,
-                content: result,
-            });
+            appStore.tellLate(`"${name}" finished after its text was left or changed, so its result was not put in.`, result);
             return;
         }
         // An empty range is an insertion at the cursor, so this covers both
@@ -522,7 +519,7 @@ async function executeAiAction(
     }
     catch (err) {
         if (placeOf(selection) === null) {
-            appStore.lateAnswers.push({ message: `"${name}" failed after its text was left or changed: ${err}` });
+            appStore.tellLate(`"${name}" failed after its text was left or changed: ${err}`);
             return;
         }
         error.value = true;
@@ -546,7 +543,7 @@ async function runAdHocAiAction(prompt: string, preset: { id: string, name: stri
         }
         catch (err) {
             // Its dialog closed as it was asked for, so the prompt is nowhere else.
-            appStore.lateAnswers.push({ message: `Failed to save the AI Action "${preset.name}": ${err}`, content: prompt });
+            appStore.tellLate(`Failed to save the AI Action "${preset.name}": ${err}`, prompt);
         }
     }
     await executeAiAction({ name: preset?.name, prompt: prompt }, selection);

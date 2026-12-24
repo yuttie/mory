@@ -19,7 +19,7 @@ export function useFailureNotice(show: (message: string) => void) {
     return {
         tellFailure(message: string, lost?: string): void {
             if (left || lost !== undefined) {
-                appStore.lateAnswers.push({ message, content: lost });
+                appStore.tellLate(message, lost);
             }
             else {
                 show(message);

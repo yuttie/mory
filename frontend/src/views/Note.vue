@@ -1464,7 +1464,7 @@ function tellOfNoteLeft(path: string, asked: 'saved' | 'renamed' | 'moved', fail
     const why = status === 401 ? 'the session had expired.'
         : status === 412 ? 'it was changed elsewhere since it was read.'
             : refusalOf(failure) ?? String(failure);
-    appStore.lateAnswers.push({ message: `"${path}", left meanwhile, was not ${asked}: ${why}`, content });
+    appStore.tellLate(`"${path}", left meanwhile, was not ${asked}: ${why}`, content);
 }
 
 function onNewNameKeydown(e: KeyboardEvent) {
