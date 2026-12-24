@@ -43,7 +43,9 @@
                         v-bind:key="textId"
                         v-bind:value="modelValue"
                         v-bind:readonly="aiActionRunning"
-                        v-on:input="onEditorChange($event.target.value)"
+                        v-on:input="onEditorChange($event.target.value); reportCursor()"
+                        v-on:click="reportCursor"
+                        v-on:keyup="reportCursor"
                         class="editor simple-editor"
                         ref="simpleEditor"
                     ></textarea>
@@ -58,8 +60,10 @@
                     v-bind:mode="language"
                     v-bind:readonly="aiActionRunning"
                     v-bind:line-wrapping="lineWrapping"
+                    v-bind:frontmatter="frontmatter"
                     v-on:change="onEditorChange"
                     v-on:scroll="onEditorScroll"
+                    v-on:cursor="emit('cursor', $event)"
                     ref="richEditor"
                 ></Editor>
             </div>
@@ -120,6 +124,8 @@ import { useNoteLinks } from '@/composables/noteLinks';
 import { fillPrompt, hasInputPlaceholder, loadAiActions, updateAiActions } from '@/ai-actions';
 import type { AiAction } from '@/ai-actions';
 import { useConfigValue } from '@/config';
+import type { Insertion } from '@/frontmatter-insertion';
+import type { FrontmatterNote } from '@/frontmatter-note';
 import { CliPrettify } from 'markdown-table-prettify';
 import { chunkMarkdownByHeadings } from '@/markdown-utils';
 import { buildScrollMap, lineAtOffset, offsetAtLine, type ScrollAnchor } from '@/scroll-map';
@@ -141,10 +147,13 @@ const props = withDefaults(defineProps<{
     editorVisible: boolean;
     viewerVisible: boolean;
     lockScroll?: boolean;
+    // For a text that is a whole note, what helping to write its frontmatter takes.
+    frontmatter?: FrontmatterNote;
 }>(), {
     textId: undefined,
     beingReplaced: false,
     path: undefined,
+    frontmatter: undefined,
     language: 'markdown',
     lockScroll: false,
 });
@@ -156,6 +165,8 @@ const emit = defineEmits<{
     // HTML rendered so far.
     (e: 'rendered', value: { metadata: unknown, parseError: unknown, content: string }): void;
     (e: 'viewer-scroll'): void;
+    // Where the cursor of the editor is, as an offset in the text.
+    (e: 'cursor', offset: number): void;
 }>();
 
 // Composables
@@ -212,6 +223,7 @@ let latestRender: Promise<void> = Promise.resolve();
 // the change is typing, whose render is already scheduled; any other value is the owner replacing
 // the text, such as loading a note, which is shown at once.
 let lastEmittedValue: string | null = null;
+let examplesAsked = 0;
 
 // Resolver of the promise `askForInput()` is waiting on, held while the input
 // dialog is open.
@@ -442,6 +454,60 @@ function replaceEditorRange(from: number, to: number, newText: string) {
         const editorComponent = editor.value as InstanceType<typeof Editor>;
         editorComponent.replaceRange(from, to, newText);
     }
+}
+
+// The cursor of the editor in use. The rich one tells of each move of its own itself.
+function reportCursor() {
+    const cursor = useSimpleEditor.value ? simpleEditor.value?.selectionStart : richEditor.value?.getSelectionRange().to;
+    if (cursor !== undefined) {
+        emit('cursor', cursor);
+    }
+}
+
+// An AI Action replaces the range it was given, which anything put in meanwhile would move.
+function refuseWhileLocked(): boolean {
+    if (aiActionRunning.value) {
+        error.value = true;
+        errorText.value = 'The text is locked until the AI Action is done';
+    }
+    return aiActionRunning.value;
+}
+
+// Put an example in the text, and select what of it is there to be typed over.
+async function insertExample({ at, insert, select }: Insertion) {
+    if (refuseWhileLocked()) {
+        return;
+    }
+    if (simpleEditor.value) {
+        const { value } = simpleEditor.value;
+        onEditorChange(value.slice(0, at) + insert + value.slice(at));
+        await nextTick();
+        // New text leaves the cursor at its end, and focusing scrolls to where the cursor is, though in
+        // Chromium not to a selection.
+        simpleEditor.value.setSelectionRange(select.from, select.from);
+        simpleEditor.value.focus();
+        simpleEditor.value.setSelectionRange(select.from, select.to);
+        reportCursor();
+        return;
+    }
+    // Focused before the editor may be there, so that a reader who goes elsewhere until it is made
+    // is left there.
+    richEditor.value?.focus();
+    const { modelValue: text, textId } = props;
+    examplesAsked += 1;
+    const asked = examplesAsked;
+    await richEditor.value?.whenMade();
+    // Another note's text by now, whatever it says, or a newer one, which the place was not found in; or
+    // asked for again by a reader who saw nothing come of it, who wants one.
+    if (props.textId !== textId || props.modelValue !== text || asked !== examplesAsked) {
+        return;
+    }
+    // Or given to an action, which can be run on a text whose editor is not there yet.
+    if (refuseWhileLocked()) {
+        return;
+    }
+    richEditor.value?.replaceRange(at, at, insert, select);
+    await richEditor.value?.typeOverSelection();
 }
 
 async function reloadAiActions() {
@@ -1008,6 +1074,7 @@ watch(useSimpleEditor, async (simple) => {
         await nextTick();
         richEditor.value?.resize();
     }
+    void nextTick(reportCursor);
 });
 
 watch(() => props.textId, async () => {
@@ -1034,6 +1101,8 @@ watch([() => props.modelValue, () => props.textId], ([value, textId], [, previou
         void keepSelection(simpleEditor.value);
     }
     updateRendered();
+    // A textarea moves its cursor to the end of a text put in it, and tells nobody.
+    void nextTick(reportCursor);
 });
 
 // A link is read from the note's directory, so a chunk the text keeps no longer reads as it did.
@@ -1048,6 +1117,7 @@ watch(() => props.viewerVisible, async (newValue: boolean, oldValue: boolean) =>
 defineExpose({
     focus,
     blur,
+    insertExample,
     whenRendered,
     jumpTo,
     sectionIsVisible,
