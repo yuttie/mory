@@ -9,6 +9,7 @@ vi.mock('@/stores/files', async () => {
     return { useFilesStore: () => reactive(files) };
 });
 import { usePlansStore } from '@/stores/plans';
+import { SavedUnlisted } from '@/stores/tasks';
 import type { MonthPlan } from '@/plans';
 const A = '3f6a9c20-5d17-4e88-a2b4-70c91e5d8f13';
 const B = '8c1d52e4-6b0f-4a37-9d28-1e5f7a90c3b6';
@@ -204,6 +205,15 @@ describe('monthly plan store', () => {
         await store.planTask('2026-10-05', A);
         expect(store.plannedDays(A)).toEqual(['2026-10-05']);
         await expect(store.loadMonths(['../../bad'])).rejects.toThrow();
+    });
+    // Taken for a refusal, the change would be asked for again.
+    it('says a change was made that the plan could not be read again after', async () => {
+        const store = usePlansStore();
+        answered({ '2026-10': { '2026-10-05': [{ task: A }] } });
+        files.readVersion.mockRejectedValue(new Error('Network Error'));
+        const planning = store.planTask('2026-10-05', A);
+        await expect(planning).rejects.toBeInstanceOf(SavedUnlisted);
+        await expect(planning).rejects.toThrow('the day plans could not be refreshed: 2026-10: Network Error');
     });
     it('reads every other month when one does not read, and refuses only that one', async () => {
         repository.set('.mory/plans/2026-07.yaml', { content: '2026-07-05: invalid', etag: 'bad' });

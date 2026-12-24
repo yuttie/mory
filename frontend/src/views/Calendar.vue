@@ -340,6 +340,7 @@ import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useFailureNotice } from '@/composables/failureNotice';
 import { useLocalStorage } from '@/composables/localStorage';
 import { useNoteLinks } from '@/composables/noteLinks';
+import axios from 'axios';
 import Color from 'color';
 import { parseEventColor } from '@/event-color';
 import dayjs from 'dayjs';
@@ -660,13 +661,22 @@ async function convertSelected() {
     try {
         // A series whose rule mory cannot express converts as the single occurrence in front of
         // the user, which `buildOccurrenceNote` records in the note itself.
-        const note = canConvertSeries(series)
+        const whole = canConvertSeries(series);
+        const note = whole
             ? buildSeriesNote(occurrence, series)
             : buildOccurrenceNote(occurrence, series);
-        // A new note, under a name made for it: written only where there is none, with the
-        // `created_at` moried gives it.
-        await files.writeNote(note.path, note.content, 'absent');
-        await settle(note.path);
+        const converted = JSON.stringify([occurrence.calendar, occurrence.uid, ...(whole ? [] : [occurrence.recurrence_id])]);
+        const path = calendars.conversions.get(converted) ?? note.path;
+        calendars.conversions.set(converted, path);
+        await makeNote(path, note.content);
+        try {
+            if (await settle(path)) {
+                calendars.conversions.delete(converted);
+            }
+        }
+        catch (err) {
+            tellFailure(`Converted "${event.name}" to a note, but the calendar could not be refreshed: ${err instanceof Error ? err.message : String(err)}`);
+        }
 
         // `selectedEvent` holds the imported object by reference, so rebuilding `events` leaves
         // the popup showing an event that is no longer drawn -- with its Convert button still on
@@ -682,18 +692,32 @@ async function convertSelected() {
     }
 }
 
-/// Wait until the listing actually shows the note that was just written.
+// A new note, under a name made for it: written only where there is none, with the `created_at`
+// moried gives it. One there already is this one, made by a try before that was not heard to land.
+async function makeNote(path: string, content: string): Promise<void> {
+    try {
+        await files.writeNote(path, content, 'absent');
+    }
+    catch (err) {
+        if (!axios.isAxiosError(err) || err.response?.status !== 412) {
+            throw err;
+        }
+    }
+}
+
+/// Wait until the listing actually shows the note that was just written, and say whether it does.
 ///
 /// A single refresh can come back without it -- the same race `useEntrySubset` documents, and the
 /// reason a newly created task used to go missing from the tree.
-async function settle(path: string) {
+async function settle(path: string): Promise<boolean> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
         const entries = await files.refresh();
         if (entries.some((entry) => entry.path === path)) {
-            return;
+            return true;
         }
         await new Promise((resolve) => setTimeout(resolve, LAGGING_RETRY_MS));
     }
+    return false;
 }
 
 function toggleCalendar(id: string) {

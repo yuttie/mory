@@ -1427,7 +1427,10 @@ async function onTaskStatusChange(task: TaskNode, status: Status) {
         await store.setStatus(task.path, status, task.version);
     }
     catch (e) {
-        tellFailure(`Could not move "${task.title}" to ${STATUS_LABEL[status.kind]}: ${e instanceof Error ? e.message : String(e)}`);
+        // Written all the same, though the board goes on drawing the task where it was.
+        tellFailure(e instanceof SavedUnlisted
+            ? `Moved "${task.title}" to ${STATUS_LABEL[status.kind]}, but ${e.message}`
+            : `Could not move "${task.title}" to ${STATUS_LABEL[status.kind]}: ${e instanceof Error ? e.message : String(e)}`);
     }
     finally {
         droppedStatuses.delete(task.uuid);
