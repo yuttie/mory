@@ -197,3 +197,19 @@ test('leaves the note moved to as it was read when the one left is saved meanwhi
     expect(repository.writes[1].content).toContain('Theirs.');
     await expect(page.getByRole('dialog')).toHaveCount(0);
 });
+
+// As typed and saved here, changed elsewhere, and changed back.
+test('shows a note read again that reads as it was last typed', async ({ context, page }) => {
+    await context.addInitScript(() => localStorage.setItem('use-simple-editor', 'true'));
+    const repository = await mockBackend(context, { [PATH]: '# Note\n' });
+    await open(page);
+    await page.locator('textarea.simple-editor').fill('# Note\n\nMine.\n');
+    await page.getByTitle('Save').click();
+    await expect.poll(() => repository.writes).toHaveLength(1);
+    for (const line of ['Theirs.', 'Mine.']) {
+        await elsewhere(page, `# Note\n\n${line}\n`);
+        await page.getByTitle('Reload').click();
+        await expect(page.locator('textarea.simple-editor')).toHaveValue(`# Note\n\n${line}\n`);
+        await expect(page.getByRole('paragraph').filter({ hasText: line })).toBeVisible();
+    }
+});
