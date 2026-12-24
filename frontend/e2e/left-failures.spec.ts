@@ -22,7 +22,7 @@ async function push(page: Page, path: string): Promise<void> {
 }
 
 // Has `method` of `path` refused, once told to answer.
-async function refuse(page: Page, method: string, path: string): Promise<{ asked: Promise<unknown>; answer: () => void }> {
+async function refuse(page: Page, method: string, path: string, status = 409): Promise<{ asked: Promise<unknown>; answer: () => void }> {
     let answer = (): void => {};
     const answered = new Promise<void>((resolve) => {
         answer = resolve;
@@ -33,7 +33,7 @@ async function refuse(page: Page, method: string, path: string): Promise<{ asked
             return;
         }
         await answered;
-        await route.fulfill({ status: 409, body: 'No room for it.', contentType: 'text/plain' });
+        await route.fulfill({ status, body: 'No room for it.', contentType: 'text/plain' });
     });
     const asked = page.waitForRequest((request) => request.method() === method && request.url() === `${API_URL}${path}`);
     return { asked, answer };
@@ -179,6 +179,62 @@ for (const [mode, view] of [['plan', 'Plan'], ['schedule', 'Schedule']]) {
         await leave(page);
         answer();
         await expect(notice(page, `From the ${view} view, left meanwhile: `)).toContainText('No room for it.');
+    });
+}
+
+// What is said of a task in a view that shows it calls it no more than "this task", or "its status".
+const PLANNED: { of: string; mode: string; view: string; change: (page: Page) => Promise<void>; refused: [path: string, status: number]; told: string }[] = [
+    {
+        of: 'the plan left which task was not completed',
+        mode: 'plan',
+        view: 'Plan',
+        change: async (page) => {
+            await page.locator('.plan-entry').click();
+            await page.getByText('Complete task').click();
+        },
+        refused: ['v2/task-changes', 412],
+        told: 'Its status was changed elsewhere since this was drawn',
+    },
+    {
+        of: 'the plan left whose estimate was not changed',
+        mode: 'plan',
+        view: 'Plan',
+        change: async (page) => {
+            await page.locator('.plan-entry').click();
+            await page.getByRole('textbox', { name: 'Estimate of the work left' }).fill('3h');
+            await page.getByRole('button', { name: 'Set', exact: true }).click();
+        },
+        refused: ['v2/task-changes', 412],
+        told: 'Its estimate was changed elsewhere since this was drawn',
+    },
+    {
+        of: 'the schedule left which task was not completed',
+        mode: 'schedule',
+        view: 'Schedule',
+        change: (page) => page.getByRole('button', { name: 'Complete task' }).click(),
+        refused: ['v2/task-changes', 412],
+        told: 'Its status was changed elsewhere since this was drawn',
+    },
+    {
+        of: 'the schedule left which task was not taken off its day',
+        mode: 'schedule',
+        view: 'Schedule',
+        change: (page) => page.getByRole('button', { name: 'Remove', exact: true }).click(),
+        refused: ['v2/plan-changes', 409],
+        told: 'No room for it.',
+    },
+];
+for (const { of, mode, view, change, refused: [path, status], told } of PLANNED) {
+    test(`says of ${of}`, async ({ context, page }) => {
+        await page.clock.setFixedTime(new Date('2026-10-04T05:05:12Z'));
+        await mockBackend(context, { ...NOTES, '.mory/plans/2026-10.yaml': `2026-10-04:\n    - task: ${TASK}\n` }, { zone: 'Asia/Tokyo' });
+        const { asked, answer } = await refuse(page, 'POST', path, status);
+        await page.goto(`/tasks-next/_/descendants/${mode}`);
+        await change(page);
+        await asked;
+        await leave(page);
+        answer();
+        await expect(notice(page, `From the ${view} view, left meanwhile, about "Write the report": `)).toContainText(told);
     });
 }
 
