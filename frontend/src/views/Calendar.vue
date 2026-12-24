@@ -675,7 +675,7 @@ async function convertSelected() {
         selectedEvent.value = null;
     }
     catch (err) {
-        tellFailure(`Could not convert the event: ${err}`);
+        tellFailure(`Could not convert "${event.name}": ${err}`);
     }
     finally {
         isConverting.value = false;

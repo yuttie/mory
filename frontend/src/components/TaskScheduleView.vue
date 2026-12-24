@@ -296,7 +296,7 @@ const error = ref('');
 function showError(message: string): void {
     error.value = message;
 }
-const { tellFailure } = useFailureNotice(showError);
+const { tellFailure } = useFailureNotice(showError, 'Schedule');
 const draggedFrom = ref<string | null>(null);
 const logDate = ref<string | null>(null);
 const logTask = ref<string | null>(null);
