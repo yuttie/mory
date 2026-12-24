@@ -23,7 +23,13 @@ export const continueYamlList: StateCommand = ({ state, dispatch }) => {
     const start = line.from + marker[0].length;
     const within = yamlNodesAt(state, start, 1);
 
-    if (line.text.length === marker[0].length) {
+    // What an item holds may start on a line below, and would be left to another item or to none.
+    const written = line.text.slice(marker[0].length);
+    if (/^(?:[&!]\S*)? *(?:#.*)?$/.test(written) && isFurtherIn(doc, line.number, column)) {
+        return false;
+    }
+
+    if (written === '') {
         // Of a text in lines, only its own list ends.
         const next = within.some(({ name }) => name === 'BlockLiteralContent') ? column : keyColumn(doc, line.number, column);
         dispatch(state.update({
@@ -35,16 +41,17 @@ export const continueYamlList: StateCommand = ({ state, dispatch }) => {
         return true;
     }
 
-    // An item of keys goes on with its next key, which a new line is indented for.
-    if (within.some(({ name, from }) => name === 'BlockMapping' && from > line.from + column)) {
+    // An item of keys goes on with its next key, and one that begins a text in lines with the text,
+    // which a new line is indented for.
+    if (within.some(({ name, from }) => /^Block(?:Mapping|Literal)$/.test(name) && from > line.from + column)) {
         return false;
     }
     // Part of what is in quotes or brackets is no item.
     if (yamlNodesAt(state, head, -1).some(({ name, from, to }) => /^(?:QuotedLiteral|FlowSequence|FlowMapping)$/.test(name) && from < head && head < to)) {
         return false;
     }
-    const before = line.text.slice(marker[0].length, head - line.from);
-    const after = line.text.slice(head - line.from);
+    const before = written.slice(0, head - start);
+    const after = written.slice(head - start);
     const insert = `${state.lineBreak}${' '.repeat(column)}${marker[0].slice(column)}`;
     const from = start + before.trimEnd().length;
     dispatch(state.update({
@@ -64,6 +71,18 @@ export function yamlNodesAt(state: EditorState, offset: number, side: -1 | 1): {
         nodes.push({ name: node.name, from: node.from, to: node.to });
     }
     return nodes;
+}
+
+// Whether the next line after an item's with anything on it is a part of the item.
+function isFurtherIn(doc: Text, itemLine: number, column: number): boolean {
+    for (let number = itemLine + 1; number <= doc.lines; number++) {
+        const { text } = doc.line(number);
+        const indent = text.search(/[^ ]/);
+        if (indent !== -1 && text[indent] !== '#') {
+            return indent > column;
+        }
+    }
+    return false;
 }
 
 // The column of the key a list is under, for the next key beside it. The list may stand at that
