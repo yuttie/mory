@@ -457,6 +457,7 @@ import AppBarContent from '@/components/AppBarContent.vue';
 import EditableViewer from '@/components/EditableViewer.vue';
 import NoteParentDialog from '@/components/NoteParentDialog.vue';
 import { ReadWithoutVersion, refusalOf, renameNote } from '@/api';
+import { withoutCreationTime } from '@/note-copy';
 import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboard';
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
@@ -1070,7 +1071,7 @@ async function loadTemplate(path: string) {
         if (read !== latestRead) {
             return;
         }
-        showText(content, notePath.value);
+        showText(withoutCreationTime(content), notePath.value);
         editableViewer.value?.focus();
 
         await editableViewer.value?.whenRendered();
