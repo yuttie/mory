@@ -24,6 +24,11 @@ const OPEN_ITEM = new RegExp(`^(${MARKERS})-${LEFT_OPEN}`);
 /// above it. The language would put the first beside the key, and the second at the start of the text.
 export function yamlIndentation(isYaml: (state: EditorState, pos: number) => boolean): Extension {
     return indentService.of(({ state, simulatedBreak, unit }, pos) => {
+        // A line that is there already stays where it is: its indent says what it belongs to, and the
+        // language would have each line of a text at the start of it.
+        if (simulatedBreak === null) {
+            return yamlLanguage.isActiveAt(state, pos, 1) ? null : undefined;
+        }
         if (simulatedBreak !== pos || !isYaml(state, pos)) {
             return undefined;
         }

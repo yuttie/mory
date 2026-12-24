@@ -1,6 +1,6 @@
-import { insertNewlineAndIndent } from '@codemirror/commands';
+import { indentSelection, insertNewlineAndIndent } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { ensureSyntaxTree, indentUnit } from '@codemirror/language';
+import { ensureSyntaxTree, indentOnInput, indentUnit } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 
@@ -70,5 +70,39 @@ describe('a line begun in YAML', () => {
         ['a text with a comment beside its start', '- a: >- # as in:|', '- a: >- # as in:\n    |'],
     ])('is indented by two columns as part of %s', (_what, yaml, expected) => {
         expect(enter(yaml, yamlFile(), 2)).toBe(expected);
+    });
+});
+
+describe('a line of YAML that is there already', () => {
+    const TEXT = 'a:\n        b: >-\n            {\n              "c": [\n              |\nd:\n- e:\n  - f\n- g: [\n    h,\n    ]\n';
+    const IN_NOTE = [withFrontmatter(markdown()), frontmatterCompletion(() => undefined)];
+    const PLACES: [string, string, Extension][] = [
+        ['a file', TEXT, yamlFile()],
+        ['a note', `---\n${TEXT}---\n`, IN_NOTE],
+        ['a note whose frontmatter is not closed', `---\n${TEXT}`, IN_NOTE],
+    ];
+
+    function opened(written: string, extensions: Extension): EditorState {
+        const state = EditorState.create({
+            doc: written.replace('|', ''),
+            selection: { anchor: written.indexOf('|') },
+            extensions: [extensions, indentOnInput()],
+        });
+        ensureSyntaxTree(state, state.doc.length, 5000);
+        return state;
+    }
+
+    it.each(PLACES)('is not moved by a command that indents anew, in %s', (_place, written, extensions) => {
+        let state = opened(written, extensions);
+        state = state.update({ selection: { anchor: 0, head: state.doc.length } }).state;
+        indentSelection({ state, dispatch: (transaction) => { state = transaction.state; } });
+        expect(state.doc.toString()).toBe(written.replace('|', ''));
+    });
+
+    it.each(PLACES)('is not moved by a closing bracket typed on it, in %s', (_place, written, extensions) => {
+        const state = opened(written, extensions);
+        const { head } = state.selection.main;
+        const typed = state.update({ changes: { from: head, insert: ']' }, selection: { anchor: head + 1 }, userEvent: 'input.type' });
+        expect(typed.newDoc.toString()).toBe(written.replace('|', ']'));
     });
 });
