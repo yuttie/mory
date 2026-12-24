@@ -104,3 +104,37 @@ test('searches a task with Ctrl+S, and saves it with Ctrl+X Ctrl+S', async ({ co
     await focusEditor(page, 'Ask for figures.');
     await expectSearchThenSave(page, () => repository.taskChanges.length);
 });
+
+// The panel the search is typed in has keys of its own, and leaves the others to the view.
+test('goes on with a search with Ctrl+S, and saves from it with Ctrl+X Ctrl+S', async ({ context, page }) => {
+    await chooseEmacs(context);
+    const repository = await mockBackend(context, { 'plan.md': '# Plan\n\nThe report\nA report\nNo report\n' });
+    await openPlan(page);
+    const found = page.locator('.cm-searchMatch-selected');
+    const line = page.locator('.cm-line').filter({ has: found });
+    await page.keyboard.type('Now: ');
+    await page.keyboard.press('Control+s');
+    await expect(page.locator('.cm-search [name=search]')).toBeFocused();
+    await page.keyboard.type('report');
+
+    await page.keyboard.press('Control+s');
+    await expect(line).toHaveText('The report');
+    await page.keyboard.press('Control+s');
+    await expect(line).toHaveText('A report');
+    await page.keyboard.press('Control+r');
+    await expect(line).toHaveText('The report');
+    await page.keyboard.type('nowhere');
+    await page.keyboard.press('Control+s');
+    // Long enough for a save to have been asked for.
+    await page.waitForTimeout(300);
+    expect(repository.writes).toEqual([]);
+
+    await page.keyboard.press('Control+x');
+    await page.keyboard.press('Control+s');
+    await expect.poll(() => repository.writes.length).toBe(1);
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('report');
+    await page.keyboard.press('Control+s');
+    await expect(found).toHaveCount(1);
+    expect(repository.writes).toHaveLength(1);
+});

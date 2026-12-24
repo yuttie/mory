@@ -1,4 +1,7 @@
-import { EmacsHandler, emacs } from '@replit/codemirror-emacs';
+import { findNext, findPrevious } from '@codemirror/search';
+import type { Extension } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+import { EmacsHandler, emacs as emacsBindings } from '@replit/codemirror-emacs';
 
 // The symbols the bindings name by Shift and what their key types without it on a US keyboard:
 // `S-C--` is Ctrl+_.
@@ -38,4 +41,38 @@ EmacsHandler.getKey = (event) => {
     return keyByPlace({ code, key, ctrlKey, metaKey, altKey, shiftKey } as KeyboardEvent);
 };
 
-export { emacs };
+// The keys that open the search go on with it from the panel it is typed in. The bindings act in the
+// text alone, and left Ctrl+S there to the view, which saved, and Ctrl+R to the browser, which loads
+// the page again. After Ctrl+X, which cuts as in any field, Ctrl+S saves there too.
+function searchPanelKeys(): Extension {
+    let isAfterCtrlX = false;
+    return keymap.of([
+        {
+            key: 'Ctrl-s',
+            scope: 'search-panel',
+            run: (view) => {
+                if (isAfterCtrlX) {
+                    return false;
+                }
+                findNext(view);
+                // With nothing found as well.
+                return true;
+            },
+        },
+        { key: 'Ctrl-r', scope: 'search-panel', run: findPrevious, preventDefault: true },
+        // Last, since it would run ahead of each key listed after it.
+        {
+            scope: 'search-panel',
+            any: (_view, event) => {
+                if (event.key !== 'Control') {
+                    isAfterCtrlX = event.ctrlKey && event.key.toLowerCase() === 'x';
+                }
+                return false;
+            },
+        },
+    ]);
+}
+
+export function emacs(): Extension {
+    return [emacsBindings(), searchPanelKeys()];
+}
