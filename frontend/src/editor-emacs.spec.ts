@@ -59,6 +59,8 @@ describe('the keys of the Emacs bindings', () => {
         expect(press('C', 'и', 'KeyB', 66)).toBe('C-b');
         expect(press('M', 'ƒ', 'KeyF', 70)).toBe('M-f');
         expect(press('', 'и', 'KeyB', 66)).toBe('b');
+        // Option+/ on a Mac.
+        expect(press('M', '÷', 'Slash', 191)).toBe('M-/');
     });
 
     it('are named as before where they type nothing', () => {
