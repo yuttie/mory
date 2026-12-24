@@ -1,11 +1,13 @@
 // What the editor adds for a note's frontmatter, as extensions of CodeMirror.
 
 import { type Completion, type CompletionContext, type CompletionResult, autocompletion, snippet, startCompletion } from '@codemirror/autocomplete';
-import { indentService } from '@codemirror/language';
+import { yamlFrontmatter } from '@codemirror/lang-yaml';
+import { type LanguageSupport, indentService } from '@codemirror/language';
 import { linter, setDiagnosticsEffect } from '@codemirror/lint';
-import { type Extension, RangeSetBuilder, StateEffect, StateField, type RangeSet, type Text } from '@codemirror/state';
-import { EditorView, GutterMarker, gutterLineClass, tooltips } from '@codemirror/view';
+import { type Extension, Prec, RangeSetBuilder, StateEffect, StateField, type RangeSet, type Text } from '@codemirror/state';
+import { EditorView, GutterMarker, gutterLineClass, keymap, tooltips } from '@codemirror/view';
 
+import { continueYamlList } from '@/editor-yaml-list';
 import { type FrontmatterOption, completionsAt } from '@/frontmatter-completion';
 import { type FrontmatterNote, takesFrontmatter } from '@/frontmatter-note';
 import { frontmatterSpan, isInFrontmatter } from '@/frontmatter-place';
@@ -72,6 +74,16 @@ const withinPanes: Extension = [
         '.cm-tooltip': { maxWidth: '100cqw' },
     }),
 ];
+
+/// Reads the frontmatter as YAML and the text after it as `text`, which is what colours, folds,
+/// indents and comments each. To Markdown the keys are a paragraph that the closing fence makes a
+/// heading of.
+export function withFrontmatter(text: LanguageSupport): Extension {
+    return [
+        yamlFrontmatter({ content: text }),
+        Prec.high(keymap.of([{ key: 'Enter', run: continueYamlList }])),
+    ];
+}
 
 /// Marks each mistake in the frontmatter where it is, and says what it is when pointed at.
 export function frontmatterMarks(noteOf: () => FrontmatterNote | undefined): Extension {
