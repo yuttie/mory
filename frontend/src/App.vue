@@ -538,12 +538,14 @@
 
         <NewTaskDialog v-model="newTaskDialogIsVisible" />
         <QuickAddTasksDialog v-model="quickAddDialogIsVisible" />
+        <!-- These two stay through a session's expiring, with what was typed in them, but none is there
+             before the first login, with nothing of moried's to show yet. -->
         <ConfigDialog
-            v-if="appStore.hasToken"
+            v-if="appStore.hasBegun"
             v-model="configDialogIsVisible"
             v-on:after-leave="focusConfigActivator"
         />
-        <FileSearchDialog v-if="appStore.hasToken" />
+        <FileSearchDialog v-if="appStore.hasBegun" />
         <!-- One at a time, each until its reader has taken it or let it go. The next takes its place
              at once, so the second click of a double click lands on that one, which nobody has read
              yet, and does nothing. -->

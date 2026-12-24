@@ -290,9 +290,16 @@ export const useFilesStore = defineStore('files', () => {
         listedSchemaRef.value = undefined;
         publish();
         errorRef.value = null;
+        await clearPersisted();
+    }
+
+    // Forget what is on disk, which would outlive the session too, but keep the listing in memory,
+    // until the page is closed or its reader logs in again. Used as a session expires: the views
+    // are left as they were under the login, and one whose task or note went from the listing
+    // would close it, with what was typed in it.
+    async function clearPersisted(): Promise<void> {
         invalidate();
-        // Rows and commit ID together: the listing describes a private repository and must not
-        // outlive the session that fetched it.
+        // Rows and commit ID together, or the commit would label rows that are not there.
         await clearEntries();
     }
 
@@ -494,5 +501,6 @@ export const useFilesStore = defineStore('files', () => {
         exists,
         invalidate,
         clear,
+        clearPersisted,
     };
 });

@@ -14,6 +14,9 @@ import * as api from '@/api';
 export const useAppStore = defineStore('app', () => {
     // States
     const token = useLocalStorage<string | null>('token', null);
+    // Whether what was opened with a session is still there: from a login until the reader signs out,
+    // through the session's expiring, which leaves it for them to go on with.
+    const hasBegun = ref(token.value !== null);
     const loginCallbacks: Ref<(() => void)[]> = ref([]);
     const isLoggingIn = ref(false);
     const loginError: Ref<null | string> = ref(null);
@@ -47,8 +50,9 @@ export const useAppStore = defineStore('app', () => {
     function invalidateToken(callback: () => void) {
         loginCallbacks.value.push(callback);
 
-        // Delete the token and let a user to login again
-        logout();
+        // Delete the token and let a user to login again, over what they have open.
+        token.value = null;
+        void useFilesStore().clearPersisted();
     }
 
     function login(username: string, password: string) {
@@ -68,8 +72,8 @@ export const useAppStore = defineStore('app', () => {
         });
     }
 
-    // Signing out on purpose ends this browser's event alarms. An expired session, which ends in
-    // `logout` through `invalidateToken`, keeps them.
+    // Signing out on purpose ends this browser's event alarms. A session that expires, in
+    // `invalidateToken`, keeps them.
     async function signOut() {
         await endEventAlarms().catch((error) => {
             console.warn('Failed to unsubscribe from event alarms:', error);
@@ -80,6 +84,7 @@ export const useAppStore = defineStore('app', () => {
     function logout() {
         // Delete the current token
         token.value = null;
+        hasBegun.value = false;
 
         // The cached listing describes a private repository, so it must not outlive the
         // session that fetched it.
@@ -91,6 +96,7 @@ export const useAppStore = defineStore('app', () => {
     // one. After the flush, so that `useLocalStorage` has stored the token `getAxios()` reads.
     watch(token, (value) => {
         if (value !== null) {
+            hasBegun.value = true;
             void zones.load();
         }
     }, { immediate: true, flush: 'post' });
@@ -108,6 +114,7 @@ export const useAppStore = defineStore('app', () => {
     return {
         // States
         token,
+        hasBegun,
         loginCallbacks,
         isLoggingIn,
         loginError,
