@@ -152,14 +152,28 @@ for (const mode of ['plan', 'schedule']) {
     });
 }
 
-test('says of the files left that one was not deleted', async ({ context, page }) => {
-    await mockBackend(context, NOTES);
-    const { asked, answer } = await refuse(page, 'DELETE', 'notes/ideas.md');
-    await page.goto('/files/notes');
-    await page.locator('.file-table tbody tr').getByRole('checkbox').check();
-    await page.getByRole('button', { name: 'Delete the selected files' }).click();
-    await asked;
-    await leave(page);
-    answer();
-    await expect(notice(page, '409')).toBeVisible();
-});
+// One notice for all of them, naming each and why, rather than one after another to be closed.
+for (const left of [true, false]) {
+    test(`says which files were not deleted${left ? ', once they were left' : ''}`, async ({ context, page }) => {
+        await mockBackend(context, { ...NOTES, 'plan.md': '# Plan\n', 'other.md': '# Other\n' });
+        const { asked, answer } = await refuse(page, 'DELETE', 'notes/ideas.md');
+        await page.route(`${API_URL}notes/plan.md`, (route) => route.request().method() === 'DELETE'
+            ? route.fulfill({ status: 409, body: 'No room for it.', contentType: 'text/plain' })
+            : route.fallback());
+        await page.goto('/files/notes');
+        await page.locator('.file-table thead').getByRole('checkbox').check();
+        await page.getByRole('button', { name: 'Delete the selected files' }).click();
+        await asked;
+        if (left) {
+            await push(page, '/calendar');
+            await expect(page).toHaveTitle(/^Calendar /);
+        }
+        answer();
+        const told = page.locator('.v-snackbar').filter({ hasText: 'Could not delete' });
+        await expect(told).toContainText(/Could not delete (ideas\.md, plan\.md|plan\.md, ideas\.md): No room for it\./);
+        if (left) {
+            await told.getByRole('button', { name: 'Close' }).click();
+            await expect(told).toHaveCount(0);
+        }
+    });
+}
