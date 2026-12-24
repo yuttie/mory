@@ -1,6 +1,10 @@
 <template>
     <div class="editor">
-        <div ref="editorEl"></div>
+        <!-- Focusable until the editor is made in it, to hold the focus asked for meanwhile. -->
+        <div
+            ref="editorEl"
+            tabindex="-1"
+        ></div>
     </div>
 </template>
 
@@ -274,6 +278,11 @@ onMounted(async () => {
     applyFont();
     applyTheme();
     applyKeybinding();
+    // Asked for while this loaded, and not gone elsewhere since.
+    if (document.activeElement === editorEl.value) {
+        editor.focus();
+    }
+    editorEl.value.removeAttribute('tabindex');
 });
 
 onBeforeUnmount(() => {
@@ -286,13 +295,19 @@ onBeforeUnmount(() => {
 
 // Methods
 function focus() {
-    editor?.focus();
+    if (editor) {
+        editor.focus();
+    }
+    else {
+        // Moved at once, to where the editor will be, rather than remembered: whatever takes the
+        // focus from an editor then takes it from there, and whatever leaves it to one does so too,
+        // as a menu closing does, which gives it back to the item that opened it from anywhere else.
+        editorEl.value?.focus({ preventScroll: true });
+    }
 }
 
 function blur() {
-    if (editor?.contentDOM) {
-        editor.contentDOM.blur();
-    }
+    (editor?.contentDOM ?? editorEl.value)?.blur();
 }
 
 function resize() {
@@ -566,6 +581,7 @@ defineExpose({
         // scroll sideways instead of CodeMirror, taking the line numbers along
         // and leaving a cursor at the end of a long line out of sight.
         min-width: 0;
+        outline: none;
     }
 
     :deep(.cm-editor) {
