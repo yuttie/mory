@@ -1,6 +1,7 @@
 import { indentSelection, insertNewlineAndIndent } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { ensureSyntaxTree, indentOnInput, indentUnit } from '@codemirror/language';
+import { yamlLanguage } from '@codemirror/lang-yaml';
+import { ensureSyntaxTree, indentOnInput, indentUnit, syntaxTree } from '@codemirror/language';
 import { EditorState, type Extension } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 
@@ -106,5 +107,35 @@ describe('a line of YAML that is there already', () => {
         const { head } = state.selection.main;
         const typed = state.update({ changes: { from: head, insert: ']' }, selection: { anchor: head + 1 }, userEvent: 'input.type' });
         expect(typed.newDoc.toString()).toBe(written.replace('|', ']'));
+    });
+});
+
+describe('YAML of over 3,000 characters', () => {
+    const event = (_: unknown, index: number) => `  Lecture ${index + 10}:\n    start: 2026-12-24 10:00\n    alarms:\n      - -10m\n    note: Room ${index + 10}\n`;
+    const YAML = `# In the main building\nevents:\n${Array.from({ length: 60 }, event).join('')}`;
+    const PLACES: [string, string, string, Extension][] = [
+        ['a file', '', '', yamlFile()],
+        ['a note', '---\n', '---\n\n# Lectures\n', withFrontmatter(markdown())],
+    ];
+
+    // Where the keys are, and how far what each holds goes.
+    function pairs(tree: ReturnType<typeof syntaxTree>, start: number): string[] {
+        const found: string[] = [];
+        tree.iterate({ enter: ({ name, from, to }) => { if (name === 'Pair') { found.push(`${from - start}-${to - start}`); } } });
+        return found;
+    }
+
+    it.each(PLACES)('is read right in %s as an editor opens, which stops before its end', (_place, before, after, extensions) => {
+        const state = EditorState.create({ doc: before + YAML + after, extensions });
+        expect(syntaxTree(state).length).toBeLessThan(state.doc.length);
+        expect(pairs(ensureSyntaxTree(state, state.doc.length, 5000)!, before.length)).toEqual(pairs(yamlLanguage.parser.parse(YAML), 0));
+    });
+
+    it.each(PLACES)('is read right in %s after an edit', (_place, before, after, extensions) => {
+        const read = EditorState.create({ extensions }).update({ changes: { from: 0, insert: before + YAML + after } }).state;
+        const at = YAML.indexOf('Room 40') + 'Room 40'.length;
+        const edited = read.update({ changes: { from: before.length + at, insert: 'x' } }).state;
+        const tree = ensureSyntaxTree(edited, edited.doc.length, 5000)!;
+        expect(pairs(tree, before.length)).toEqual(pairs(yamlLanguage.parser.parse(`${YAML.slice(0, at)}x${YAML.slice(at)}`), 0));
     });
 });

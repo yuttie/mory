@@ -8,6 +8,24 @@ import { keymap } from '@codemirror/view';
 
 import { continueYamlList, yamlNodesAt } from '@/editor-yaml-list';
 
+// CodeMirror reads a text in steps, at each edit and as far as it gets before it has to stop, and each
+// step makes use of what the last one found. From some 3,000 characters of YAML on, @lezer/lr 1.4.8 with
+// @lezer/common 1.5.0 makes more of that than it was, and has a key end where a later one does. So YAML
+// is read from its start each time, up to a length a slow phone too reads within the 20 ms there are for
+// it at a key press. A longer one is still read in steps.
+const READ_WHOLE = 15_000;
+const { parser } = yamlLanguage;
+// Set in the language itself, since `yamlFrontmatter` takes the parser of a note's frontmatter from it.
+Object.assign(yamlLanguage, {
+    parser: parser.configure({
+        wrap: (parse, input, fragments, ranges) => (
+            fragments.length > 0 && ranges[ranges.length - 1].to - ranges[0].from <= READ_WHOLE
+                ? parser.startParse(input, [], ranges)
+                : parse
+        ),
+    }),
+});
+
 /// Goes on with a list at Enter, ahead of the bindings that would only start a line.
 export const continuedLists: Extension = Prec.high(keymap.of([{ key: 'Enter', run: continueYamlList }]));
 
