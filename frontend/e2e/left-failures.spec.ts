@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { API_URL, mockBackend, uuid } from './backend';
 
-// What a view was asked for, refused once its reader has gone to another. They would take it for done,
-// with the view that shows its errors gone.
+// What a view or a dialog was asked for, refused once its reader has gone from it. They would take it
+// for done, with what shows its errors gone.
 const TASK = uuid(1);
 const NOTES = {
     'ideas.md': '# Ideas\n',
@@ -52,9 +52,8 @@ async function leave(page: Page): Promise<void> {
     await expect(page).toHaveTitle(/^Ideas /);
 }
 
-test('says of a task view left that a save was refused, and gives what it held', async ({ context, page }) => {
-    await mockBackend(context, NOTES);
-    // The clipboard is not every browser's to read, nor a test's to ask for.
+// The clipboard is not every browser's to read, nor a test's to ask for.
+async function keepCopied(page: Page): Promise<void> {
     await page.addInitScript(() => {
         Object.defineProperty(navigator, 'clipboard', {
             value: {
@@ -64,6 +63,46 @@ test('says of a task view left that a save was refused, and gives what it held',
             },
         });
     });
+}
+
+// What a notice tells stays until its reader has taken what it holds.
+async function expectToCopy(page: Page, told: Locator, text: string): Promise<void> {
+    await expect(told).toBeVisible();
+    await told.getByRole('button', { name: 'Copy' }).click();
+    await expect(told).toBeHidden();
+    await expect(page.locator('body')).toHaveAttribute('data-copied', text);
+}
+
+// The editor closed while its save runs holds nothing by the time the save is refused, whether its
+// view was left as well or not. What it held is given whole, its fields as well as its text.
+for (const left of [true, false]) {
+    test(`gives what the task editor held where a save is refused once it was closed${left ? ' and its view left' : ''}`, async ({ context, page }) => {
+        await mockBackend(context, NOTES);
+        await keepCopied(page);
+        const { asked, answer } = await refuse(page, 'POST', 'v2/task-changes');
+        await page.goto(`/tasks-next/_/descendants/status?task=${TASK}`);
+        const title = editor(page).getByRole('textbox', { name: 'Title', exact: true });
+        await expect(title).toHaveValue('Write the report');
+        await title.fill('Write the final report');
+        await editor(page).getByRole('textbox', { name: 'Estimate' }).fill('3h');
+        await editor(page).getByRole('button', { name: 'Save', exact: true }).click();
+        await asked;
+        await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(editor(page)).toBeHidden();
+        if (left) {
+            await leave(page);
+        }
+        answer();
+        await expectToCopy(
+            page,
+            notice(page, 'Could not save "Write the final report": No room for it.'),
+            '---\ntask:\n    status:\n        kind: todo\n    estimate: 3h\n---\n\n# Write the final report\n\nAsk for the figures.\n',
+        );
+    });
+}
+
+test('keeps what was typed in the editor left open where a save is refused, with nothing to copy', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
     const { asked, answer } = await refuse(page, 'POST', 'v2/task-changes');
     await page.goto(`/tasks-next/_/descendants/status?task=${TASK}`);
     const title = editor(page).getByRole('textbox', { name: 'Title', exact: true });
@@ -71,15 +110,32 @@ test('says of a task view left that a save was refused, and gives what it held',
     await title.fill('Write the final report');
     await editor(page).getByRole('button', { name: 'Save', exact: true }).click();
     await asked;
-    await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(editor(page)).toBeHidden();
-    await leave(page);
     answer();
     const told = notice(page, 'Could not save "Write the final report": No room for it.');
     await expect(told).toBeVisible();
-    await told.getByRole('button', { name: 'Copy' }).click();
-    await expect(told).toBeHidden();
-    await expect(page.locator('body')).toHaveAttribute('data-copied', /^# Write the final report\n\nAsk for the figures\.\s*$/);
+    await expect(told.getByRole('button', { name: 'Copy' })).toHaveCount(0);
+    await expect(title).toHaveValue('Write the final report');
+});
+
+// The app's own dialog, which stays for the next draft.
+test('gives what a new task held where it is refused once its dialog was closed', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await keepCopied(page);
+    const { asked, answer } = await refuse(page, 'POST', 'v2/tasks');
+    await page.goto('/note/ideas.md');
+    await page.getByRole('listitem').filter({ hasText: /^Add$/ }).first().click();
+    await page.getByRole('listitem').filter({ hasText: /^New task$/ }).first().click();
+    await editor(page).getByRole('textbox', { name: 'Title', exact: true }).fill('Book the room');
+    await editor(page).getByRole('button', { name: 'Create', exact: true }).click();
+    await asked;
+    await editor(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(editor(page)).toBeHidden();
+    answer();
+    await expectToCopy(
+        page,
+        notice(page, 'Failed to create task: No room for it.'),
+        '---\ntask:\n    status:\n        kind: backlog\n---\n\n# Book the room\n\n',
+    );
 });
 
 for (const mode of ['plan', 'schedule']) {

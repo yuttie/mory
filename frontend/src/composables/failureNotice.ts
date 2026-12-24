@@ -4,8 +4,11 @@ import { useAppStore } from '@/stores/app';
 
 // Tells what failed of what a view or a dialog was asked for: with `show`, where it shows its errors,
 // and once its reader has left it, over whatever is shown by then, as they would otherwise take it for
-// done. `content` is what they had typed and would lose with the view. Not for what failed to be read,
-// which is nothing to a reader who has gone.
+// done. Not for what failed to be read, which is nothing to a reader who has gone.
+//
+// `lost` is what they had typed, given where nothing holds it any more: the view was left, or the
+// editor it was typed in was closed, though the view is there. It is told the second way in either
+// case, to be copied, as what a view shows goes by itself after a moment.
 export function useFailureNotice(show: (message: string) => void) {
     const appStore = useAppStore();
     let left = false;
@@ -14,9 +17,9 @@ export function useFailureNotice(show: (message: string) => void) {
     });
 
     return {
-        tellFailure(message: string, content?: string): void {
-            if (left) {
-                appStore.lateAnswers.push({ message, content });
+        tellFailure(message: string, lost?: string): void {
+            if (left || lost !== undefined) {
+                appStore.lateAnswers.push({ message, content: lost });
             }
             else {
                 show(message);

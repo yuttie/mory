@@ -497,7 +497,7 @@ import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { useZoneStore } from '@/stores/zone';
 import type { TaskWritten } from '@/api';
 
-import { type UUID, type Status, type StatusKind, type Task, STATUS_KINDS, STATUS_LABEL } from '@/task';
+import { type UUID, type Status, type StatusKind, type Task, STATUS_KINDS, STATUS_LABEL, draftText } from '@/task';
 import axios from 'axios';
 
 // Stores
@@ -1381,8 +1381,10 @@ async function onEditedTaskSave(task: Task, close: boolean) {
     }
     catch (e) {
         if (!(e instanceof SavedUnlisted)) {
-            // The editor stays open with what was typed, so it can be tried again.
-            tellFailure(`Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`, `# ${task.title}\n\n${task.note}`);
+            // The editor stays open with what was typed, so it can be tried again, unless it was
+            // closed while the save ran, or left for another task.
+            const held = taskEditorRef.value === editor && editedNode.value?.uuid === task.uuid;
+            tellFailure(`Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`, held ? undefined : draftText(task));
             saving.delete(node.uuid);
             return;
         }

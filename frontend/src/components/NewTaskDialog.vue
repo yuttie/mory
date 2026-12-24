@@ -95,7 +95,7 @@ import TaskEditorNext from '@/components/TaskEditorNext.vue';
 import type { VDialog } from 'vuetify/components';
 
 import type { TaskWritten } from '@/api';
-import type { Task, UUID } from '@/task';
+import { type Task, type UUID, draftText } from '@/task';
 import { taskRoute, treeViewOf } from '@/task-route';
 import { useFailureNotice } from '@/composables/failureNotice';
 import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
@@ -132,7 +132,7 @@ const moving = reactive(new Set<UUID>());
 const deleting = reactive(new Set<UUID>());
 const error = ref(false);
 const errorText = ref('');
-const { tellFailure } = useFailureNotice((message) => {
+const { tellFailure, isLeft } = useFailureNotice((message) => {
     errorText.value = message;
     error.value = true;
 });
@@ -244,11 +244,6 @@ async function onParentChosen(chosen: UUID | null): Promise<void> {
     }
 }
 
-// What would be lost of a task whose save fails once this is gone.
-function textOf(task: Task): string {
-    return `# ${task.title}\n\n${task.note}`;
-}
-
 // A draft is made, and the task made is changed, closing the dialog once written where that is
 // asked for, and leaving it open on the task as saved otherwise, as the task view's editor does.
 async function onSave(task: Task, close: boolean): Promise<void> {
@@ -267,10 +262,12 @@ async function onSave(task: Task, close: boolean): Promise<void> {
     }
     catch (e) {
         if (!(e instanceof SavedUnlisted)) {
-            // The editor stays open with what was typed, so it can be tried again.
+            // The editor stays open with what was typed, so it can be tried again, unless it was
+            // closed while the save ran, which leaves this dialog to the next draft.
+            const held = !isLeft() && isOpen.value && taskUuid.value === task.uuid;
             tellFailure(making
                 ? `Failed to create task: ${e instanceof Error ? e.message : String(e)}`
-                : `Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`, textOf(task));
+                : `Could not save "${task.title}": ${e instanceof Error ? e.message : String(e)}`, held ? undefined : draftText(task));
             saving.delete(task.uuid);
             return;
         }
