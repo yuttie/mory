@@ -416,6 +416,21 @@ describe('the files store', () => {
         expect([...idb.rows.keys()].sort()).toEqual(labelled.sort());
     });
 
+    // A session that expires leaves the views under the login as they were, and one whose task went
+    // from the listing would close it, with what was typed in it.
+    it('keeps the listing in memory, and none stored, as a session expires', async () => {
+        const tab = newTab();
+        const listed = await tab.list();
+        await tab.clearPersisted();
+        expect(tab.entries).toBe(listed);
+        expect(idb.rows.size).toBe(0);
+        expect(idb.commit).toBeNull();
+        // Nor is it taken as current by whoever logs in after.
+        history.set('C2', new Map([['b.md', entry('b.md')]]));
+        head = 'C2';
+        expect(paths(await tab.list())).toEqual(['b.md']);
+    });
+
     // Another tab logged out while this one's first listing was on its way, and its persisting
     // waited on that: written after the logout, the listing of a private repository outlived it.
     it('leaves no full listing written after a logout', async () => {

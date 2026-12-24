@@ -182,7 +182,7 @@ for (const [to, path] of [
     });
 }
 
-test('saves nothing at the address gone back to from a login a save asked for', async ({ context, page }) => {
+test('saves a note at its own address where its reader goes back from the login the save asked for', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await expireSession(page, 'notes/new.md');
     await page.goto('/note/none.md');
@@ -195,9 +195,61 @@ test('saves nothing at the address gone back to from a login a save asked for', 
     await expect(page).toHaveURL(/none\.md$/);
     await logIn(page);
     await expect(page.getByRole('heading', { name: 'Not Found' })).toBeVisible();
-    await page.waitForTimeout(300);
-    expect(repository.writes).toEqual([]);
-    await expect(page.getByText('"new.md", left meanwhile, was not saved: the session had expired.')).toBeVisible();
+    await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual(['new.md']);
+    await expect(page).toHaveURL(/none\.md$/);
+});
+
+// Asked over the login, which the browser's Back is not kept from, and answered with the keyboard.
+test('asks about leaving over the login a save asked for', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/other.md');
+    await expect(page).toHaveTitle(/^Other /);
+    await push(page, '/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    await type(page, 'typed');
+    await expireSession(page, 'notes/plan.md');
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
+    await page.goBack();
+    const leaveIt = leaveQuestion(page).getByRole('button', { name: 'Leave' });
+    // Once the question has opened: until Vuetify counts it as the topmost dialog, a moment after it
+    // is drawn, the login takes back a focus that moves.
+    await leaveIt.click({ trial: true });
+    await leaveIt.focus();
+    await expect(leaveIt).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/other\.md$/);
+    await logIn(page);
+    await expect.poll(() => repository.writes.map(({ path, content }) => [path, content.includes('typed')])).toEqual([['plan.md', true]]);
+    await expect(page).toHaveTitle(/^Other /);
+});
+
+// The save left waiting for the login is made after it, and the note is read again for its reader: read
+// first, it would be shown without what was typed, and as saved.
+test('shows what a save wrote to a reader who left the note under the login and came back', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/files/notes');
+    await expect(page.locator('.file-table')).toContainText('Plan');
+    await push(page, '/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    await type(page, 'typed');
+    // Slow enough for a read asked beside it to be answered first.
+    await page.route(`${API_URL}notes/plan.md`, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await route.fallback();
+    });
+    await expireSession(page, 'notes/plan.md');
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
+    await page.goBack();
+    await leaveQuestion(page).getByRole('button', { name: 'Leave' }).click();
+    await expect(editor(page)).toHaveCount(0);
+    await page.goForward();
+    await expect(page).toHaveURL(/plan\.md$/);
+    await logIn(page);
+    await page.getByRole('button', { name: 'Editor and viewer', exact: true }).click();
+    await expect(editor(page)).toContainText('typed');
+    expect(repository.writes.map(({ path }) => path)).toEqual(['plan.md']);
 });
 
 // Coming back to the window compares the note shown with what is upstream, and a click on an event

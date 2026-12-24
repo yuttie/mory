@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { API_URL, mockBackend } from './backend';
+import { expireSession, logIn } from './session';
 
 // As moried says why it refused a file, and what to do instead, which the menu shows as it is.
 const REASON = 'image.png already exists. A file is uploaded only where there is none: upload it '
@@ -129,4 +130,35 @@ test('says an upload was too large', async ({ context, page }) => {
     await openMenu();
     await expect(uploaded(page, 'other.mp4')).toContainText('The upload is too large. Upload fewer files');
     await expect(uploaded(page, 'other.mp4')).not.toContainText('<html>');
+});
+
+// moried refuses an upload in an expired session before it has read the files, and Firefox gives one
+// of some megabytes as a connection reset rather than as the 401 it was.
+test('uploads a file once its reader has logged in again', async ({ context, page }) => {
+    await mockBackend(context, {});
+    await page.goto('/');
+    await expireSession(page);
+    let expired = true;
+    await page.route(`${API_URL}login`, async (route) => {
+        expired = false;
+        await route.fallback();
+    });
+    const sent: string[] = [];
+    await page.route(`${API_URL}files`, async (route) => {
+        if (expired) {
+            await route.abort('connectionreset');
+            return;
+        }
+        const fields = fieldsOf(route.request().postData() ?? '');
+        sent.push(...fields);
+        await route.fulfill({ json: fields.map((field) => [field, 'success', null]) });
+    });
+    await page.locator('input[type="file"]').setInputFiles([
+        { name: 'new.png', mimeType: 'image/png', buffer: Buffer.from('new') },
+    ]);
+    await logIn(page);
+    await expect.poll(() => sent).toHaveLength(1);
+    await page.getByRole('listitem').filter({ hasText: /^Upload file$/ }).click();
+    await expect(uploaded(page, 'new.png')).toBeVisible();
+    await expect(uploaded(page, 'new.png')).not.toContainText('Error');
 });

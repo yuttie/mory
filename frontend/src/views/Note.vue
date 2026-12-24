@@ -381,6 +381,7 @@
             v-model="leaveDialogIsVisible"
             max-width="25em"
             v-bind:close-on-back="false"
+            v-bind:style="leaveAskedOverLogin ? 'z-index: 9010;' : undefined"
             v-on:after-leave="returnFocusAfterLeaveDialog"
         >
             <v-card>
@@ -534,6 +535,9 @@ const notFound = ref(false);
 const loadFailed = ref(false);
 const showConfirmationDialog = ref(false);
 const leaveDialogIsVisible = ref(false);
+// Asked as the reader goes back from the login, the question is drawn over it, which has a z-index of
+// its own; one open already as the session expired waits under it, as any dialog does.
+const leaveAskedOverLogin = ref(false);
 const error = ref(false);
 const errorText = ref('');
 const breadcrumbsClippedLeft = ref(false);
@@ -1002,17 +1006,7 @@ async function load(path: string) {
             return;
         }
         if (err.response) {
-            if (err.response.status === 401) {
-                // Unauthorized
-                emit('tokenExpired', async () => {
-                    if (read !== latestRead) {
-                        return;
-                    }
-                    await load(path);
-                    focusOrBlurEditor();
-                });
-            }
-            else if (err.response.status === 404) {
+            if (err.response.status === 404) {
                 // Not Found
                 showNoText();
                 isLoading.value = false;
@@ -1086,17 +1080,7 @@ async function loadTemplate(path: string) {
             return;
         }
         if (err.response) {
-            if (err.response.status === 401) {
-                // Unauthorized
-                emit('tokenExpired', async () => {
-                    if (read !== latestRead) {
-                        return;
-                    }
-                    await loadTemplate(path);
-                    focusOrBlurEditor();
-                });
-            }
-            else if (err.response.status === 404) {
+            if (err.response.status === 404) {
                 // Not Found
                 showNoText();
                 isLoading.value = false;
@@ -1190,7 +1174,7 @@ function focusOrBlurEditor() {
     });
 }
 
-function notifyUpstreamState(e: FocusEvent) {
+function notifyUpstreamState() {
     // A note being read has no text here yet to compare, as when a click on an event alarm brings
     // the window up and moves to the alarm's note at once. What the read finds is the latest.
     if (isLoading.value) {
@@ -1204,24 +1188,9 @@ function notifyUpstreamState(e: FocusEvent) {
             }
         })
         .catch(err => {
-            if (err.response) {
-                if (err.response.status === 401) {
-                    // Unauthorized
-                    emit('tokenExpired', () => {
-                        notifyUpstreamState(e);
-                    });
-                }
-                else {
-                    error.value = true;
-                    errorText.value = err.toString();
-                    throw err;
-                }
-            }
-            else {
-                error.value = true;
-                errorText.value = err.toString();
-                throw err;
-            }
+            error.value = true;
+            errorText.value = err.toString();
+            throw err;
         });
 }
 
@@ -1261,6 +1230,7 @@ function confirmLeave(to: RouteLocationNormalized, from: RouteLocationNormalized
     }
     focusBeforeLeaveDialog = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     positionAsked = window.history.state?.position;
+    leaveAskedOverLogin.value = !appStore.hasToken;
     leaveDialogIsVisible.value = true;
     void nextTick(() => {
         stayButton.value?.$el.focus();
@@ -1409,17 +1379,7 @@ function save(expected: string | undefined): void {
             tellOfNoteLeft(path, 'saved', failure, content);
             return;
         }
-        if (failure.response?.status === 401) {
-            emit('tokenExpired', () => {
-                if (read !== latestRead) {
-                    tellOfNoteLeft(path, 'saved', failure, content);
-                    return;
-                }
-                save(expected);
-                focusOrBlurEditor();
-            });
-        }
-        else if (failure instanceof ReadWithoutVersion || failure.response?.status === 412) {
+        if (failure instanceof ReadWithoutVersion || failure.response?.status === 412) {
             // Not at the version this text was read as -- changed, deleted, or made meanwhile where
             // there was none -- or read without one. Nothing was written, and whether to write over
             // it is the reader's to say, knowing which.
@@ -1462,9 +1422,9 @@ function save(expected: string | undefined): void {
 // was typed in, so they would take it for done. `content` is the text a save did not write.
 function tellOfNoteLeft(path: string, asked: 'saved' | 'renamed' | 'moved', failure: unknown, content?: string) {
     const status = axios.isAxiosError(failure) ? failure.response?.status : undefined;
-    const why = status === 401 ? 'the session had expired.'
-        : status === 412 ? 'it was changed elsewhere since it was read.'
-            : refusalOf(failure) ?? String(failure);
+    const why = status === 412
+        ? 'it was changed elsewhere since it was read.'
+        : refusalOf(failure) ?? String(failure);
     appStore.tellLate(`"${path}", left meanwhile, was not ${asked}: ${why}`, content);
 }
 
@@ -1570,15 +1530,6 @@ async function relocate(from: string, asked: 'renamed' | 'moved', run: () => Pro
         }
     }
     catch (err) {
-        if (!unmounted && axios.isAxiosError(err) && err.response?.status === 401) {
-            // Unauthorized: nothing was renamed, so it is asked for again once the reader has
-            // logged in again.
-            emit('tokenExpired', () => {
-                void relocate(from, asked, run);
-                focusOrBlurEditor();
-            });
-            return;
-        }
         // Or gone from this view and back to the note in another, which knows nothing of the asking.
         if (unmounted || notePath.value !== from) {
             tellOfNoteLeft(from, asked, err);
