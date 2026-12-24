@@ -67,7 +67,7 @@ describe('a line begun in YAML', () => {
         ['a text under a key beside a marker', 'a:\n  - b: >-|', 'a:\n  - b: >-\n      |'],
         ['the same after a blank line', 'a:\n  - b: >-\n      |', 'a:\n  - b: >-\n\n      |'],
         ['a text that is an item', '- - >-|', '- - >-\n    |'],
-        ['a text with a comment beside its start', '- a: |- # as in:|'.replace('|-', '>-'), '- a: >- # as in:\n    |'],
+        ['a text with a comment beside its start', '- a: >- # as in:|', '- a: >- # as in:\n    |'],
     ])('is indented by two columns as part of %s', (_what, yaml, expected) => {
         expect(enter(yaml, yamlFile(), 2)).toBe(expected);
     });
