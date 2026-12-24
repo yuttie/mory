@@ -571,42 +571,11 @@
             </template>
         </v-snackbar>
 
-        <div v-if="!appStore.hasToken" class="login-overlay">
-            <div class="form">
-                <v-alert type="error" v-show="appStore.loginError">
-                    {{ appStore.loginError }}
-                </v-alert>
-                <v-icon class="mx-auto">{{ mdiLock }}</v-icon>
-                <h2>Login</h2>
-                <form>
-                    <v-text-field
-                        v-on:keydown.enter="appStore.login(loginUsername, loginPassword)"
-                        v-model="loginUsername"
-                        label="Username"
-                        name="username"
-                        autocomplete="username"
-                        type="text"
-                        autofocus
-                        variant="outlined"
-                    ></v-text-field>
-                    <v-text-field
-                        v-on:keydown.enter="appStore.login(loginUsername, loginPassword)"
-                        v-model="loginPassword"
-                        label="Password"
-                        name="password"
-                        autocomplete="current-password"
-                        type="password"
-                        variant="outlined"
-                    ></v-text-field>
-                    <v-btn
-                        v-bind:loading="appStore.isLoggingIn"
-                        v-on:click="appStore.login(loginUsername, loginPassword)"
-                        color="primary"
-                        block
-                    >Login</v-btn>
-                </form>
-            </div>
-        </div>
+        <LoginDialog
+            v-if="!appStore.hasToken"
+            v-model:username="loginUsername"
+            v-model:password="loginPassword"
+        />
     </v-app>
 </template>
 
@@ -636,7 +605,6 @@ import {
     mdiHelp,
     mdiHomeOutline,
     mdiInformationOutline,
-    mdiLock,
     mdiLogout,
     mdiMagnify,
     mdiPlus,
@@ -653,6 +621,7 @@ import ConfigDialog from '@/components/ConfigDialog.vue';
 import FileSearchDialog from '@/components/FileSearchDialog.vue';
 import HealthMenuItem from '@/components/HealthMenuItem.vue';
 import IndexingStopsItem from '@/components/IndexingStopsItem.vue';
+import LoginDialog from '@/components/LoginDialog.vue';
 import NewTaskDialog from '@/components/NewTaskDialog.vue';
 import QuickAddTasksDialog from '@/components/QuickAddTasksDialog.vue';
 import TemplateMenuItem from '@/components/TemplateMenuItem.vue';
@@ -1296,66 +1265,5 @@ watch(() => route.name, () => {
     font-weight: 300 !important;
     letter-spacing: 0.2em !important;
     overflow: visible;
-}
-
-.login-overlay {
-    // The lock is the screen's illustration rather than an icon in a row, so it is drawn at the
-    // size this screen wants it.
-    .v-icon {
-        font-size: 2rem;
-    }
-
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 100;
-
-    backdrop-filter: blur(16px);
-
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-
-    &::before,
-    &::after {
-        content: '';
-        flex: 1 1 0;
-    }
-
-    .form {
-        width: calc(100% - 20px);
-        max-width: 400px;
-        margin: 0 auto;
-        padding: 2em;
-
-        display: flex;
-        flex-direction: column;
-
-        & > * {
-            margin-top: 1em;
-        }
-
-        .field label {
-            color: #000;
-            text-shadow: 0 0 2px rgba(255, 255, 255, 0.5);
-        }
-
-        .field {
-            text-align: left;
-            display: flex;
-            flex-direction: column;
-            width: 20em;
-
-            label {
-                font-weight: bold;
-            }
-        }
-
-        button {
-            padding: 0.5em 1em;
-        }
-    }
 }
 </style>
