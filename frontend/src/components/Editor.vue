@@ -1,5 +1,8 @@
 <template>
-    <div class="editor">
+    <div
+        class="editor"
+        v-on:keydown="keepTakenSaveKey"
+    >
         <!-- Focusable until the editor is made in it, to hold the focus asked for meanwhile. -->
         <div
             ref="editorEl"
@@ -12,6 +15,7 @@
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 
 import { EDITOR_FONT_SIZE, useConfigValue } from '@/config';
+import { isSaveKey } from '@/keyboard';
 import { Compartment, EditorState, Extension, Prec, SelectionRange } from '@codemirror/state';
 import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers, highlightActiveLine, highlightActiveLineGutter, scrollPastEnd, BlockInfo } from '@codemirror/view';
 import { defaultHighlightStyle, syntaxHighlighting, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
@@ -90,6 +94,15 @@ const vimInsertUnmapCtCd = useConfigValue('editor-vim-insert-unmap-ct-cd', false
 const shortcutHandlers = Prec.highest(EditorView.domEventHandlers({
     keydown: (event) => event.key === 'Enter' && (event.ctrlKey || event.shiftKey),
 }));
+
+// Emacs' bindings search with Ctrl+S, so there it is not the views' to save with as well. Ctrl+X
+// Ctrl+S, which the bindings leave alone, still is. Stopped here, as a view cannot tell it from the
+// Ctrl+S that a view under its dialog has kept from the browser.
+function keepTakenSaveKey(event: KeyboardEvent): void {
+    if (event.defaultPrevented && isSaveKey(event)) {
+        event.stopPropagation();
+    }
+}
 
 // `readOnly` stops the editing commands, including the Vim and Emacs ones, and
 // `editable` stops typing and pasting straight into the DOM. Neither blocks the
@@ -482,7 +495,7 @@ async function getKeybindingExtension(keybinding: string): Promise<Extension | n
         return vim();
     }
     else if (keybinding === 'emacs') {
-        const { emacs } = await import('@replit/codemirror-emacs');
+        const { emacs } = await import('@/editor-emacs');
         return emacs();
     }
     // 'sublime' and 'vscode' keybindings are not available in CodeMirror 6
