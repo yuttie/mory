@@ -1,0 +1,32 @@
+// What the editor adds to CodeMirror's own reading of YAML.
+
+import { indentService } from '@codemirror/language';
+import { type EditorState, type Extension, Prec } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+
+import { continueYamlList, yamlNodesAt } from '@/editor-yaml-list';
+
+/// Goes on with a list at Enter, ahead of the bindings that would only start a line.
+export const continuedLists: Extension = Prec.high(keymap.of([{ key: 'Enter', run: continueYamlList }]));
+
+// A key with no value yet, up to its colon; one in a comment is none.
+const OPEN_KEY = /^((?:- | )*)[^ #](?:(?! #).)*:[ ]*$/;
+
+/// Indents a line begun where `isYaml` says the text is YAML: one under a key that has no value yet,
+/// as whatever goes there is, and one within a text of several lines, such as a prompt, as the line
+/// above it. The language would put the first beside the key, and the second at the start of the text.
+export function yamlIndentation(isYaml: (state: EditorState, pos: number) => boolean): Extension {
+    return indentService.of(({ state, simulatedBreak, unit }, pos) => {
+        if (simulatedBreak !== pos || !isYaml(state, pos)) {
+            return undefined;
+        }
+        const line = state.doc.lineAt(pos);
+        const before = line.text.slice(0, pos - line.from);
+        if (yamlNodesAt(state, pos, -1).some(({ name }) => name === 'BlockLiteralContent')) {
+            const indent = before.search(/[^ ]/);
+            return indent === -1 ? undefined : indent;
+        }
+        const key = OPEN_KEY.exec(before);
+        return key === null ? undefined : key[1].length + unit;
+    });
+}

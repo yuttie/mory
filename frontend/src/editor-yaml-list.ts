@@ -1,5 +1,4 @@
-// Enter in a list of a note's frontmatter, where Markdown's own binding, which goes on with a list of
-// the text, leaves it alone.
+// Enter in a list of YAML, which CodeMirror goes on with in Markdown alone.
 
 import { yamlLanguage } from '@codemirror/lang-yaml';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
@@ -22,7 +21,7 @@ export const continueYamlList: StateCommand = ({ state, dispatch }) => {
     }
     const column = marker[1].length;
     const start = line.from + marker[0].length;
-    const within = nodesAt(state, start, 1);
+    const within = yamlNodesAt(state, start, 1);
 
     if (line.text.length === marker[0].length) {
         // Of a text in lines, only its own list ends.
@@ -41,7 +40,7 @@ export const continueYamlList: StateCommand = ({ state, dispatch }) => {
         return false;
     }
     // Part of what is in quotes or brackets is no item.
-    if (nodesAt(state, head, -1).some(({ name, from, to }) => /^(?:QuotedLiteral|FlowSequence|FlowMapping)$/.test(name) && from < head && head < to)) {
+    if (yamlNodesAt(state, head, -1).some(({ name, from, to }) => /^(?:QuotedLiteral|FlowSequence|FlowMapping)$/.test(name) && from < head && head < to)) {
         return false;
     }
     const before = line.text.slice(marker[0].length, head - line.from);
@@ -57,7 +56,8 @@ export const continueYamlList: StateCommand = ({ state, dispatch }) => {
     return true;
 };
 
-function nodesAt(state: EditorState, offset: number, side: -1 | 1): { name: string; from: number; to: number }[] {
+/// The nodes around a place, the innermost first; `side` says which of two that meet there.
+export function yamlNodesAt(state: EditorState, offset: number, side: -1 | 1): { name: string; from: number; to: number }[] {
     const nodes = [];
     const tree = ensureSyntaxTree(state, state.doc.lineAt(offset).to) ?? syntaxTree(state);
     for (let node: ReturnType<typeof tree.resolveInner> | null = tree.resolveInner(offset, side); node !== null; node = node.parent) {
