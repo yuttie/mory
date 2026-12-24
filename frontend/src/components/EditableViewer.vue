@@ -464,12 +464,18 @@ function reportCursor() {
     }
 }
 
-// Put an example in the text, and select what of it is there to be typed over.
-async function insertExample({ at, insert, select }: Insertion) {
+// An AI Action replaces the range it was given, which anything put in meanwhile would move.
+function refuseWhileLocked(): boolean {
     if (aiActionRunning.value) {
-        // It replaces the range it was given, which this would move.
         error.value = true;
         errorText.value = 'The text is locked until the AI Action is done';
+    }
+    return aiActionRunning.value;
+}
+
+// Put an example in the text, and select what of it is there to be typed over.
+async function insertExample({ at, insert, select }: Insertion) {
+    if (refuseWhileLocked()) {
         return;
     }
     if (simpleEditor.value) {
@@ -494,6 +500,10 @@ async function insertExample({ at, insert, select }: Insertion) {
     // Another note's text by now, whatever it says, or a newer one, which the place was not found in; or
     // asked for again by a reader who saw nothing come of it, who wants one.
     if (props.textId !== textId || props.modelValue !== text || asked !== examplesAsked) {
+        return;
+    }
+    // Or given to an action, which can be run on a text whose editor is not there yet.
+    if (refuseWhileLocked()) {
         return;
     }
     richEditor.value?.replaceRange(at, at, insert, select);

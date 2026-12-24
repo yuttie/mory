@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { mockBackend, uuid } from './backend';
+import { API_URL, mockBackend, uuid } from './backend';
 
 // An occurrence is offered in moried's zone and, as the calendar draws a rule, marked on the reader's
 // clock.
@@ -455,6 +455,32 @@ test('puts an example asked for before the editor is made in no other note', asy
     await expect(page.locator('.cm-content')).toBeVisible();
     await page.waitForTimeout(300);
     await expect(page.locator('.cm-line')).toHaveText(['---', 'tags: [work]', '---', '', '# Same', '']);
+});
+
+test('puts an example asked for before the editor is made in no text an AI Action holds', async ({ context, page }) => {
+    await mockBackend(context, {
+        '.mory/ai-actions.toml': '[fix]\nname = "Fix"\nprompt = "Fix it"\n',
+        'a.md': '---\ntags: [work]\n---\n\n# A\n',
+    });
+    await page.route(`${API_URL}v2/ai-action`, () => new Promise(() => undefined));
+    const { promise, resolve } = Promise.withResolvers<void>();
+    let held = false;
+    await page.route(/codemirror_lang-markdown/, async (route) => {
+        held = true;
+        await promise;
+        await route.fallback();
+    });
+    await page.goto('/note/a.md', { waitUntil: 'commit' });
+    await expect(page.getByRole('heading', { name: 'A', exact: true })).toBeVisible();
+    await page.keyboard.press('e');
+    await openSyntax(page);
+    test.skip(!held, 'A build names the language otherwise, and the editor is made at once');
+    await page.getByRole('region', { name: 'A whole day' }).getByRole('button', { name: 'Insert' }).click();
+    await page.getByTitle('AI Actions').click();
+    await page.getByRole('listitem').filter({ hasText: /^Fix$/ }).click();
+    resolve();
+    await expect(page.getByText('The text is locked until the AI Action is done')).toBeVisible();
+    await expect(page.locator('.cm-line')).toHaveText(['---', 'tags: [work]', '---', '', '# A', '']);
 });
 
 test('names the key that lists what can be written, of the key bindings in use', async ({ context, page }) => {
