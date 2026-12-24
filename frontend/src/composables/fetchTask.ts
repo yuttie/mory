@@ -2,6 +2,7 @@ import { ref, watch, onMounted } from 'vue';
 import type { Ref } from 'vue';
 
 import { type Task, getTask } from '@/api/task';
+import { whileSignedIn } from '@/signed-in';
 
 export function useFetchTask(taskPath: Ref<string>) {
     const task = ref<Task | undefined | null>(null);
@@ -27,7 +28,7 @@ export function useFetchTask(taskPath: Ref<string>) {
         error.value = null;
 
         try {
-            const [_etag, data] = await getTask(taskPath.value);
+            const [_etag, data] = await whileSignedIn(() => getTask(taskPath.value));
             if (req === current) {
                 task.value = data;
             }
@@ -50,7 +51,7 @@ export function useFetchTask(taskPath: Ref<string>) {
     const reread = async (): Promise<boolean> => {
         const req = ++current;
         try {
-            const [_etag, data] = await getTask(taskPath.value);
+            const [_etag, data] = await whileSignedIn(() => getTask(taskPath.value));
             if (req !== current) {
                 return false;
             }

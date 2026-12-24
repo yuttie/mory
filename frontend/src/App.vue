@@ -538,12 +538,14 @@
 
         <NewTaskDialog v-model="newTaskDialogIsVisible" />
         <QuickAddTasksDialog v-model="quickAddDialogIsVisible" />
+        <!-- These two stay through a session's expiring, with what was typed in them, but none is there
+             before the first login, with nothing of moried's to show yet. -->
         <ConfigDialog
-            v-if="appStore.hasToken"
+            v-if="appStore.hasBegun"
             v-model="configDialogIsVisible"
             v-on:after-leave="focusConfigActivator"
         />
-        <FileSearchDialog v-if="appStore.hasToken" />
+        <FileSearchDialog v-if="appStore.hasBegun" />
         <!-- One at a time, each until its reader has taken it or let it go. The next takes its place
              at once, so the second click of a double click lands on that one, which nobody has read
              yet, and does nothing. -->
@@ -571,42 +573,11 @@
             </template>
         </v-snackbar>
 
-        <div v-if="!appStore.hasToken" class="login-overlay">
-            <div class="form">
-                <v-alert type="error" v-show="appStore.loginError">
-                    {{ appStore.loginError }}
-                </v-alert>
-                <v-icon class="mx-auto">{{ mdiLock }}</v-icon>
-                <h2>Login</h2>
-                <form>
-                    <v-text-field
-                        v-on:keydown.enter="appStore.login(loginUsername, loginPassword)"
-                        v-model="loginUsername"
-                        label="Username"
-                        name="username"
-                        autocomplete="username"
-                        type="text"
-                        autofocus
-                        variant="outlined"
-                    ></v-text-field>
-                    <v-text-field
-                        v-on:keydown.enter="appStore.login(loginUsername, loginPassword)"
-                        v-model="loginPassword"
-                        label="Password"
-                        name="password"
-                        autocomplete="current-password"
-                        type="password"
-                        variant="outlined"
-                    ></v-text-field>
-                    <v-btn
-                        v-bind:loading="appStore.isLoggingIn"
-                        v-on:click="appStore.login(loginUsername, loginPassword)"
-                        color="primary"
-                        block
-                    >Login</v-btn>
-                </form>
-            </div>
-        </div>
+        <LoginDialog
+            v-if="!appStore.hasToken"
+            v-model:username="loginUsername"
+            v-model:password="loginPassword"
+        />
     </v-app>
 </template>
 
@@ -636,7 +607,6 @@ import {
     mdiHelp,
     mdiHomeOutline,
     mdiInformationOutline,
-    mdiLock,
     mdiLogout,
     mdiMagnify,
     mdiPlus,
@@ -653,6 +623,7 @@ import ConfigDialog from '@/components/ConfigDialog.vue';
 import FileSearchDialog from '@/components/FileSearchDialog.vue';
 import HealthMenuItem from '@/components/HealthMenuItem.vue';
 import IndexingStopsItem from '@/components/IndexingStopsItem.vue';
+import LoginDialog from '@/components/LoginDialog.vue';
 import NewTaskDialog from '@/components/NewTaskDialog.vue';
 import QuickAddTasksDialog from '@/components/QuickAddTasksDialog.vue';
 import TemplateMenuItem from '@/components/TemplateMenuItem.vue';
@@ -966,12 +937,7 @@ async function loadCustomCss() {
         document.head.appendChild(style);
     } catch (error) {
         if (error.response) {
-            if (error.response.status === 401) {
-                // Unauthorized
-                tokenExpired(async () => await loadCustomCss());
-                return;
-            }
-            else if (error.response.status === 404) {
+            if (error.response.status === 404) {
                 // CSS file not found, try LESS file
                 await loadCustomLess();
                 return;
@@ -1007,11 +973,7 @@ async function loadCustomLess() {
         document.head.appendChild(style);
     } catch (error) {
         if (error.response) {
-            if (error.response.status === 401) {
-                // Unauthorized
-                tokenExpired(async () => await loadCustomCss());
-            }
-            else if (error.response.status === 404) {
+            if (error.response.status === 404) {
                 // We can simply ignore the error
             }
             else {
@@ -1296,66 +1258,5 @@ watch(() => route.name, () => {
     font-weight: 300 !important;
     letter-spacing: 0.2em !important;
     overflow: visible;
-}
-
-.login-overlay {
-    // The lock is the screen's illustration rather than an icon in a row, so it is drawn at the
-    // size this screen wants it.
-    .v-icon {
-        font-size: 2rem;
-    }
-
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 100;
-
-    backdrop-filter: blur(16px);
-
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-
-    &::before,
-    &::after {
-        content: '';
-        flex: 1 1 0;
-    }
-
-    .form {
-        width: calc(100% - 20px);
-        max-width: 400px;
-        margin: 0 auto;
-        padding: 2em;
-
-        display: flex;
-        flex-direction: column;
-
-        & > * {
-            margin-top: 1em;
-        }
-
-        .field label {
-            color: #000;
-            text-shadow: 0 0 2px rgba(255, 255, 255, 0.5);
-        }
-
-        .field {
-            text-align: left;
-            display: flex;
-            flex-direction: column;
-            width: 20em;
-
-            label {
-                font-weight: bold;
-            }
-        }
-
-        button {
-            padding: 0.5em 1em;
-        }
-    }
 }
 </style>

@@ -235,7 +235,6 @@ import type { FileRow } from '@/composables/fileRows';
 import { useLocalStorage } from '@/composables/localStorage';
 import { isInOverlay, isTyping, useShortcuts } from '@/keyboard';
 
-import axios from 'axios';
 
 const DATE_COLUMNS = ['dueBy', 'deadline', 'starts'] as const;
 
@@ -266,7 +265,7 @@ const queryText = ref('');
 const isLoading = ref(false);
 const error = ref(false);
 const errorText = ref('');
-const { tellFailure, isLeft } = useFailureNotice((message) => {
+const { tellFailure } = useFailureNotice((message) => {
     errorText.value = message;
     error.value = true;
 });
@@ -597,11 +596,6 @@ async function deleteEach(paths: string[]) {
                 }
             }
             catch (err) {
-                if (!isLeft() && axios.isAxiosError(err) && err.response?.status === 401) {
-                    // Unauthorized. What is left is still selected, for the retry to delete.
-                    emit('tokenExpired', () => deleteSelected());
-                    return;
-                }
                 kept.push({ name, why: refusalOf(err) ?? (err instanceof Error ? err.message : String(err)) });
             }
         }

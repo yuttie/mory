@@ -26,8 +26,12 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
     let failed = false;
     let loading: Promise<void> | null = null;
     let requested = false;
-    function load(): Promise<void> {
+    // Whether the read last asked for is the assessment's alone, made with nobody asking, which is
+    // refused in an expired session rather than have it ask for a login.
+    let quiet = false;
+    function load(quietly = false): Promise<void> {
         requested = true;
+        quiet = quietly;
         if (loading) {
             return loading;
         }
@@ -41,6 +45,7 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
                         const file = await files.readVersion(
                             TASK_ASSESSMENT_PROMPT_PATH,
                             version.value === 'absent' ? undefined : version.value,
+                            quiet,
                         );
                         // `null` is the version already held, unchanged by this commit.
                         if (file.content !== null) {
@@ -76,17 +81,18 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
         return loading;
     }
     /// Settled once the prompt of the latest commit is read. A read that failed is tried again, and
-    /// a commit not yet read is read now, rather than when its watcher gets round to it.
-    function ready(): Promise<void> {
-        if (!loading && (failed || readOf !== files.commitId)) {
-            return load();
+    /// a commit not yet read is read now, rather than when its watcher gets round to it. One under
+    /// way for an assessment is made again for anyone else, who has the reader log in for it.
+    function ready(quietly = false): Promise<void> {
+        if (loading ? quiet && !quietly : failed || readOf !== files.commitId) {
+            return load(quietly);
         }
         return loading ?? Promise.resolve();
     }
     /// The prompt to assess with, once the latest commit's is read. Refused while no read has
     /// succeeded, since the default would quietly answer a different question than the user's own.
     async function current(): Promise<string> {
-        await ready();
+        await ready(true);
         if (!hasRead) {
             throw new Error(`${TASK_ASSESSMENT_PROMPT_PATH} could not be read: ${error.value}`);
         }
