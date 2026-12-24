@@ -212,6 +212,9 @@ test('asks about leaving over the login a save asked for', async ({ context, pag
     await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
     await page.goBack();
     const leaveIt = leaveQuestion(page).getByRole('button', { name: 'Leave' });
+    // Once the question has opened: until Vuetify counts it as the topmost dialog, a moment after it
+    // is drawn, the login takes back a focus that moves.
+    await leaveIt.click({ trial: true });
     await leaveIt.focus();
     await expect(leaveIt).toBeFocused();
     await page.keyboard.press('Enter');
