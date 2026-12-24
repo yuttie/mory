@@ -217,7 +217,7 @@ import {
     mdiViewListOutline,
 } from '@mdi/js';
 
-import { compareTags } from '@/api';
+import { compareTags, refusalOf } from '@/api';
 import { tagsOf } from '@/tags';
 
 import { useFilesStore } from '@/stores/files';
@@ -576,32 +576,51 @@ async function deleteSelected() {
 }
 
 async function deleteEach(paths: string[]) {
-    for (const path of paths) {
-        const id = tasks.idByPath(path);
-        try {
-            // A task as the task view deletes it, which refuses one with subtasks: they are in the
-            // directory it names, which deleting its file would leave at the top of the tree.
-            // Either store drops the entry from the shared list and invalidates its cache.
-            const deleted = await (id === undefined ? files.remove(path) : tasks.remove(path));
-            if (!deleted) {
-                tellFailure(`Something wrong happened when deleting ${path}`);
+    // Told together once all were asked for, rather than each over the one before, of which a view
+    // left would show every one in turn.
+    const kept: { name: string; why: string }[] = [];
+    try {
+        for (const path of paths) {
+            const id = tasks.idByPath(path);
+            const name = id === undefined ? path : `"${tasks.node(id)?.title || 'Untitled'}"`;
+            try {
+                // A task as the task view deletes it, which refuses one with subtasks: they are in the
+                // directory it names, which deleting its file would leave at the top of the tree.
+                // Either store drops the entry from the shared list and invalidates its cache.
+                const deleted = await (id === undefined ? files.remove(path) : tasks.remove(path));
+                if (!deleted) {
+                    kept.push({ name, why: 'Something wrong happened.' });
+                }
+                else {
+                    // Gone, so a second press would only ask to delete it again, and be refused.
+                    selected.value = selected.value.filter((each) => each !== path);
+                }
             }
-            else {
-                // Gone, so a second press would only ask to delete it again, and be refused.
-                selected.value = selected.value.filter((each) => each !== path);
+            catch (err) {
+                if (!isLeft() && axios.isAxiosError(err) && err.response?.status === 401) {
+                    // Unauthorized. What is left is still selected, for the retry to delete.
+                    emit('tokenExpired', () => deleteSelected());
+                    return;
+                }
+                kept.push({ name, why: refusalOf(err) ?? (err instanceof Error ? err.message : String(err)) });
             }
-        }
-        catch (err) {
-            if (!isLeft() && axios.isAxiosError(err) && err.response?.status === 401) {
-                // Unauthorized. What is left is still selected, for the retry to delete.
-                emit('tokenExpired', () => deleteSelected());
-                return;
-            }
-            tellFailure(id === undefined
-                ? String(err)
-                : `Could not delete "${tasks.node(id)?.title || 'Untitled'}": ${err instanceof Error ? err.message : String(err)}`);
         }
     }
+    finally {
+        if (kept.length > 0) {
+            tellFailure(undeleted(kept));
+        }
+    }
+}
+
+// Which files were not deleted, and why, with those kept for one reason named together.
+function undeleted(kept: { name: string; why: string }[]): string {
+    const namesByReason = new Map<string, string[]>();
+    for (const { name, why } of kept) {
+        namesByReason.set(why, [...namesByReason.get(why) ?? [], name]);
+    }
+    return [...namesByReason].map(([why, names]) =>
+        `Could not delete ${names.length > 3 ? `${names.length} files` : names.join(', ')}: ${why}`).join(' ');
 }
 
 // Watchers
