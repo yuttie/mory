@@ -1,0 +1,145 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { AxiosError } from 'axios';
+
+const app = vi.hoisted(() => ({
+    token: 'first' as string | null,
+    waiting: [] as (() => void)[],
+    logins: 0,
+    logIn(token: string): void {
+        app.token = token;
+        for (const callback of app.waiting.splice(0)) {
+            callback();
+        }
+    },
+}));
+vi.mock('@/idb', () => ({ clearEntries: vi.fn(), readCacheBase: vi.fn(), applyEntryDelta: vi.fn(), readEntriesAt: vi.fn(), readEntryAt: vi.fn(), replaceEntries: vi.fn() }));
+// Each write moried is asked for, refused until the reader has logged in again.
+const api = vi.hoisted(() => {
+    const answers: Record<string, unknown> = {
+        saveFileChecked: 'v2',
+        saveNoteChecked: { version: 'v2', content: '# A' },
+        addNote: undefined,
+        renameNote: [['a.md', 'b.md']],
+        moveNote: [['a.md', 'b/a.md']],
+        moveTask: [['.tasks/a.md', '.tasks/b/a.md']],
+        changePlans: { commit: 'C2' },
+        deleteNote: { data: true },
+        changeTask: { commit: 'C2' },
+        createTasks: { commit: 'C2' },
+        deleteTask: undefined,
+        uploadFiles: { data: [['file', 'success', null]] },
+    };
+    return { answers, asked: [] as string[] };
+});
+vi.mock('@/api', () => Object.fromEntries(Object.entries(api.answers).map(([name, answer]) => [name, async () => {
+    api.asked.push(`${name} as ${app.token}`);
+    if (app.token !== 'second') {
+        throw refused(401);
+    }
+    return answer;
+}])));
+
+import { useFilesStore } from '@/stores/files';
+import { provideSession, whileSignedIn } from '@/signed-in';
+
+function refused(status: number): AxiosError {
+    return new AxiosError('Refused', undefined, undefined, undefined, { status } as AxiosError['response']);
+}
+
+beforeEach(() => {
+    app.token = 'first';
+    app.waiting = [];
+    app.logins = 0;
+    api.asked = [];
+    setActivePinia(createPinia());
+    provideSession({
+        token: () => app.token,
+        renew: () => new Promise((resolve) => {
+            app.logins += app.token === null ? 0 : 1;
+            app.token = null;
+            app.waiting.push(resolve);
+        }),
+    });
+});
+
+describe('whileSignedIn', () => {
+    it('asks again after the login, as often as the session has expired', async () => {
+        const ask = vi.fn(async () => {
+            if (app.token !== 'third') {
+                throw refused(401);
+            }
+            return 'done';
+        });
+        const asking = whileSignedIn(ask);
+        await vi.waitFor(() => expect(app.waiting).toHaveLength(1));
+        expect(ask).toHaveBeenCalledTimes(1);
+        app.logIn('second');
+        await vi.waitFor(() => expect(app.waiting).toHaveLength(1));
+        app.logIn('third');
+        await expect(asking).resolves.toBe('done');
+        expect(ask).toHaveBeenCalledTimes(3);
+        expect(app.logins).toBe(2);
+    });
+
+    it('asks for no login where the reader has logged in since it asked', async () => {
+        let refuse!: (error: unknown) => void;
+        const ask = vi.fn()
+            .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+                refuse = reject;
+            }))
+            .mockResolvedValueOnce('done');
+        const asking = whileSignedIn(ask);
+        app.logIn('second');
+        refuse(refused(401));
+        await expect(asking).resolves.toBe('done');
+        expect(app.logins).toBe(0);
+        expect(app.token).toBe('second');
+    });
+
+    it('waits for the login another request asked for', async () => {
+        const answers = [Promise.reject(refused(401)), Promise.reject(refused(401)), Promise.resolve('done'), Promise.resolve('done')];
+        const asking = [0, 1].map(() => whileSignedIn(() => answers.shift()!));
+        await vi.waitFor(() => expect(app.waiting).toHaveLength(2));
+        app.logIn('second');
+        await expect(Promise.all(asking)).resolves.toEqual(['done', 'done']);
+        expect(app.logins).toBe(1);
+    });
+
+    it('leaves any other failure to who asked', async () => {
+        for (const failure of [refused(412), refused(500), new AxiosError('Network Error'), new Error('Not of the network')]) {
+            await expect(whileSignedIn(() => Promise.reject(failure))).rejects.toBe(failure);
+        }
+        expect(app.logins).toBe(0);
+    });
+});
+
+describe('the files store, where the session has expired', () => {
+    const files = () => useFilesStore();
+    const writes: Record<string, () => Promise<unknown>> = {
+        saveFileChecked: () => files().writeChecked('.mory/tasks.yaml', '', 'v1'),
+        saveNoteChecked: () => files().writeNote('a.md', '# A', 'v1'),
+        addNote: () => files().write('.mory/default_config.yaml', ''),
+        renameNote: () => files().rename('a.md', 'b.md'),
+        moveNote: () => files().moveNote('a.md', 'b'),
+        moveTask: () => files().moveTask('.tasks/a.md', null),
+        changePlans: () => files().changePlans([]),
+        deleteNote: () => files().remove('a.md'),
+        changeTask: () => files().changeTask('.tasks/a.md', 'v1', {}),
+        createTasks: () => files().createTasks([]),
+        deleteTask: () => files().removeTask('.tasks/a.md'),
+        uploadFiles: () => files().upload(new FormData()),
+    };
+    it('knows every write above', () => {
+        expect(Object.keys(writes)).toEqual(Object.keys(api.answers));
+    });
+    for (const [name, write] of Object.entries(writes)) {
+        it(`asks for ${name} again after the login`, async () => {
+            const writing = write();
+            await vi.waitFor(() => expect(app.waiting).toHaveLength(1));
+            app.logIn('second');
+            await writing;
+            expect(api.asked).toEqual([`${name} as first`, `${name} as second`]);
+        });
+    }
+});

@@ -182,7 +182,7 @@ for (const [to, path] of [
     });
 }
 
-test('saves nothing at the address gone back to from a login a save asked for', async ({ context, page }) => {
+test('saves a note at its own address where its reader goes back from the login the save asked for', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await expireSession(page, 'notes/new.md');
     await page.goto('/note/none.md');
@@ -195,9 +195,30 @@ test('saves nothing at the address gone back to from a login a save asked for', 
     await expect(page).toHaveURL(/none\.md$/);
     await logIn(page);
     await expect(page.getByRole('heading', { name: 'Not Found' })).toBeVisible();
-    await page.waitForTimeout(300);
-    expect(repository.writes).toEqual([]);
-    await expect(page.getByText('"new.md", left meanwhile, was not saved: the session had expired.')).toBeVisible();
+    await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual(['new.md']);
+    await expect(page).toHaveURL(/none\.md$/);
+});
+
+// Asked over the login, which the browser's Back is not kept from, and answered with the keyboard.
+test('asks about leaving over the login a save asked for', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/other.md');
+    await expect(page).toHaveTitle(/^Other /);
+    await push(page, '/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    await type(page, 'typed');
+    await expireSession(page, 'notes/plan.md');
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
+    await page.goBack();
+    const leaveIt = leaveQuestion(page).getByRole('button', { name: 'Leave' });
+    await leaveIt.focus();
+    await expect(leaveIt).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/other\.md$/);
+    await logIn(page);
+    await expect.poll(() => repository.writes.map(({ path, content }) => [path, content.includes('typed')])).toEqual([['plan.md', true]]);
+    await expect(page).toHaveTitle(/^Other /);
 });
 
 // Coming back to the window compares the note shown with what is upstream, and a click on an event

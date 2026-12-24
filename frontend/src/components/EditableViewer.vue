@@ -124,6 +124,7 @@ import { CliPrettify } from 'markdown-table-prettify';
 import { chunkMarkdownByHeadings } from '@/markdown-utils';
 import { buildScrollMap, lineAtOffset, offsetAtLine, type ScrollAnchor } from '@/scroll-map';
 import { renderMarkdown } from '@/markdown';
+import { whileSignedIn } from '@/signed-in';
 import { changesBetween, selectionAfter } from '@/text-changes';
 
 // Props
@@ -508,7 +509,7 @@ async function executeAiAction(
 
     aiActionsRunIn.value.add(selection.textId);
     try {
-        const result = await runAiActionRequest(prompt);
+        const result = await whileSignedIn(() => runAiActionRequest(prompt));
         const place = placeOf(selection);
         if (place === null) {
             // Kept for its reader, who would otherwise find nothing of what they asked for.
