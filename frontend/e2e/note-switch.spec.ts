@@ -368,3 +368,23 @@ for (const [to, shown] of [['/note/other.md', /^Other /], ['/files', /^Files /]]
         await expect(page.getByText('"plan.md", left meanwhile, was not renamed: No room for it.')).toBeVisible();
     });
 }
+
+// Back on the note by way of another view, its reader has a view of it that was not asked for the rename.
+test('says of a note left for the files and come back to that it was not renamed', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    await page.getByRole('button', { name: 'Rename' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('textbox', { name: 'New name' }).fill('project.md');
+    await expect(dialog.getByRole('button', { name: 'Rename', exact: true })).toBeEnabled();
+    await page.route(`${API_URL}v2/renames`, (route) => route.fulfill({ status: 409, body: 'No room for it.', contentType: 'text/plain' }));
+    const answer = await hold(page, 'v2/renames');
+    await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
+    await push(page, '/files');
+    await expect(page).toHaveTitle(/^Files /);
+    await push(page, '/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    answer();
+    await expect(page.getByText('"plan.md", left meanwhile, was not renamed: No room for it.')).toBeVisible();
+});
