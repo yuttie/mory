@@ -366,10 +366,7 @@ export const useTasksStore = defineStore('tasks', () => {
         // The note is listed before the write as after it, so its path shows nothing: the status
         // the listing gives it does. Returning before that would let a caller drawing the task in
         // its new column meanwhile hand it back to a listing that still has it in the old one.
-        await subset.settle(
-            path,
-            (entry) => (entry.metadata as TaskMetadata | null)?.task?.status?.kind === status.kind,
-        );
+        await listed(path, (task) => task?.status?.kind === status.kind);
     }
 
     // Change the estimate alone, of the version the view drew, as `setStatus` changes the status:
@@ -382,10 +379,19 @@ export const useTasksStore = defineStore('tasks', () => {
         catch (error) {
             throw await refusedAsListed(error, 'Its estimate', version);
         }
-        await subset.settle(
-            path,
-            (entry) => (entry.metadata as TaskMetadata | null)?.task?.estimate === estimate,
-        );
+        await listed(path, (task) => task?.estimate === estimate);
+    }
+
+    // Waits for the listing to show a change just made of the task at `path`, which `shows` tells
+    // by what the listing gives of it. Rejects with `SavedUnlisted` where it could not be
+    // refreshed: the change is made, and the views go on showing the task as it was.
+    async function listed(path: string, shows: (task: TaskMetadata['task']) => boolean): Promise<void> {
+        try {
+            await subset.settle(path, (entry) => shows((entry.metadata as TaskMetadata | null)?.task));
+        }
+        catch (error) {
+            throw new SavedUnlisted(undefined, error);
+        }
     }
 
     // Only a task with nothing under it. Its subtasks live in the directory it names, which
@@ -423,8 +429,15 @@ export const useTasksStore = defineStore('tasks', () => {
             }
             throw error;
         }
-        await subset.settle(path, false);
+        await afterPatch(path, false);
         return true;
+    }
+
+    // Waits for the listing moried gives after a deletion or a move, which the files store has made
+    // in the listing here already. So one that cannot be had leaves nothing to say: the task is shown
+    // where it went, or gone, and failing here would tell its reader that it was not moved or deleted.
+    async function afterPatch(path: string, there: boolean): Promise<void> {
+        await subset.settle(path, there).catch(() => undefined);
     }
 
     // Move a task and everything under it.
@@ -442,7 +455,7 @@ export const useTasksStore = defineStore('tasks', () => {
     function move(id: UUID, newParent: UUID | null): Promise<void> {
         const renamed = renaming.then(() => renameSubtree(id, newParent));
         renaming = renamed.catch(() => undefined);
-        return renamed.then((path) => path === null ? undefined : subset.settle(path, true));
+        return renamed.then((path) => path === null ? undefined : afterPatch(path, true));
     }
 
     // Asks moried for a move, and gives the task's new path, or null for a move that changes
