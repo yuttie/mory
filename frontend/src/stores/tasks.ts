@@ -42,14 +42,30 @@ import { tagsOf } from '@/tags';
 
 // A save that landed, though the listing could not be brought to show it. No failed save: one tried
 // again would be checked against the version read before it, find this one there, and be refused
-// as a change made elsewhere. `written` is the note the save left, as `save` resolves to.
+// as a change made elsewhere. `written` is the note the save left, as `save` resolves to, and `unread`
+// what does not show it.
 export class SavedUnlisted extends Error {
-    constructor(readonly written: TaskWritten | undefined, cause: unknown) {
+    constructor(readonly written: TaskWritten | undefined, cause: unknown, unread = 'the task list') {
         super(
-            `the task list could not be refreshed: ${cause instanceof Error ? cause.message : String(cause)}`,
+            `${unread} could not be refreshed: ${cause instanceof Error ? cause.message : String(cause)}`,
             { cause },
         );
         this.name = 'SavedUnlisted';
+    }
+}
+
+// Waits for `write`, and gives what it could not be brought to show, for a caller with more to do once
+// it has landed. Anything else it rejects with is thrown on.
+export async function unlistedOf(write: Promise<unknown>): Promise<SavedUnlisted | null> {
+    try {
+        await write;
+        return null;
+    }
+    catch (error) {
+        if (error instanceof SavedUnlisted) {
+            return error;
+        }
+        throw error;
     }
 }
 

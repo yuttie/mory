@@ -603,7 +603,7 @@ import { statusColor, statusGround } from '@/status-color';
 import { statusIcon } from '@/status-icon';
 import { tagsOf } from '@/tags';
 import { useFilesStore } from '@/stores/files';
-import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
+import { SavedUnlisted, unlistedOf, useTasksStore } from '@/stores/tasks';
 import { usePlansStore } from '@/stores/plans';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { useZoneStore } from '@/stores/zone';
@@ -961,7 +961,7 @@ async function run(operation: () => Promise<void>, uuid?: string | null, tell = 
         await operation();
     }
     catch (failure) {
-        // Written all the same, though the view goes on showing the task as it was.
+        // Written all the same, though the view goes on showing the task or its day as it was.
         tell(failure instanceof SavedUnlisted ? `The change was made, but ${failure.message}` : failure instanceof Error ? failure.message : String(failure), undefined, about);
     }
     finally {
@@ -1010,8 +1010,11 @@ async function complete(date: string, uuid: string): Promise<void> {
         throw new Error('The task no longer exists.');
     }
     // Record effort before completing the note; a failure leaves a truthful work record to retry.
-    await plans.recordResult(date, uuid, 'worked');
+    const unlisted = await unlistedOf(plans.recordResult(date, uuid, 'worked'));
     await tasks.setStatus(task.path, makeDefaultStatus('done'), task.version);
+    if (unlisted !== null) {
+        throw unlisted;
+    }
 }
 // Where a task left unfinished goes on: the day after, or today for a day gone by. Collect undone
 // passes over a day worked on, so without this a task set down for the day is on no day at all.
@@ -1030,8 +1033,12 @@ async function logWork(): Promise<void> {
     const date = logDate.value;
     const task = logTask.value;
     if (date && task) {
-        await plans.logWork(date, task);
+        const unlisted = await unlistedOf(plans.logWork(date, task));
+        // Closed once it is logged, whether the plan can show it or not: it would be logged again.
         logDate.value = null;
+        if (unlisted !== null) {
+            throw unlisted;
+        }
     }
 }
 async function collect(): Promise<void> {
