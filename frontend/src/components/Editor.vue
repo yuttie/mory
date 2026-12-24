@@ -15,6 +15,7 @@
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 
 import { EDITOR_FONT_SIZE, useConfigValue } from '@/config';
+import { changesBetween, selectionAfter } from '@/text-changes';
 import { isSaveKey } from '@/keyboard';
 import { Compartment, EditorState, Extension, Prec, SelectionRange } from '@codemirror/state';
 import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers, highlightActiveLine, highlightActiveLineGutter, scrollPastEnd, BlockInfo } from '@codemirror/view';
@@ -525,7 +526,14 @@ watch([() => props.value, () => props.textId], ([value, textId], [, textIdBefore
     }
 
     const currentValue = editor.state.doc.toString();
-    if (value !== currentValue) {
+    if (value !== currentValue && !isAnotherText) {
+        // The same text changed elsewhere, as by a save, which gives a new note its `created_at`. Only what
+        // differs is changed, so that the cursors, and what is shown and folded, stay in the text they are in.
+        const { state } = editor;
+        const changes = state.changes(changesBetween(currentValue, state.toText(value).toString()));
+        editor.dispatch({ changes, selection: selectionAfter(state.selection, changes, currentValue) });
+    }
+    else if (value !== currentValue) {
         const selection = editor.state.selection.main;
         editor.dispatch({
             changes: { from: 0, to: currentValue.length, insert: value },

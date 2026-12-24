@@ -106,6 +106,7 @@ import {
     mdiXml,
 } from '@mdi/js';
 
+import { ChangeSet, EditorSelection } from '@codemirror/state';
 import { useAppStore } from '@/stores/app';
 import { useLocalStorage } from '@/composables/localStorage';
 
@@ -123,6 +124,7 @@ import { CliPrettify } from 'markdown-table-prettify';
 import { chunkMarkdownByHeadings } from '@/markdown-utils';
 import { buildScrollMap, lineAtOffset, offsetAtLine, type ScrollAnchor } from '@/scroll-map';
 import { renderMarkdown } from '@/markdown';
+import { changesBetween, selectionAfter } from '@/text-changes';
 
 // Props
 const props = withDefaults(defineProps<{
@@ -987,6 +989,16 @@ function blur() {
     (editor.value as InstanceType<typeof Editor> | HTMLTextAreaElement).blur();
 }
 
+// A textarea moves its cursor to the end of a text put in it. Called just before one is, this puts the
+// cursor, or what is selected, back where it was in the text, as the rich editor does by itself.
+async function keepSelection(textArea: HTMLTextAreaElement) {
+    const { value: before, selectionStart, selectionEnd, selectionDirection } = textArea;
+    await nextTick();
+    const changes = ChangeSet.of(changesBetween(before, textArea.value), before.length);
+    const { from, to } = selectionAfter(EditorSelection.single(selectionStart, selectionEnd), changes, before).main;
+    textArea.setSelectionRange(from, to, selectionDirection);
+}
+
 // Watchers
 watch(highlightjsTheme, applyHighlightjsTheme);
 watch(useSimpleEditor, async (simple) => {
@@ -1014,6 +1026,9 @@ watch([() => props.modelValue, () => props.textId], ([value, textId], [, previou
     if (renderTimeoutId.value) {
         window.clearTimeout(renderTimeoutId.value);
         renderTimeoutId.value = null;
+    }
+    if (simpleEditor.value !== null && textId === previousTextId) {
+        void keepSelection(simpleEditor.value);
     }
     updateRendered();
 });
