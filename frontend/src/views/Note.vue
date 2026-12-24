@@ -599,6 +599,9 @@ const editorMode = computed(() => {
     else if (/\.less$/i.test(notePath.value)) {
         return 'less';
     }
+    else if (/\.ya?ml$/i.test(notePath.value)) {
+        return 'yaml';
+    }
     else {
         return 'markdown';
     }

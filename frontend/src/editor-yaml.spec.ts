@@ -5,6 +5,7 @@ import { EditorState, type Extension } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 
 import { frontmatterCompletion, withFrontmatter } from '@/editor-frontmatter';
+import { yamlFile } from '@/editor-yaml';
 
 // `|` is the cursor, before and after a line is begun there.
 function enter(written: string, extensions: Extension): string {
@@ -36,7 +37,11 @@ describe('a line begun in YAML', () => {
         ['in a text, after a line further in', 'a: >-\n  one\n    two|\n  three', 'a: >-\n  one\n    two\n    |\n  three'],
     ];
 
-    it.each(CASES)('is indented %s', (_where, yaml, expected) => {
+    it.each(CASES)('is indented %s, in a file', (_where, yaml, expected) => {
+        expect(enter(yaml, yamlFile())).toBe(expected);
+    });
+
+    it.each(CASES)('is indented %s, in a note', (_where, yaml, expected) => {
         const inNote = (text: string) => `---\n${text}\n---\n\nText:\n`;
         const extensions = [withFrontmatter(markdown()), frontmatterCompletion(() => undefined)];
         expect(enter(inNote(yaml), extensions)).toBe(inNote(expected));
