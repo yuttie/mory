@@ -431,7 +431,13 @@ export const useFilesStore = defineStore('files', () => {
 
     // Each file's form field, "success" or "error", and for an error why moried refused it.
     async function upload(formData: FormData): Promise<[string, string, string | null][]> {
-        const res = await whileSignedIn(() => api.uploadFiles(formData));
+        const res = await whileSignedIn(async () => {
+            // Asked first, for the 401 of an expired session: moried refuses the upload itself before
+            // it has read the files, and Firefox gives one of some megabytes, still being sent by
+            // then, as a connection reset, which says nothing of the session.
+            await api.getHeadCommitId();
+            return api.uploadFiles(formData);
+        });
         invalidate();
         return res.data;
     }

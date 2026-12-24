@@ -30,11 +30,12 @@ const api = vi.hoisted(() => {
         changeTask: { commit: 'C2' },
         createTasks: { commit: 'C2' },
         deleteTask: undefined,
-        uploadFiles: { data: [['file', 'success', null]] },
     };
     return { answers, asked: [] as string[] };
 });
-vi.mock('@/api', () => Object.fromEntries(Object.entries(api.answers).map(([name, answer]) => [name, async () => {
+// An upload is apart from them, asked for once something smaller has been answered.
+const uploading = vi.hoisted(() => ({ getHeadCommitId: 'C1', uploadFiles: { data: [['file', 'success', null]] } }));
+vi.mock('@/api', () => Object.fromEntries(Object.entries({ ...api.answers, ...uploading }).map(([name, answer]) => [name, async () => {
     api.asked.push(`${name} as ${app.token}`);
     if (app.token !== 'second') {
         throw refused(401);
@@ -132,7 +133,6 @@ describe('the files store, where the session has expired', () => {
         changeTask: () => files().changeTask('.tasks/a.md', 'v1', {}),
         createTasks: () => files().createTasks([]),
         deleteTask: () => files().removeTask('.tasks/a.md'),
-        uploadFiles: () => files().upload(new FormData()),
     };
     it('is asked for each of them below', () => {
         expect(Object.keys(requests)).toEqual(Object.keys(api.answers));
@@ -146,6 +146,14 @@ describe('the files store, where the session has expired', () => {
             expect(api.asked).toEqual([`${name} as first`, `${name} as second`]);
         });
     }
+
+    it('sends an upload only once the session is known to hold', async () => {
+        const uploaded = files().upload(new FormData());
+        await vi.waitFor(() => expect(app.waiting).toHaveLength(1));
+        app.logIn('second');
+        await expect(uploaded).resolves.toEqual([['file', 'success', null]]);
+        expect(api.asked).toEqual(['getHeadCommitId as first', 'getHeadCommitId as second', 'uploadFiles as second']);
+    });
 
     // Its reader can leave the note under the login and come back to it.
     it('reads a note only once the save of it that waits for the login is made', async () => {
