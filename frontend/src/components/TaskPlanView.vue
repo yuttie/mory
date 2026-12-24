@@ -561,7 +561,7 @@
                     </v-btn>
                     <v-btn
                         v-bind:disabled="!logTask || busy"
-                        v-on:click="run(logWork)"
+                        v-on:click="run(logWork, logTask)"
                     >
                         Log work
                     </v-btn>
@@ -947,17 +947,21 @@ function onContextMenu(event: MouseEvent): void {
 function onClone(event: { clone: HTMLElement }): void {
     event.clone.classList.add('vacated');
 }
-async function run(operation: () => Promise<void>, tell = tellFailure): Promise<void> {
+// `uuid` is the task `operation` changes something of, called what it is as the change is asked for:
+// the listing taken again as one is refused may hold it no longer.
+async function run(operation: () => Promise<void>, uuid?: string | null, tell = tellFailure): Promise<void> {
     if (busy.value) {
         return;
     }
+    const task = uuid ? taskOf(uuid) : undefined;
+    const about = task ? task.title || 'Untitled' : uuid ?? undefined;
     busy.value = true;
     error.value = '';
     try {
         await operation();
     }
     catch (failure) {
-        tell(failure instanceof Error ? failure.message : String(failure));
+        tell(failure instanceof Error ? failure.message : String(failure), undefined, about);
     }
     finally {
         busy.value = false;
@@ -966,7 +970,7 @@ async function run(operation: () => Promise<void>, tell = tellFailure): Promise<
 // What the menu does, after which it has nothing more to say.
 function act(operation: () => Promise<void>): void {
     menuOpen.value = false;
-    void run(operation);
+    void run(operation, chosen.value?.row.entry.task);
 }
 function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry; newIndex: number }; moved?: { element: Row; newIndex: number } }): void {
     // A day-to-day drop also emits `removed`; the destination persists both sides together.
@@ -987,7 +991,7 @@ function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry;
             // A day is reordered as an entry is moved to another: to its place among the rest.
             await plans.moveTask(date, date, event.moved.element.entry.task, event.moved.newIndex);
         }
-    });
+    }, event.added?.element.task ?? event.moved?.element.entry.task);
 }
 function saveEstimate(): void {
     const task = chosen.value?.row.task;
@@ -1081,7 +1085,7 @@ async function add(): Promise<void> {
 
 // Read when the months shown change, not at every step, as the Schedule view reads them.
 const shownMonths = computed(() => [...new Set(dates.value.map((date) => date.slice(0, 7)))]);
-watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value), showError); }, { immediate: true });
+watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value), null, showError); }, { immediate: true });
 watch([eventWindow, () => calendars.subscriptionRevision], ([window]) => {
     calendars.load(window.from, window.to).catch((failure) => {
         // A calendar that fails is reported per calendar in the response; this is the request

@@ -193,14 +193,14 @@
                                         v-bind:disabled="busy || !taskOf(entry.task)"
                                         label="Worked"
                                         title="Worked on this day"
-                                        v-on:update:model-value="run(() => plans.recordResult(date, entry.task, $event ? 'worked' : undefined))"
+                                        v-on:update:model-value="run(() => plans.recordResult(date, entry.task, $event ? 'worked' : undefined), entry.task)"
                                     />
                                     <v-btn
                                         v-if="taskOf(entry.task) && !['done', 'canceled'].includes(taskOf(entry.task)?.metadata?.task?.status?.kind ?? '')"
                                         variant="text"
                                         size="x-small"
                                         v-bind:disabled="busy"
-                                        v-on:click="run(() => complete(date, entry.task))"
+                                        v-on:click="run(() => complete(date, entry.task), entry.task)"
                                     >
                                         Complete task
                                     </v-btn>
@@ -208,7 +208,7 @@
                                         variant="text"
                                         size="x-small"
                                         v-bind:disabled="busy"
-                                        v-on:click="run(() => plans.recordResult(date, entry.task, 'missed'))"
+                                        v-on:click="run(() => plans.recordResult(date, entry.task, 'missed'), entry.task)"
                                     >
                                         Missed
                                     </v-btn>
@@ -216,7 +216,7 @@
                                         variant="text"
                                         size="x-small"
                                         v-bind:disabled="busy"
-                                        v-on:click="run(() => plans.unplanTask(date, entry.task))"
+                                        v-on:click="run(() => plans.unplanTask(date, entry.task), entry.task)"
                                     >
                                         Remove
                                     </v-btn>
@@ -254,7 +254,7 @@
                     </v-btn>
                     <v-btn
                         v-bind:disabled="!logTask || busy"
-                        v-on:click="run(logWork)"
+                        v-on:click="run(logWork, logTask)"
                     >
                         Log work
                     </v-btn>
@@ -330,17 +330,21 @@ function onContextMenu(event: MouseEvent): void {
 function onClone(event: { clone: HTMLElement }): void {
     event.clone.classList.add('vacated');
 }
-async function run(operation: () => Promise<void>, tell = tellFailure): Promise<void> {
+// `uuid` is the task `operation` changes something of, called what it is as the change is asked for:
+// the listing taken again as one is refused may hold it no longer.
+async function run(operation: () => Promise<void>, uuid?: string | null, tell = tellFailure): Promise<void> {
     if (busy.value) {
         return;
     }
+    const task = uuid ? taskOf(uuid) : undefined;
+    const about = task ? task.title || 'Untitled' : uuid ?? undefined;
     busy.value = true;
     error.value = '';
     try {
         await operation();
     }
     catch (failure) {
-        tell(String(failure));
+        tell(String(failure), undefined, about);
     }
     finally {
         busy.value = false;
@@ -365,7 +369,7 @@ function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry;
             // A day is reordered as an entry is moved to another: to its place among the rest.
             await plans.moveTask(date, date, event.moved.element.task, event.moved.newIndex);
         }
-    });
+    }, event.added?.element.task ?? event.moved?.element.task);
 }
 async function complete(date: string, uuid: string): Promise<void> {
     const task = taskOf(uuid);
@@ -391,7 +395,7 @@ async function collect(): Promise<void> {
 // round trip, so a day at a time it would drop the next click on nearly every step, and the store
 // already reads each month it holds again at every commit.
 const shownMonths = computed(() => [...new Set(dates.value.map((date) => date.slice(0, 7)))]);
-watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value), showError); }, { immediate: true });
+watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value), null, showError); }, { immediate: true });
 onMounted(() => { void plans.loadAll().catch((failure) => { error.value = String(failure); }); });
 </script>
 
