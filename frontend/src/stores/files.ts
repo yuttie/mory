@@ -103,6 +103,11 @@ export const useFilesStore = defineStore('files', () => {
     // Collapses concurrent requests for the same stale data into one refresh.
     let inflight: Promise<ListEntry2[]> | null = null;
 
+    // The save under way of each note, for a read of the note to wait for: a save can wait as long as
+    // a login does, and its reader leave the note and come back to it meanwhile. Read before the save
+    // is made, the note would be shown without what they typed, and as saved.
+    const noteWrites = new Map<string, Promise<unknown>>();
+
     // Bumped by every invalidation. A sync that started before the bump must not adopt its result:
     // a mutation has landed since it read HEAD, so what it fetched no longer describes the
     // repository. What it persists is checked against the rows it was computed from instead.
@@ -311,6 +316,7 @@ export const useFilesStore = defineStore('files', () => {
     // The file and the version it is at, which a write of it names; `undefined` where the answer
     // named none, which a write must not be sent over (`ReadWithoutVersion`).
     async function readVersion(path: string, etag?: string): Promise<{ content: string | null; etag: string | undefined }> {
+        await noteWrites.get(path);
         return whileSignedIn(() => api.getFile(path, etag));
     }
 
@@ -324,7 +330,15 @@ export const useFilesStore = defineStore('files', () => {
     // A note saved over the version named, or made for `absent`: what moried wrote, which holds
     // the `created_at` it gives a new note, and the version that is.
     async function writeNote(path: string, content: string, expectedETag: string): Promise<{ version: string | undefined; content: string }> {
-        const written = await whileSignedIn(() => api.saveNoteChecked(path, content, expectedETag));
+        const writing = whileSignedIn(() => api.saveNoteChecked(path, content, expectedETag));
+        const settled = Promise.allSettled([noteWrites.get(path), writing]);
+        noteWrites.set(path, settled);
+        void settled.then(() => {
+            if (noteWrites.get(path) === settled) {
+                noteWrites.delete(path);
+            }
+        });
+        const written = await writing;
         invalidate();
         return written;
     }

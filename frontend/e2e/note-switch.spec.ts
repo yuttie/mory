@@ -221,6 +221,34 @@ test('asks about leaving over the login a save asked for', async ({ context, pag
     await expect(page).toHaveTitle(/^Other /);
 });
 
+// The save left waiting for the login is made after it, and the note is read again for its reader: read
+// first, it would be shown without what was typed, and as saved.
+test('shows what a save wrote to a reader who left the note under the login and came back', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/files/notes');
+    await expect(page.locator('.file-table')).toContainText('Plan');
+    await push(page, '/note/plan.md');
+    await expect(page).toHaveTitle(/^Plan /);
+    await type(page, 'typed');
+    // Slow enough for a read asked beside it to be answered first.
+    await page.route(`${API_URL}notes/plan.md`, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await route.fallback();
+    });
+    await expireSession(page, 'notes/plan.md');
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible();
+    await page.goBack();
+    await leaveQuestion(page).getByRole('button', { name: 'Leave' }).click();
+    await expect(editor(page)).toHaveCount(0);
+    await page.goForward();
+    await expect(page).toHaveURL(/plan\.md$/);
+    await logIn(page);
+    await page.getByRole('button', { name: 'Editor and viewer', exact: true }).click();
+    await expect(editor(page)).toContainText('typed');
+    expect(repository.writes.map(({ path }) => path)).toEqual(['plan.md']);
+});
+
 // Coming back to the window compares the note shown with what is upstream, and a click on an event
 // alarm does both at once: it brings the window up and moves to the alarm's note.
 async function comeBack(page: Page): Promise<void> {
