@@ -1,25 +1,12 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { API_URL, mockBackend, uuid } from './backend';
+import { expireSession, logIn } from './session';
 
 const NOTES = {
     'retried.md': '# Retried\n\nLoaded after the login.\n',
     'template.md': '# Template\n\nCopied after the login.\n',
 };
-
-// As a reader does, by a click in the field: a dialog left open under the login must neither lie over
-// it nor take the focus back.
-async function logIn(page: Page): Promise<void> {
-    const username = page.getByRole('textbox', { name: 'Username' });
-    await expect(username).toBeFocused();
-    await username.click();
-    await page.keyboard.type('test');
-    await page.keyboard.press('Tab');
-    await page.keyboard.type('password');
-    await expect(page.getByLabel('Password')).toHaveValue('password');
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { name: 'Login' })).toBeHidden();
-}
 
 // What failed for want of a token is retried once the user has logged in again, in the view that
 // asked, rather than left for the user to reload.
@@ -93,21 +80,6 @@ test('takes a login over a dialog left open, which goes on after it', async ({ c
     // The place chosen is still there to be asked about, as the notes are still listed.
     await expect(dialog.getByRole('button', { name: 'Move Here' })).toBeEnabled();
 });
-
-// Ends the session: moried refuses whatever is asked of it from here on, until the reader logs in.
-async function expireSession(page: Page): Promise<void> {
-    let expired = true;
-    await page.route(`${API_URL}**`, async (route) => {
-        if (route.request().url() === `${API_URL}login`) {
-            expired = false;
-        }
-        if (expired) {
-            await route.fulfill({ status: 401, body: '' });
-            return;
-        }
-        await route.fallback();
-    });
-}
 
 // The dialog lists the files as it opens, so the login comes while it is still opening, and it takes
 // the focus once it has.

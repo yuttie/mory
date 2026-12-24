@@ -6,6 +6,7 @@ import { defineStore } from 'pinia';
 import { useLocalStorage } from '@/composables/localStorage';
 import { endEventAlarms, watchEventAlarms } from '@/event-alarms';
 import { connectServiceWorker } from '@/service-worker';
+import { provideSession } from '@/signed-in';
 import { useFilesStore } from '@/stores/files';
 import { useZoneStore } from '@/stores/zone';
 
@@ -90,6 +91,13 @@ export const useAppStore = defineStore('app', () => {
         // session that fetched it.
         useFilesStore().clear();
     }
+
+    provideSession({
+        token: () => token.value,
+        renew: () => new Promise((resolve) => {
+            invalidateToken(resolve);
+        }),
+    });
 
     // Watchers
     // moried's zone, asked whenever there is a session, since moried refuses the question without

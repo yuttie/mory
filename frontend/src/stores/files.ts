@@ -21,6 +21,7 @@ import {
     readEntryAt,
     replaceEntries,
 } from '@/idb';
+import { whileSignedIn } from '@/signed-in';
 
 // The single frontend entry point for file-related operations.
 //
@@ -36,6 +37,10 @@ import {
 // A sync sends that commit as `since`, so the backend can reply with just what changed instead
 // of the whole listing. In-memory optimistic patches never reach IndexedDB: they would corrupt
 // that base.
+//
+// Whatever here changes the repository is asked for again after a login, where the session had
+// expired, so no view has a refusal of that kind to answer for. What only reads is refused as it
+// comes, for the view to say what to read again by then.
 
 // How long to wait before asking again after the backend served a listing older than HEAD,
 // which it does while a cold rebuild is still running. Without this, a component calling
@@ -311,7 +316,7 @@ export const useFilesStore = defineStore('files', () => {
 
     // Resolves to the ETag of what it wrote, for a write after it to be checked against.
     async function writeChecked(path: string, content: string, expectedETag: string): Promise<string | undefined> {
-        const written = await api.saveFileChecked(path, content, expectedETag);
+        const written = await whileSignedIn(() => api.saveFileChecked(path, content, expectedETag));
         invalidate();
         return written;
     }
@@ -319,7 +324,7 @@ export const useFilesStore = defineStore('files', () => {
     // A note saved over the version named, or made for `absent`: what moried wrote, which holds
     // the `created_at` it gives a new note, and the version that is.
     async function writeNote(path: string, content: string, expectedETag: string): Promise<{ version: string | undefined; content: string }> {
-        const written = await api.saveNoteChecked(path, content, expectedETag);
+        const written = await whileSignedIn(() => api.saveNoteChecked(path, content, expectedETag));
         invalidate();
         return written;
     }
@@ -331,7 +336,7 @@ export const useFilesStore = defineStore('files', () => {
 
     // Creates the file or replaces its content; the repository does not distinguish.
     async function write(path: string, content: string): Promise<void> {
-        await api.addNote(path, content);
+        await whileSignedIn(() => api.addNote(path, content));
         // The new entry's size, MIME type and metadata are decided by the backend, so the
         // listing cannot be patched locally: invalidate and let the next sync fetch it.
         invalidate();
@@ -340,33 +345,33 @@ export const useFilesStore = defineStore('files', () => {
     // Gives a file another name where it stands, with the files under it, and gives what moried
     // renamed for it, the file first. They are in the listing at once, as a move's are.
     function rename(path: string, name: string): Promise<[string, string][]> {
-        return moved(api.renameNote(path, name));
+        return moved(() => api.renameNote(path, name));
     }
 
     // Moves a note in the note tree into `folder`, `''` for the top level, with the files under it,
     // and gives what moried renamed for it, the note first. They are in the listing at once, as one
     // rename is.
     function moveNote(path: string, folder: string): Promise<[string, string][]> {
-        return moved(api.moveNote(path, folder));
+        return moved(() => api.moveNote(path, folder));
     }
 
     // Moves a task in the task tree, with its subtasks, as `moveNote` moves a note.
     function moveTask(path: string, parent: string | null): Promise<[string, string][]> {
-        return moved(api.moveTask(path, parent));
+        return moved(() => api.moveTask(path, parent));
     }
 
     // Changes the day plans as moried makes the changes, in one commit. The months it wrote are
     // not in the listing until the next sync, as after any write.
     async function changePlans(changes: readonly PlanChange[]): Promise<PlansChanged> {
-        const changed = await api.changePlans(changes);
+        const changed = await whileSignedIn(() => api.changePlans(changes));
         if (changed.commit !== null) {
             invalidate();
         }
         return changed;
     }
 
-    async function moved(moving: Promise<[string, string][]>): Promise<[string, string][]> {
-        const renames = await moving;
+    async function moved(move: () => Promise<[string, string][]>): Promise<[string, string][]> {
+        const renames = await whileSignedIn(move);
         const renamed = new Map(renames);
         await patchEntries((entries) => entries.map((entry) => {
             const to = renamed.get(entry.path);
@@ -378,7 +383,7 @@ export const useFilesStore = defineStore('files', () => {
     // Deletes a file: whatever is there, or only the version named, where moried refuses with 412
     // one changed since.
     async function remove(path: string, version?: string): Promise<boolean> {
-        const res = await api.deleteNote(path, version);
+        const res = await whileSignedIn(() => api.deleteNote(path, version));
         const deleted = res.data === true;
         if (deleted) {
             await patchEntries((entries) => entries.filter((entry) => entry.path !== path));
@@ -389,7 +394,7 @@ export const useFilesStore = defineStore('files', () => {
     // Changes a task as moried changes one. What the listing holds of it is decided by the
     // backend, so the listing is invalidated rather than patched.
     async function changeTask(path: string, version: string, change: TaskChange) {
-        const changed = await api.changeTask(path, version, change);
+        const changed = await whileSignedIn(() => api.changeTask(path, version, change));
         if (changed.commit !== null) {
             invalidate();
         }
@@ -398,7 +403,7 @@ export const useFilesStore = defineStore('files', () => {
 
     // Makes tasks, all in one commit or none.
     async function createTasks(tasks: readonly { path: string; task: TaskChange }[]) {
-        const created = await api.createTasks(tasks);
+        const created = await whileSignedIn(() => api.createTasks(tasks));
         invalidate();
         return created;
     }
@@ -406,13 +411,13 @@ export const useFilesStore = defineStore('files', () => {
     // Deletes a task, which moried refuses while anything is under it: its subtasks would be
     // left with nothing to say what they were part of.
     async function removeTask(path: string, version?: string): Promise<void> {
-        await api.deleteTask(path, version);
+        await whileSignedIn(() => api.deleteTask(path, version));
         await patchEntries((entries) => entries.filter((entry) => entry.path !== path));
     }
 
     // Each file's form field, "success" or "error", and for an error why moried refused it.
     async function upload(formData: FormData): Promise<[string, string, string | null][]> {
-        const res = await api.uploadFiles(formData);
+        const res = await whileSignedIn(() => api.uploadFiles(formData));
         invalidate();
         return res.data;
     }

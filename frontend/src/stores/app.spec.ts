@@ -15,6 +15,9 @@ vi.mock('@/event-alarms', () => ({ endEventAlarms: () => Promise.resolve(), watc
 vi.mock('@/service-worker', () => ({ connectServiceWorker: () => Promise.resolve() }));
 vi.mock('@/api', () => ({ login: () => Promise.resolve({ data: 'renewed' }) }));
 
+import { AxiosError } from 'axios';
+
+import { whileSignedIn } from '@/signed-in';
 import { useAppStore } from '@/stores/app';
 
 function loadPage(token: string | null): ReturnType<typeof useAppStore> {
@@ -50,6 +53,22 @@ describe('the session', () => {
         expect(again).not.toHaveBeenCalled();
         app.login('reader', 'secret');
         await vi.waitFor(() => expect(again).toHaveBeenCalledTimes(1));
+    });
+
+    // As every write of the files store is asked for.
+    it('has what was refused as it expired asked for again after a login', async () => {
+        const app = loadPage('kept');
+        const ask = vi.fn(async () => {
+            if (app.token !== 'renewed') {
+                throw new AxiosError('Expired', undefined, undefined, undefined, { status: 401 } as AxiosError['response']);
+            }
+            return 'saved';
+        });
+        const saving = whileSignedIn(ask);
+        await vi.waitFor(() => expect(app.hasToken).toBe(false));
+        app.login('reader', 'secret');
+        await expect(saving).resolves.toBe('saved');
+        expect(ask).toHaveBeenCalledTimes(2);
     });
 
     it('forgets everything as the reader signs out', async () => {
