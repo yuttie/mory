@@ -87,6 +87,14 @@ describe('the keys of the Emacs bindings', () => {
         }
     });
 
+    // The bindings leave a key they do not know after Ctrl+X to the editor, whose Ctrl+G searches.
+    it('give up a Ctrl+X with Ctrl+G', () => {
+        const handler = new EmacsHandler({} as EditorView);
+        handler.findCommand(EmacsHandler.getKey(keydown('C', 'x', 'KeyX')));
+        expect(handler.findCommand(EmacsHandler.getKey(keydown('C', 'g', 'KeyG')))).toMatchObject({ command: EmacsHandler.commands.keyboardQuit });
+        expect(handler.$data.keyChain).toBe('');
+    });
+
     // Those of one key with modifiers, each as a US keyboard sends it.
     it('reach every binding there is', () => {
         const shifted: Record<string, string> = { ',': '<', '.': '>', '/': '?', '-': '_', '5': '%' };
