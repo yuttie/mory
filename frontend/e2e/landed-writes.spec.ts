@@ -223,3 +223,36 @@ test('converts an event once, though the answer of the first try was lost', asyn
     expect(repository.writes).toHaveLength(1);
     await expectConverted(page, repository.writes[0].path);
 });
+
+// As Quick add does of an outline: moried refuses a task already there.
+test('adds a task typed into the plan once, though the answer of the first try was lost', async ({ context, page }) => {
+    await page.clock.setFixedTime(MORNING);
+    const repository = await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
+    await page.goto('/tasks-next/_/descendants/plan');
+    let lost = false;
+    await page.route(`${API_URL}v2/tasks`, async (route) => {
+        if (lost) {
+            await route.fallback();
+            return;
+        }
+        lost = true;
+        const request = route.request();
+        await page.evaluate(([url, body]) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }), [request.url(), request.postData()!]);
+        await route.abort();
+    });
+    const adding = page.locator('.candidate-add');
+    const field = adding.getByRole('textbox');
+    await field.fill('Ask for a quote [2h]');
+    await field.press('Enter');
+    await expect(adding).toContainText('Network Error');
+    await expect(field).toHaveValue('Ask for a quote [2h]');
+    await field.press('Enter');
+    await expect(adding).toContainText('already exists');
+    expect(repository.taskCreations).toHaveLength(1);
+
+    // Another task is another name.
+    await field.fill('Ask for a second quote');
+    await field.press('Enter');
+    await expect(field).toHaveValue('');
+    expect(repository.taskCreations).toHaveLength(2);
+});
