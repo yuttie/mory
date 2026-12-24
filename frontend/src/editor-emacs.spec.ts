@@ -37,8 +37,22 @@ describe('the keys of the Emacs bindings', () => {
         expect(press('CS', '?', 'Slash', 191)).toBe('C-S-/');
         expect(press('MS', '<', 'Comma', 188)).toBe('M-S-,');
         expect(press('MS', '%', 'Digit5', 53)).toBe('M-S-5');
-        // On a Japanese keyboard, where it takes no Shift.
+    });
+
+    it('are the symbols typed, whether or not the layout has them with Shift', () => {
+        // German: / is Shift+7, ; is Shift+, and < has a key of its own.
+        expect(press('CS', '/', 'Digit7', 55)).toBe('C-/');
+        expect(press('CS', '?', 'Minus', 219)).toBe('C-S-/');
+        expect(press('MS', ';', 'Comma', 188)).toBe('M-;');
+        expect(press('M', '<', 'IntlBackslash', 226)).toBe('M-S-,');
+        expect(press('MS', '>', 'IntlBackslash', 226)).toBe('M-S-.');
+        // French: _ and - are 8 and 6, and the digits take Shift.
+        expect(press('C', '_', 'Digit8', 56)).toBe('C-S--');
+        expect(press('C', '-', 'Digit6', 54)).toBe('C--');
+        expect(press('CS', '5', 'Digit5', 53)).toBe('C-Digit5');
+        // Japanese, and US.
         expect(press('M', '@', 'BracketLeft', 192)).toBe('M-@');
+        expect(press('MS', '@', 'Digit2', 50)).toBe('M-@');
     });
 
     it('are the Latin ones where the layout types another script, or Option another character', () => {
@@ -73,9 +87,13 @@ describe('the keys of the Emacs bindings', () => {
 
     // Those of one key with modifiers, each as a US keyboard sends it.
     it('reach every binding there is', () => {
-        const shifted: Record<string, string> = { ',': '<', '.': '>', '/': '?', '-': '_', '5': '%', '2': '@' };
+        const shifted: Record<string, string> = { ',': '<', '.': '>', '/': '?', '-': '_', '5': '%' };
         const named: Record<string, string> = { Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight', Return: 'Enter', Esc: 'Escape', Space: ' ' };
         for (const binding of Object.keys(emacsKeys).flatMap((keys) => keys.split('|')).filter((keys) => !keys.includes(' '))) {
+            // Alt+@, which is bound by that name too.
+            if (binding === 'M-S-2') {
+                continue;
+            }
             const parts = binding.split(/-(?=.)/);
             const key = parts.pop()!;
             const held = parts.join('');
