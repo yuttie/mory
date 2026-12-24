@@ -547,7 +547,7 @@
         <!-- One at a time, each until its reader has taken it or let it go. -->
         <v-snackbar
             v-for="answer in appStore.hasToken ? appStore.lateAnswers.slice(0, 1) : []"
-            v-bind:key="answer.message"
+            v-bind:key="answer.id"
             model-value
             timeout="-1"
         >
@@ -556,13 +556,13 @@
                 <v-btn
                     v-if="answer.content"
                     variant="text"
-                    v-on:click="copyLateAnswer(answer.content)"
+                    v-on:click="copyLateAnswer(answer.id, answer.content)"
                 >
                     Copy
                 </v-btn>
                 <v-btn
                     variant="text"
-                    v-on:click="appStore.lateAnswers.shift()"
+                    v-on:click="appStore.letGoOfLateAnswer(answer.id)"
                 >
                     Close
                 </v-btn>
@@ -1139,9 +1139,9 @@ function copyToClipboard(text: string) {
 }
 
 // Closed only once it is copied: this is the last there is of it.
-async function copyLateAnswer(content: string): Promise<void> {
+async function copyLateAnswer(id: number, content: string): Promise<void> {
     await navigator.clipboard.writeText(content);
-    appStore.lateAnswers.shift();
+    appStore.letGoOfLateAnswer(id);
 }
 
 // The path to link the file by, once it is there under it: a refused upload's name is that of

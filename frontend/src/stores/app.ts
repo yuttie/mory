@@ -26,12 +26,24 @@ export const useAppStore = defineStore('app', () => {
     const appBarClaims = ref(0);
     // What came once the text it was for had been left or changed, for the app to say so over
     // whatever is shown by then, as the view that asked may be gone. `content` is what would be lost.
-    const lateAnswers: Ref<{ message: string; content?: string }[]> = ref([]);
+    const lateAnswers: Ref<{ id: number; message: string; content?: string }[]> = ref([]);
+    let lateAnswersTold = 0;
 
     // Getters
     const hasToken = computed(() => !!token.value);
 
     // Actions
+    function tellLate(message: string, content?: string) {
+        lateAnswersTold += 1;
+        lateAnswers.value.push({ id: lateAnswersTold, message, content });
+    }
+
+    // By which it is, not the first there: a second press of the button that let one go, or one while
+    // it was being copied, would otherwise take the next with it, unseen.
+    function letGoOfLateAnswer(id: number) {
+        lateAnswers.value = lateAnswers.value.filter((answer) => answer.id !== id);
+    }
+
     function invalidateToken(callback: () => void) {
         loginCallbacks.value.push(callback);
 
@@ -106,6 +118,8 @@ export const useAppStore = defineStore('app', () => {
         // Getters
         hasToken,
         // Actions
+        tellLate,
+        letGoOfLateAnswer,
         invalidateToken,
         login,
         signOut,
