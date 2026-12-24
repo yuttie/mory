@@ -1,6 +1,6 @@
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
 import { markdown } from '@codemirror/lang-markdown';
-import { EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 
 import { continueYamlList } from '@/editor-yaml-list';
@@ -74,5 +74,21 @@ describe('continueYamlList', () => {
         ['a note without frontmatter', '- one|\n'],
     ])('leaves %s to the other bindings', (_what, written) => {
         expect(enter(written)).toBeNull();
+    });
+
+    it('leaves a locked editor, a selection and several cursors to the other bindings', () => {
+        const given = (selection: EditorSelection, isLocked = false) => continueYamlList({
+            state: EditorState.create({
+                doc: inNote('tags:\n  - work\n  - home'),
+                selection,
+                extensions: [yamlFrontmatter({ content: markdown() }), EditorState.readOnly.of(isLocked), EditorState.allowMultipleSelections.of(true)],
+            }),
+            dispatch: () => {},
+        });
+        const [work, home] = [18, 27];
+        expect(given(EditorSelection.single(work))).toBe(true);
+        expect(given(EditorSelection.single(work), true)).toBe(false);
+        expect(given(EditorSelection.single(work - 4, work))).toBe(false);
+        expect(given(EditorSelection.create([EditorSelection.cursor(work), EditorSelection.cursor(home)]))).toBe(false);
     });
 });
