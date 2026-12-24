@@ -98,8 +98,12 @@ async function editPlan(page: Page, name: Name): Promise<void> {
     await showEditor(page);
     await expectText(page, '# Plan\n');
     await addAtEnd(page, name, 'typed');
+    // There is something to save from when the view has the text until it is saved. Moving on in
+    // between is asked about first. A disabled icon button has a class alone, not the attribute.
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await expect(save).not.toHaveClass(/v-icon-btn--disabled/);
     await page.keyboard.press('ControlOrMeta+s');
-    await expect(page.getByRole('button', { name: 'Reload', exact: true })).toBeEnabled();
+    await expect(save).toHaveClass(/v-icon-btn--disabled/);
 }
 
 for (const name of Object.keys(EDITORS) as Name[]) {
