@@ -29,9 +29,14 @@ export function yamlIndentation(isYaml: (state: EditorState, pos: number) => boo
         }
         const line = state.doc.lineAt(pos);
         const before = line.text.slice(0, pos - line.from);
-        if (yamlNodesAt(state, pos, -1).some(({ name }) => name === 'BlockLiteralContent')) {
+        const nodes = yamlNodesAt(state, pos, -1);
+        if (nodes.some(({ name }) => name === 'BlockLiteralContent')) {
             const indent = before.search(/[^ ]/);
             return indent === -1 ? undefined : indent;
+        }
+        if (isQuotedValue(state, nodes, pos)) {
+            const start = state.doc.lineAt(nodes[0].from).text;
+            return new RegExp(`^${MARKERS}`).exec(start)![0].length;
         }
         const key = OPEN_KEY.exec(before);
         const open = key ?? OPEN_ITEM.exec(before);
@@ -42,6 +47,14 @@ export function yamlIndentation(isYaml: (state: EditorState, pos: number) => boo
         const isText = open[2] !== undefined;
         return columnBelow(state.doc, line.number, column, isText) ?? (key !== null || isText ? column + unit : undefined);
     });
+}
+
+// Whether a place is right after the closing quote of a key's value. The language gives a line begun
+// there no indent, so beside the marker of an item it would leave the item's keys.
+function isQuotedValue({ doc }: EditorState, [quoted, pair, ...around]: ReturnType<typeof yamlNodesAt>, pos: number): boolean {
+    return quoted.name === 'QuotedLiteral' && quoted.to === pos && pair.name === 'Pair'
+        && pos - quoted.from > 1 && doc.sliceString(quoted.from, quoted.from + 1) === doc.sliceString(pos - 1, pos)
+        && !around.some(({ name }) => /^Flow/.test(name));
 }
 
 // Where what a line leaves to those below it starts, for what is there already: a line further in or

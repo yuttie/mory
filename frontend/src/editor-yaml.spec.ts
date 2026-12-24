@@ -41,6 +41,9 @@ describe('a line begun in YAML', () => {
         ['under a key with keys below it', 'a:|\n  # one\n  b: 1', 'a:\n  |\n  # one\n  b: 1'],
         ['under a key with a list below it', 'a:|\n- b', 'a:\n|\n- b'],
         ['under a marker with keys below it', 'a:\n  -|\n      b: 1', 'a:\n  -\n      |\n      b: 1'],
+        ['under the first key of an item, after a value in quotes', 'a:\n  - b: "c: d"|', 'a:\n  - b: "c: d"\n    |'],
+        ['under a key, after a value in quotes over two lines', 'a:\n  b: "c\n    d"|', 'a:\n  b: "c\n    d"\n  |'],
+        ['within brackets, after a text in quotes', 'a: [\n    "b"|\n]', 'a: [\n    "b"\n    |\n]'],
         ['at the start of a text there already', 'a: >-|\n  one', 'a: >-\n  |\n  one'],
         ['in a text, after a line further in', 'a: >-\n  one\n    two|\n  three', 'a: >-\n  one\n    two\n    |\n  three'],
     ];
