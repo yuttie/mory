@@ -309,6 +309,27 @@ for (const [binding, keys] of [['default', ['Alt+/', 'Control+Space']], ['vim', 
     });
 }
 
+test('lists what can be written at Alt+/ in Vim\'s Replace mode, and writes no slash', async ({ context, page }) => {
+    await useBinding(context, 'vim');
+    await mockBackend(context, { 'a.md': '---\n\n---\n\n# Plan\n' });
+    await openEditor(page, 'a.md');
+    await clickLine(page, 4);
+    await expect(page.locator('.cm-scroller')).toHaveClass(/cm-vimMode/);
+    await page.keyboard.press('0');
+    await page.keyboard.press('Shift+R');
+    await page.keyboard.press('Alt+/');
+    await page.keyboard.type('=');
+    await expect(page.locator('.cm-line')).toHaveText(['---', '', '---', '', '= Plan', '']);
+    await page.keyboard.press('Escape');
+    await clickLine(page, 1);
+    await page.keyboard.press('Shift+R');
+    await page.keyboard.press('Alt+/');
+    await expect(offers(page)).toHaveText(['tags', 'events']);
+    await page.keyboard.type('ta');
+    await take(page, 'tags');
+    await expect(page.locator('.cm-line').nth(1)).toHaveText(/^tags:/);
+});
+
 // The colour of each piece of a line that has one of its own, by what is written there.
 async function colours(page: Page, index: number): Promise<Record<string, string>> {
     return await page.locator('.cm-line').nth(index).evaluate((line) => Object.fromEntries(
