@@ -1578,7 +1578,8 @@ async function relocate(from: string, asked: 'renamed' | 'moved', run: () => Pro
             });
             return;
         }
-        if (notePath.value !== from) {
+        // Or gone from this view and back to the note in another, which knows nothing of the asking.
+        if (unmounted || notePath.value !== from) {
             tellOfNoteLeft(from, asked, err);
             return;
         }
