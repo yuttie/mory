@@ -3,7 +3,7 @@
 
 import { yamlLanguage } from '@codemirror/lang-yaml';
 import { LanguageSupport, indentService } from '@codemirror/language';
-import { type EditorState, type Extension, Prec } from '@codemirror/state';
+import { type EditorState, type Extension, Prec, type Text } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 
 import { continueYamlList, yamlNodesAt } from '@/editor-yaml-list';
@@ -11,15 +11,13 @@ import { continueYamlList, yamlNodesAt } from '@/editor-yaml-list';
 /// Goes on with a list at Enter, ahead of the bindings that would only start a line.
 export const continuedLists: Extension = Prec.high(keymap.of([{ key: 'Enter', run: continueYamlList }]));
 
-// A line that leaves to those below it the value of a key, or a text of several lines, whose header
-// stands beside the key or an item's marker. A colon in a comment is no key's.
+// What a line leaves to the lines below it: the value of a key, or what an item holds. Of a text of
+// several lines the header stands on the line itself. A colon in a comment is no key's.
 const MARKERS = String.raw`(?:- | )*`;
 const KEY = String.raw`(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|(?!- )[^\s#"'](?:(?! #).)*)`;
-const PROPERTIES = String.raw`(?: +[&!]\S*)*`;
-const TEXT_HEADER = String.raw` +[|>]\S*`;
-const REST = String.raw`(?: +#.*| *)$`;
-const OPEN_KEY = new RegExp(`^(${MARKERS})${KEY}:${PROPERTIES}(?:${TEXT_HEADER})?${REST}`);
-const TEXT_ITEM = new RegExp(`^(${MARKERS})-${PROPERTIES}${TEXT_HEADER}${REST}`);
+const LEFT_OPEN = String.raw`(?: +[&!]\S*)*(?: +([|>]\S*))?(?: +#.*| *)$`;
+const OPEN_KEY = new RegExp(`^(${MARKERS})${KEY}:${LEFT_OPEN}`);
+const OPEN_ITEM = new RegExp(`^(${MARKERS})-${LEFT_OPEN}`);
 
 /// Indents a line begun where `isYaml` says the text is YAML: one under a key that has no value yet,
 /// as whatever goes there is, and one within a text of several lines, such as a prompt, as the line
@@ -35,9 +33,28 @@ export function yamlIndentation(isYaml: (state: EditorState, pos: number) => boo
             const indent = before.search(/[^ ]/);
             return indent === -1 ? undefined : indent;
         }
-        const open = OPEN_KEY.exec(before) ?? TEXT_ITEM.exec(before);
-        return open === null ? undefined : open[1].length + unit;
+        const key = OPEN_KEY.exec(before);
+        const open = key ?? OPEN_ITEM.exec(before);
+        if (open === null) {
+            return undefined;
+        }
+        const column = open[1].length;
+        const isText = open[2] !== undefined;
+        return columnBelow(state.doc, line.number, column, isText) ?? (key !== null || isText ? column + unit : undefined);
     });
+}
+
+// Where what a line leaves to those below it starts, for what is there already: a line further in or
+// less far would part it. A list may stand at the column of its key itself.
+function columnBelow(doc: Text, line: number, column: number, isText: boolean): number | null {
+    for (let number = line + 1; number <= doc.lines; number++) {
+        const { text } = doc.line(number);
+        const indent = text.search(/[^ ]/);
+        if (indent !== -1 && (isText || text[indent] !== '#')) {
+            return indent > column || (!isText && indent === column && /^-(?: |$)/.test(text.slice(indent))) ? indent : null;
+        }
+    }
+    return null;
 }
 
 /// The language of a file that is YAML throughout.
