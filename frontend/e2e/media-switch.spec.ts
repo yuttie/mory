@@ -8,7 +8,7 @@ const PIXEL = Buffer.from(
 );
 test.skip(({ browserName }) => browserName === 'firefox', 'Firefox does not route what the service worker asks for, which fetches the media');
 
-const FILES = { 'first.pdf': 'the first', 'second.pdf': 'the second', 'photo.png': '' };
+const FILES = { 'first.pdf': 'the first', 'second.pdf': 'the second', 'photo.png': '', 'large.png': '', 'talk.mp4': '' };
 
 // A move within the app, as a link in a note or Back makes, for which the view stays.
 async function push(page: Page, path: string): Promise<void> {
@@ -92,3 +92,37 @@ test('drops the file left where it comes after the one moved to', async ({ conte
     expect(await shownPdf(page)).toBe('the second');
     await expect(page).toHaveTitle(/^second\.pdf /);
 });
+
+// The image or the video taken out of the page still loads, and tells of its failure.
+for (const slow of ['large.png', 'talk.mp4']) {
+    test(`shows the image moved to though ${slow}, left while it loaded, fails`, async ({ context, page }) => {
+        await mockBackend(context, FILES);
+        await serve(context);
+        let answer = (): void => {};
+        const until = new Promise<void>((resolve) => {
+            answer = resolve;
+        });
+        // Registered after `serve`, so it answers first.
+        const asked = new Promise<void>((resolve) => {
+            void context.route(new RegExp(`/files/${slow}$`), async (route) => {
+                resolve();
+                await until;
+                await route.fulfill({ status: 500, body: '' });
+            });
+        });
+        await page.goto(`/media/${slow}`);
+        await asked;
+        // Kept here to be told of its failure too, as nothing else says when that has come.
+        await page.evaluate(() => {
+            document.querySelector('#media img, #media video')!.addEventListener('error', () => {
+                document.body.dataset.failed = 'true';
+            });
+        });
+        await push(page, '/media/photo.png');
+        await expect(page.locator('.media-info')).toContainText('photo.png');
+        answer();
+        await expect(page.locator('body')).toHaveAttribute('data-failed', 'true');
+        await expect(page.locator('.image-viewer img')).toHaveAttribute('src', /\/photo\.png$/);
+        await expect(page.getByText('Failed to load media content')).toHaveCount(0);
+    });
+}
