@@ -269,6 +269,61 @@ for (const [binding, keys] of [['default', ['Alt+/', 'Control+Space']], ['vim', 
     });
 }
 
+// The colour of each piece of a line that has one of its own, by what is written there.
+async function colours(page: Page, index: number): Promise<Record<string, string>> {
+    return await page.locator('.cm-line').nth(index).evaluate((line) => Object.fromEntries(
+        [...line.querySelectorAll('span')].map((span) => [span.textContent, window.getComputedStyle(span).color]),
+    ));
+}
+
+test('colours the frontmatter as YAML and the text after it as Markdown', async ({ context, page }) => {
+    await mockBackend(context, { 'a.md': '---\ntask:\n  progress: 40 # of 100\n---\n\n# Heading\n\ntask: *not* a key\n' });
+    await openEditor(page, 'a.md');
+    const { progress, '40': number, '# of 100': comment } = await colours(page, 2);
+    expect(new Set([progress, number, comment, await page.locator('.cm-content').evaluate((content) => window.getComputedStyle(content).color)]).size).toBe(4);
+    expect(Object.values(await colours(page, 1))).toEqual([progress]);
+    // Which Markdown makes of the lines above a fence.
+    const heading = (index: number) => page.locator('.cm-line').nth(index).locator('span').last();
+    await expect(heading(5)).toHaveCSS('font-weight', '700');
+    await expect(heading(1)).toHaveCSS('font-weight', '400');
+    expect(Object.keys(await colours(page, 7))).not.toContain('task');
+});
+
+test('comments a line of the frontmatter as YAML', async ({ context, page }) => {
+    await mockBackend(context, { 'a.md': '---\ntags: [work]\n---\n\nText\n' });
+    await openEditor(page, 'a.md');
+    await clickLine(page, 1);
+    await page.keyboard.press('Control+/');
+    await clickLine(page, 4);
+    await page.keyboard.press('Control+/');
+    await expect(page.locator('.cm-line')).toHaveText(['---', '# tags: [work]', '---', '', '<!-- Text -->', '']);
+});
+
+for (const binding of ['default', 'vim']) {
+    test(`goes on with a list at Enter, and ends it at another, with ${binding} key bindings`, async ({ context, page }) => {
+        await useBinding(context, binding);
+        await mockBackend(context, { 'a.md': '---\ntags:\n  - work\n---\n\n- one\n' });
+        await openEditor(page, 'a.md');
+        if (binding === 'vim') {
+            await expect(page.locator('.cm-scroller')).toHaveClass(/cm-vimMode/);
+        }
+        for (const [index, typed] of [[2, 'home'], [6, 'two']] as const) {
+            await clickLine(page, index);
+            await (binding === 'vim' ? page.keyboard.press('Shift+A') : page.keyboard.press('End'));
+            await page.keyboard.press('Enter');
+            await page.keyboard.type(typed);
+            await page.keyboard.press('Escape');
+        }
+        await expect(page.locator('.cm-line')).toHaveText(['---', 'tags:', '  - work', '  - home', '---', '', '- one', '- two', '']);
+        await clickLine(page, 3);
+        await (binding === 'vim' ? page.keyboard.press('Shift+A') : page.keyboard.press('End'));
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('x-mine: 1');
+        await expect(page.locator('.cm-line')).toHaveText(['---', 'tags:', '  - work', '  - home', 'x-mine: 1', '---', '', '- one', '- two', '']);
+    });
+}
+
 test('leaves Vim\'s insert mode at the first Escape, with something offered or not', async ({ context, page }) => {
     await useBinding(context, 'vim');
     await mockBackend(context, { 'a.md': '---\n\n---\n' });

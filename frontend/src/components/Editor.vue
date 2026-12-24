@@ -20,7 +20,7 @@ import { isSaveKey } from '@/keyboard';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { Compartment, EditorState, Extension, Prec, SelectionRange } from '@codemirror/state';
 import { EditorView, keymap, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers, highlightActiveLine, highlightActiveLineGutter, scrollPastEnd, BlockInfo } from '@codemirror/view';
-import { defaultHighlightStyle, syntaxHighlighting, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
+import { type LanguageSupport, defaultHighlightStyle, syntaxHighlighting, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap } from '@codemirror/language';
 import { defaultKeymap, emacsStyleKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
@@ -293,7 +293,7 @@ onMounted(async () => {
         return;
     }
     if (langExtension) {
-        extensions.push(langExtension);
+        extensions.push(help === null ? langExtension : help.withFrontmatter(langExtension));
     }
     if (props.mode !== 'markdown') {
         extensions.push(autocompletion());
@@ -507,7 +507,7 @@ async function typeOverSelection() {
     editor.dispatch({ selection });
 }
 
-async function getLangExtension(lang: string): Promise<Extension | null> {
+async function getLangExtension(lang: string): Promise<LanguageSupport | null> {
     if (lang === 'css') {
         const { css } = await import('@codemirror/lang-css');
         return css();
