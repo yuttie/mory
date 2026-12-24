@@ -30,10 +30,13 @@ export const continueYamlList: StateCommand = ({ state, dispatch }) => {
     }
 
     if (written === '') {
-        // Of a text in lines, only its own list ends.
-        const next = within.some(({ name }) => name === 'BlockLiteralContent') ? column : keyColumn(doc, line.number, column);
+        // A list begun beside the marker of the item it is in ends there. Of a text in lines, only its
+        // own list ends.
+        const isBeside = marker[1].includes('-');
+        const next = isBeside || within.some(({ name }) => name === 'BlockLiteralContent') ? column : outerColumn(doc, line.number, column);
+        const kept = isBeside ? marker[1] : ' '.repeat(next);
         dispatch(state.update({
-            changes: { from: line.from, to: line.to, insert: ' '.repeat(next) },
+            changes: { from: line.from, to: line.to, insert: kept },
             selection: { anchor: line.from + next },
             scrollIntoView: true,
             userEvent: 'input',
@@ -85,14 +88,17 @@ function isFurtherIn(doc: Text, itemLine: number, column: number): boolean {
     return false;
 }
 
-// The column of the key a list is under, for the next key beside it. The list may stand at that
-// column itself.
-function keyColumn(doc: Text, itemLine: number, column: number): number {
+// The column of what a list is under, for what comes beside that next: a key, at whose column the list
+// may stand itself, or the marker of an item of another list.
+function outerColumn(doc: Text, itemLine: number, column: number): number {
     for (let number = itemLine - 1; number > 0; number--) {
         const { text } = doc.line(number);
         const indent = text.search(/[^ ]/);
         if (indent !== -1 && text[indent] !== '#' && (indent < column || (indent === column && text[indent] !== '-'))) {
-            return /^(?:- | )*/.exec(text)![0].length;
+            const key = /^(?:- | )*/.exec(text)![0].length;
+            // Further in than the list, it is the list's own first item, beside the marker of the other.
+            const isMarker = key > column || /^(?:#|$)/.test(text.slice(key));
+            return isMarker ? text.lastIndexOf('-', Math.min(key, column) - 1) : key;
         }
     }
     return 0;
