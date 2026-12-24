@@ -388,3 +388,18 @@ test('says of a note left for the files and come back to that it was not renamed
     answer();
     await expect(page.getByText('"plan.md", left meanwhile, was not renamed: No room for it.')).toBeVisible();
 });
+
+// Its text has fewer characters in the editor, where a line ends with one, than moried sent.
+test('opens a note whose lines end with CRLF where the cursor was further down in the one left', async ({ context, page }) => {
+    await mockBackend(context, { 'plan.md': `# Plan\n\n${'Buy bread. '.repeat(10)}\n`, 'sheet.md': '# Sheet\r\n\r\nOne.\r\n' });
+    await page.goto('/note/plan.md');
+    await expect(page.getByRole('heading', { name: 'Plan' })).toBeVisible();
+    await type(page, 'And tea.');
+    await page.getByTitle('Save').click();
+    await expect(page.getByTitle('Save')).toHaveClass(/v-icon-btn--disabled/);
+    await push(page, '/note/sheet.md');
+    await expect(page.getByRole('heading', { name: 'Sheet' })).toBeVisible();
+    await page.getByRole('button', { name: 'Editor and viewer', exact: true }).click();
+    await expect(page.locator('.cm-line')).toHaveText(['# Sheet', '', 'One.', '']);
+    await expect(page.getByRole('progressbar')).toHaveCount(0);
+});
