@@ -1,7 +1,9 @@
 <template>
     <!-- A dialog of Vuetify's, so that it comes over one left open as the session expired: anything
          less lies under that one, which keeps the focus from the fields here as well. Going back is
-         let through, as it is without a dialog. -->
+         let through, as it is without a dialog. Vuetify draws what opens later over what is open, so
+         without a z-index of its own it would lie under a dialog the address opens after it, as
+         going forward to a task's does. -->
     <v-dialog
         model-value
         persistent
@@ -12,6 +14,7 @@
         v-bind:close-on-back="false"
         aria-label="Login"
         class="login-dialog"
+        style="z-index: 9000;"
     >
         <div
             ref="formEl"
@@ -109,9 +112,8 @@ function keepFocus(event: FocusEvent): void {
     }
 }
 
-// Not what is drawn over the login, as the question about leaving a note is where the reader goes
-// back from it, by the z-index Vuetify gives each overlay above those open; nor what is no part of
-// the app, such as what a password manager draws.
+// Not what is drawn over the login, by its z-index, as the question about leaving a note is where the
+// reader goes back from it; nor what is no part of the app, such as what a password manager draws.
 function isUnderLogin(element: Element): boolean {
     if (element.closest('#app, .v-overlay-container') === null) {
         return false;

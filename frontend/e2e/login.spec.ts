@@ -110,6 +110,37 @@ test('keeps the focus in the login from a dialog still opening under it', async 
     await expect(page.getByRole('dialog').filter({ hasText: 'Move Note' })).toBeVisible();
 });
 
+// Forward to a task's address, once the login is there, opens its editor from the tasks still listed.
+test('stays over a dialog that opens after it', async ({ context, page }) => {
+    await mockBackend(context, { [`.tasks/${uuid(1)}.md`]: '---\ntask:\n    status: {kind: todo}\n---\n\n# Ask\n' });
+    await page.goto('/tasks-next/_/descendants/status');
+    await page.locator('.status-view .task-list-item').filter({ hasText: 'Ask' }).click();
+    const dialog = page.getByRole('dialog').filter({ has: page.locator('.task-editor-next') });
+    await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Ask');
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await comeBackExpired(page);
+    await page.goForward();
+    await expect(dialog).toBeVisible();
+    await logIn(page);
+    await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Ask');
+});
+
+test('comes over the question about leaving a note that was open already', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/retried.md');
+    await page.getByRole('button', { name: 'Editor and viewer', exact: true }).click();
+    await page.locator('.cm-content').click();
+    await page.keyboard.insertText('typed');
+    await push(page, '/note/template.md');
+    const question = page.getByRole('dialog').filter({ hasText: 'Leave without saving?' });
+    await expect(question).toBeVisible();
+    await comeBackExpired(page);
+    await logIn(page);
+    await question.getByRole('button', { name: 'Stay' }).click();
+    await expect(page.locator('.cm-content')).toContainText('typed');
+});
+
 // Told as it always was: over the login, as it is gone by the time the reader has logged in.
 test('leaves what a view tells of over it', async ({ context, page }) => {
     await mockBackend(context, NOTES);
