@@ -424,7 +424,6 @@ test('shows how to write the place the cursor is at, and any other looked up the
     await expect(page.getByRole('region', { name: 'At the cursor' })).toContainText('What the note is about');
 });
 
-// Beside the list of keys the panes are narrower than the window, and cut off what reaches out.
 // The language is held by the name the dev server gives it, as in `view-shortcuts.spec.ts`.
 test('puts an example asked for before the editor is made in no other note', async ({ context, page }) => {
     const text = '---\ntags: [work]\n---\n\n# Same\n';
@@ -481,6 +480,7 @@ test('names the key that lists what can be written, of the key bindings in use',
     }
 });
 
+// Beside the list of keys the panes are narrower than the window, and cut off what reaches out.
 test('keeps what it offers and says within the panes beside the list of keys', async ({ context, page }) => {
     await page.setViewportSize({ width: 980, height: 700 });
     await mockBackend(context, { 'a.md': '---\nevents:\n  Standup:\n    start: 2026-12-23\n    \n    category: meetign\n---\n# A\n' });
