@@ -62,6 +62,8 @@ describe('continueYamlList', () => {
         ['a line that is no item', inNote('tags: [work]|')],
         ['the marker itself', inNote('tags:\n  |- work')],
         ['a text in quotes', inNote('tags:\n  - "wo|rk"')],
+        ['a line of a text in quotes', inNote('a: "Bring\n  - this"|')],
+        ['a line of a text in quotes with nothing after its dash', inNote('a: "Bring\n  - |\n  this"')],
         ['an item with a text in lines', inNote('a:\n  - >-|')],
         ['an item with a text in lines, and the text', inNote('a:\n  - >-|\n    Bring this')],
         ['a marker with its keys below', inNote('instances:\n  -|\n    start: 2026-12-23')],

@@ -7,6 +7,8 @@ import type { EditorState, StateCommand, Text } from '@codemirror/state';
 // An item's marker, with the markers of the lists it is in where they are on its line.
 const MARKER = /^((?:- | )*)-(?: +|$)/;
 
+const ENCLOSED = /^(?:QuotedLiteral|FlowSequence|FlowMapping)$/;
+
 /// Starts the next item of a list, or ends the list from an item with nothing in it yet.
 export const continueYamlList: StateCommand = ({ state, dispatch }) => {
     const { doc, selection } = state;
@@ -22,6 +24,12 @@ export const continueYamlList: StateCommand = ({ state, dispatch }) => {
     const column = marker[1].length;
     const start = line.from + marker[0].length;
     const within = yamlNodesAt(state, start, 1);
+
+    // Part of what is in quotes or brackets is no item.
+    if (within.some(({ name, from }) => ENCLOSED.test(name) && from < line.from)
+        || yamlNodesAt(state, head, -1).some(({ name, from, to }) => ENCLOSED.test(name) && from < head && head < to)) {
+        return false;
+    }
 
     // What an item holds may start on a line below, and would be left to another item or to none.
     const written = line.text.slice(marker[0].length);
@@ -47,10 +55,6 @@ export const continueYamlList: StateCommand = ({ state, dispatch }) => {
     // An item of keys goes on with its next key, and one that begins a text in lines with the text,
     // which a new line is indented for.
     if (within.some(({ name, from }) => /^Block(?:Mapping|Literal)$/.test(name) && from > line.from + column)) {
-        return false;
-    }
-    // Part of what is in quotes or brackets is no item.
-    if (yamlNodesAt(state, head, -1).some(({ name, from, to }) => /^(?:QuotedLiteral|FlowSequence|FlowMapping)$/.test(name) && from < head && head < to)) {
         return false;
     }
     const before = written.slice(0, head - start);
