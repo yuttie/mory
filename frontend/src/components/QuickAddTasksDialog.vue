@@ -284,7 +284,7 @@ const parent = ref<UUID | null>(null);
 const parentDialogIsVisible = ref(false);
 const saving = ref(false);
 const errorText = ref('');
-const { tellFailure } = useFailureNotice((message) => {
+const { tellFailure, isLeft } = useFailureNotice((message) => {
     errorText.value = message;
 });
 const successMessage = ref(false);
@@ -413,7 +413,7 @@ async function add(): Promise<void> {
     }
     catch (e) {
         if (!(e instanceof SavedUnlisted)) {
-            tellFailure(`Could not add ${writes.length === 1 ? `"${writes[0].title}"` : `the ${writes.length} tasks`}: ${e instanceof Error ? e.message : String(e)}`, text.value);
+            tellFailure(`Could not add ${writes.length === 1 ? `"${writes[0].title}"` : `the ${writes.length} tasks`}: ${e instanceof Error ? e.message : String(e)}`, isLeft() ? text.value : undefined);
             return;
         }
         // Made all the same, so they are not offered to be made again.
