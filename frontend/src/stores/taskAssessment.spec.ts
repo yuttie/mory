@@ -90,7 +90,7 @@ describe('the task assessment prompt', () => {
         await store.ready();
         reactive(files).commitId = 'unrelated';
         expect(await store.current()).toBe('First.');
-        expect(files.readVersion).toHaveBeenLastCalledWith('.mory/task-assessment.md', '"v1"');
+        expect(files.readVersion).toHaveBeenLastCalledWith('.mory/task-assessment.md', '"v1"', false);
         files.readVersion.mockRejectedValue(missing());
         reactive(files).commitId = 'deleted';
         await vi.waitFor(() => expect(store.prompt).toBe(DEFAULT_TASK_ASSESSMENT_PROMPT));
@@ -113,6 +113,42 @@ describe('the task assessment prompt', () => {
         serve('Mine.\n', '"v1"');
         expect(await store.current()).toBe('Mine.');
         expect(store.error).toBe('');
+    });
+
+    // The files store has the reader log in for a read unless it is told to read quietly.
+    it('is read quietly for an assessment alone, and again for the settings asking meanwhile', async () => {
+        files.readVersion.mockRejectedValue(new Error('Network Error'));
+        const store = useTaskAssessmentStore();
+        await store.ready();
+        files.readVersion.mockClear();
+        const quietly = () => files.readVersion.mock.calls.map(([_path, _etag, quiet]) => quiet);
+
+        await expect(store.current()).rejects.toThrow('could not be read');
+        expect(quietly()).toEqual([true]);
+
+        let refuse!: (error: unknown) => void;
+        files.readVersion.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject; }));
+        const assessed = store.current();
+        await vi.waitFor(() => expect(quietly()).toEqual([true, true]));
+        serve('Mine.\n', '"v1"');
+        const settled = store.ready();
+        refuse(new Error('Request failed with status code 401'));
+        await settled;
+        expect(quietly()).toEqual([true, true, false]);
+        expect(await assessed).toBe('Mine.');
+    });
+
+    it('is not read twice for an assessment asked for while the settings read it', async () => {
+        let finish!: (file: { content: string; etag: string }) => void;
+        files.readVersion.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+        const store = useTaskAssessmentStore();
+        const settled = store.ready();
+        const assessed = store.current();
+        await vi.waitFor(() => expect(files.readVersion).toHaveBeenCalled());
+        finish({ content: 'Mine.\n', etag: '"v1"' });
+        await settled;
+        expect(await assessed).toBe('Mine.');
+        expect(files.readVersion.mock.calls.map(([_path, _etag, quiet]) => quiet)).toEqual([false]);
     });
 });
 

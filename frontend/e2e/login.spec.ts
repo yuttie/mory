@@ -311,3 +311,32 @@ test('asks for no login while the title of a task is typed', async ({ context, p
     await expect(title).toHaveValue('Ask for the figures');
     await expect(page.getByRole('heading', { name: 'Login' })).toHaveCount(0);
 });
+
+// The assessment reads the prompt itself where the last read of it failed. The settings share that
+// read, and are what the reader opened, so they have them log in for it.
+test('asks for no login to read the prompt a title typed is assessed by, but for the settings', async ({ context, page }) => {
+    await mockBackend(context, {
+        [`.tasks/${uuid(1)}.md`]: '---\ntask:\n    status: {kind: todo}\n---\n\n# Ask\n',
+        '.mory/task-assessment.md': 'Say how clear it is.\n',
+    });
+    const prompt = `${API_URL}v2/files/.mory/task-assessment.md`;
+    await page.route(prompt, (route) => route.abort());
+    await page.goto(`/tasks-next/_/descendants/status?task=${uuid(1)}`);
+    const title = page.getByRole('dialog').filter({ has: page.locator('.task-editor-next') }).getByRole('textbox', { name: 'Title', exact: true });
+    await expect(title).toHaveValue('Ask');
+    await expireSession(page);
+    await page.unroute(prompt);
+    const read = page.waitForResponse((response) => response.url() === prompt);
+    await title.click();
+    await title.press('End');
+    await page.keyboard.type(' for the');
+    expect((await read).status()).toBe(401);
+    await page.keyboard.type(' figures');
+    await expect(title).toHaveValue('Ask for the figures');
+    await expect(page.getByRole('heading', { name: 'Login' })).toHaveCount(0);
+    await push(page, `/tasks-next/_/descendants/status?task=${uuid(1)}&config=1`);
+    const config = page.getByRole('dialog', { name: 'Config' });
+    await config.getByRole('tab', { name: 'Task Assessment', exact: true }).click();
+    await logIn(page);
+    await expect(config.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Say how clear it is.');
+});

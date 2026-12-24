@@ -314,10 +314,12 @@ export const useFilesStore = defineStore('files', () => {
     }
 
     // The file and the version it is at, which a write of it names; `undefined` where the answer
-    // named none, which a write must not be sent over (`ReadWithoutVersion`).
-    async function readVersion(path: string, etag?: string): Promise<{ content: string | null; etag: string | undefined }> {
+    // named none, which a write must not be sent over (`ReadWithoutVersion`). Read `quietly`, for what
+    // nobody asked for, it asks for no login where the session has expired, and is refused.
+    async function readVersion(path: string, etag?: string, quietly = false): Promise<{ content: string | null; etag: string | undefined }> {
         await noteWrites.get(path);
-        return whileSignedIn(() => api.getFile(path, etag));
+        const read = () => api.getFile(path, etag);
+        return quietly ? read() : whileSignedIn(read);
     }
 
     // Resolves to the ETag of what it wrote, for a write after it to be checked against.
