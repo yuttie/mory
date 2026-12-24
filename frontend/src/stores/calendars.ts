@@ -34,6 +34,7 @@ import type { ConfiguredCategory, EventCategories, TaskDateColors } from '@/even
 import { categoryMapOf } from '@/events';
 import { useFilesStore } from '@/stores/files';
 import { keepEqual } from '@/keep';
+import { whileSignedIn } from '@/signed-in';
 
 export const CALENDARS_PATH = '.mory/calendars.yaml';
 
@@ -419,7 +420,7 @@ export const useCalendarsStore = defineStore('calendars', () => {
         const revision = subscriptionRevision.value;
         const request = (async () => {
             try {
-                const response = await getImportedEvents(from, to);
+                const response = await whileSignedIn(() => getImportedEvents(from, to));
                 // A save may have invalidated the subscriptions while this request ran.
                 if (revision !== subscriptionRevision.value) {
                     return;

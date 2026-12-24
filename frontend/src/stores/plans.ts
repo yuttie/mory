@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import axios from 'axios';
 import { refusalOf } from '@/api';
+import { whileSignedIn } from '@/signed-in';
 import { useFilesStore } from '@/stores/files';
 import { SavedUnlisted } from '@/stores/tasks';
 import { planMonthOf, readPlan, type MonthPlan, type PlanChange, type PlanResult, type PlansChanged } from '@/plans';
@@ -115,7 +116,7 @@ export const usePlansStore = defineStore('plans', () => {
     }
     async function loadAll(): Promise<void> {
         historyRequested = true;
-        await files.refresh();
+        await whileSignedIn(() => files.refresh());
         await readMonths(knownMonths());
     }
     // Asks moried for `changes`, which makes them in one commit or refuses them all, as it does

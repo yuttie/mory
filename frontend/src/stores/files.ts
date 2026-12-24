@@ -38,9 +38,9 @@ import { whileSignedIn } from '@/signed-in';
 // of the whole listing. In-memory optimistic patches never reach IndexedDB: they would corrupt
 // that base.
 //
-// Whatever here changes the repository is asked for again after a login, where the session had
-// expired, so no view has a refusal of that kind to answer for. What only reads is refused as it
-// comes, for the view to say what to read again by then.
+// Whatever here reads or changes a file is asked for again after a login, where the session had
+// expired, so nobody has a refusal of that kind to answer for. What lists or searches them is refused
+// as it comes, for the view to say what to list by then.
 
 // How long to wait before asking again after the backend served a listing older than HEAD,
 // which it does while a cold rebuild is still running. Without this, a component calling
@@ -311,7 +311,7 @@ export const useFilesStore = defineStore('files', () => {
     // The file and the version it is at, which a write of it names; `undefined` where the answer
     // named none, which a write must not be sent over (`ReadWithoutVersion`).
     async function readVersion(path: string, etag?: string): Promise<{ content: string | null; etag: string | undefined }> {
-        return api.getFile(path, etag);
+        return whileSignedIn(() => api.getFile(path, etag));
     }
 
     // Resolves to the ETag of what it wrote, for a write after it to be checked against.
@@ -330,7 +330,7 @@ export const useFilesStore = defineStore('files', () => {
     }
 
     async function read(path: string): Promise<string> {
-        const res = await api.getNote(path);
+        const res = await whileSignedIn(() => api.getNote(path));
         return res.data;
     }
 

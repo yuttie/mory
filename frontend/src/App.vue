@@ -937,12 +937,7 @@ async function loadCustomCss() {
         document.head.appendChild(style);
     } catch (error) {
         if (error.response) {
-            if (error.response.status === 401) {
-                // Unauthorized
-                tokenExpired(async () => await loadCustomCss());
-                return;
-            }
-            else if (error.response.status === 404) {
+            if (error.response.status === 404) {
                 // CSS file not found, try LESS file
                 await loadCustomLess();
                 return;
@@ -978,11 +973,7 @@ async function loadCustomLess() {
         document.head.appendChild(style);
     } catch (error) {
         if (error.response) {
-            if (error.response.status === 401) {
-                // Unauthorized
-                tokenExpired(async () => await loadCustomCss());
-            }
-            else if (error.response.status === 404) {
+            if (error.response.status === 404) {
                 // We can simply ignore the error
             }
             else {

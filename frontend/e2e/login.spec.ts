@@ -8,6 +8,16 @@ const NOTES = {
     'template.md': '# Template\n\nCopied after the login.\n',
 };
 
+// A move within the app, rather than a load of the page.
+async function push(page: Page, path: string): Promise<void> {
+    await page.evaluate((to) => {
+        const app = document.querySelector('#app') as unknown as {
+            __vue_app__: { config: { globalProperties: { $router: { push: (to: string) => Promise<unknown> } } } },
+        };
+        void app.__vue_app__.config.globalProperties.$router.push(to);
+    }, path);
+}
+
 // What failed for want of a token is retried once the user has logged in again, in the view that
 // asked, rather than left for the user to reload.
 test('retries a note that failed for want of a token once the user logs in', async ({ context, page }) => {
@@ -182,4 +192,80 @@ test('shows no settings before the first login', async ({ context, page }) => {
     await expect(page.getByRole('dialog', { name: 'Config' })).toHaveCount(0);
     await logIn(page);
     await expect(page.getByRole('dialog', { name: 'Config' })).toBeVisible();
+});
+
+// What was read as the settings opened is what they write a change over, so a save after a read that
+// was refused would be refused too, or be told of as over a file that could not be read.
+for (const [tab, shown] of [['Task Assessment', 'Say how clear it is.'], ['Calendars', 'Work'], ['AI Actions', 'Shorten']]) {
+    test(`asks for a login where the settings opened at ${tab} find the session expired`, async ({ context, page }) => {
+        await mockBackend(context, {
+            ...NOTES,
+            '.mory/task-assessment.md': 'Say how clear it is.\n',
+            '.mory/calendars.yaml': 'calendars:\n    - {id: work, name: Work, url: "https://example.com/work.ics", enabled: true}\n',
+            '.mory/ai-actions.toml': '[shorten]\nname = "Shorten"\nprompt = "Shorten {{input}}"\n',
+        });
+        await page.goto('/note/retried.md');
+        await expect(page.getByRole('heading', { name: 'Retried' })).toBeVisible();
+        await expireSession(page);
+        await push(page, '/note/retried.md?config=1');
+        const config = page.getByRole('dialog', { name: 'Config' });
+        await config.getByRole('tab', { name: tab, exact: true }).click();
+        await logIn(page);
+        const panel = config.getByRole('tabpanel', { name: tab, exact: true });
+        if (tab === 'Task Assessment') {
+            await expect(panel.getByRole('textbox', { name: 'Prompt' })).toHaveValue(shown);
+        }
+        else {
+            await expect(panel.getByText(shown, { exact: true })).toBeVisible();
+        }
+        await expect(page.getByText(/status code 401/)).toHaveCount(0);
+    });
+}
+
+// Asked for month by month, by nothing that lists the notes again and would find the session expired.
+test('draws the imported events of the month gone on to once the reader has logged in', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await context.route(`${API_URL}v2/imported-events**`, (route) => route.fulfill({ json: {
+        calendars: [{ id: 'work', name: 'Work', error: null }],
+        events: [{ calendar: 'work', uid: 'sync@example.com', name: 'Sync', start: '2026-12-16' }],
+        series: {},
+        truncated: false,
+    } }));
+    await page.goto('/calendar/month/2026/10/07');
+    await expect(page).toHaveTitle(/^Calendar /);
+    await expireSession(page);
+    await push(page, '/calendar/month/2026/12/07');
+    await logIn(page);
+    await expect(page.getByText('Sync').first()).toBeVisible();
+});
+
+test('opens the task chosen in an expired session once the reader has logged in', async ({ context, page }) => {
+    await mockBackend(context, { [`.tasks/${uuid(1)}.md`]: '---\ntask:\n    status: {kind: todo}\n---\n\n# Ask\n' });
+    await page.goto('/tasks-next/_/descendants/status');
+    const listed = page.locator('.status-view .task-list-item').filter({ hasText: 'Ask' });
+    await expect(listed).toBeVisible();
+    await expireSession(page);
+    await listed.click();
+    await logIn(page);
+    const dialog = page.getByRole('dialog').filter({ has: page.locator('.task-editor-next') });
+    await expect(dialog.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Ask');
+    await expect(page.getByText(/status code 401/)).toHaveCount(0);
+});
+
+// Assessed by itself a moment after the last key, so a login it asked for would take the next ones.
+test('asks for no login while the title of a task is typed', async ({ context, page }) => {
+    await mockBackend(context, { [`.tasks/${uuid(1)}.md`]: '---\ntask:\n    status: {kind: todo}\n---\n\n# Ask\n' });
+    await page.goto(`/tasks-next/_/descendants/status?task=${uuid(1)}`);
+    const dialog = page.getByRole('dialog').filter({ has: page.locator('.task-editor-next') });
+    const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
+    await expect(title).toHaveValue('Ask');
+    await expireSession(page);
+    const assessed = page.waitForResponse((response) => response.url() === `${API_URL}v2/assess-task`);
+    await title.click();
+    await title.press('End');
+    await page.keyboard.type(' for the');
+    expect((await assessed).status()).toBe(401);
+    await page.keyboard.type(' figures');
+    await expect(title).toHaveValue('Ask for the figures');
+    await expect(page.getByRole('heading', { name: 'Login' })).toHaveCount(0);
 });

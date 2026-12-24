@@ -155,6 +155,90 @@ for (const { of, at, prepare, press, given, wanted } of WRITES) {
     });
 }
 
+// The settings read the file again before they change it, or have read it whole to write it.
+const SETTINGS: { of: string; tab: string; path: string; change: (panel: Locator, page: Page) => Promise<void>; wanted: string }[] = [
+    {
+        of: 'the status colours',
+        tab: 'Tasks',
+        path: '.mory/tasks.yaml',
+        change: async (panel) => {
+            await panel.getByRole('textbox', { name: 'To do' }).fill('#123456');
+            await panel.getByRole('button', { name: 'Save colours' }).click();
+        },
+        wanted: '#123456',
+    },
+    {
+        of: 'the assessment prompt',
+        tab: 'Task Assessment',
+        path: '.mory/task-assessment.md',
+        change: async (panel) => {
+            await panel.getByRole('textbox', { name: 'Prompt' }).fill('Say how clear the task is.');
+            await panel.getByRole('button', { name: 'Save prompt' }).click();
+        },
+        wanted: 'Say how clear the task is.',
+    },
+    {
+        of: 'the alarms',
+        tab: 'Calendars',
+        path: '.mory/calendars.yaml',
+        change: async (panel, page) => {
+            await panel.locator('.v-combobox').first().click();
+            await page.keyboard.type('-10m');
+            await page.keyboard.press('Enter');
+            await panel.getByRole('button', { name: 'Save alarms' }).click();
+        },
+        wanted: '-10m',
+    },
+    {
+        of: 'an AI action',
+        tab: 'AI Actions',
+        path: '.mory/ai-actions.toml',
+        change: async (panel, page) => {
+            await panel.getByRole('button', { name: 'Add', exact: true }).click();
+            const dialog = page.getByRole('dialog').filter({ hasText: 'Add AI Action' }).last();
+            await dialog.getByRole('textbox', { name: 'Identifier' }).fill('shorten');
+            await dialog.getByRole('textbox', { name: 'Display name' }).fill('Shorten');
+            await dialog.getByRole('textbox', { name: 'Prompt' }).fill('Shorten {{input}}');
+            await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+        },
+        wanted: 'Shorten {{input}}',
+    },
+    {
+        of: 'the defaults',
+        tab: 'General',
+        path: '.mory/default_config.yaml',
+        change: (panel) => panel.getByRole('button', { name: 'Save to repository' }).click(),
+        wanted: '',
+    },
+];
+for (const { of, tab, path, change, wanted } of SETTINGS) {
+    test(`writes ${of} once the reader has logged in again, over what the file held`, async ({ context, page }) => {
+        const repository = await mockBackend(context, {
+            ...NOTES,
+            '.mory/tasks.yaml': 'default_lead_time: 5\n',
+            '.mory/calendars.yaml': 'task_dates:\n    due_by: red\n',
+        });
+        await page.goto('/note/ideas.md?config=1');
+        const settings = page.getByRole('dialog', { name: 'Config', exact: true });
+        await settings.getByRole('tab', { name: tab, exact: true }).click();
+        const panel = settings.getByRole('tabpanel', { name: tab, exact: true });
+        await expect(panel).toBeVisible();
+        await expireSession(page);
+        await change(panel, page);
+        await logIn(page);
+        await expect.poll(() => repository.writes.map((write) => write.path)).toEqual([path]);
+        const { content } = repository.writes[0];
+        expect(content).toContain(wanted);
+        for (const [file, held] of [['.mory/tasks.yaml', 'default_lead_time: 5'], ['.mory/calendars.yaml', 'red'], ['.mory/ai-actions.toml', 'Fix {{input}}']]) {
+            if (file === path) {
+                expect(content).toContain(held);
+            }
+        }
+        await expect(page.getByText(/status code 401/)).toHaveCount(0);
+        await expect(settings).toBeVisible();
+    });
+}
+
 test('runs an AI action once the reader has logged in again', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     let runs = 0;
