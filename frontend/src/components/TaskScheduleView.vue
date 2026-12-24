@@ -272,7 +272,7 @@ import draggable from 'vuedraggable';
 import type { TaskNode } from '@/task-forest';
 import { makeDefaultStatus } from '@/task';
 import type { PlanEntry } from '@/plans';
-import { useTasksStore } from '@/stores/tasks';
+import { SavedUnlisted, unlistedOf, useTasksStore } from '@/stores/tasks';
 import { usePlansStore } from '@/stores/plans';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { statusGround } from '@/status-color';
@@ -344,7 +344,8 @@ async function run(operation: () => Promise<void>, uuid?: string | null, tell = 
         await operation();
     }
     catch (failure) {
-        tell(String(failure), undefined, about);
+        // Written all the same, though the view goes on showing the task or its day as it was.
+        tell(failure instanceof SavedUnlisted ? `The change was made, but ${failure.message}` : String(failure), undefined, about);
     }
     finally {
         busy.value = false;
@@ -377,15 +378,22 @@ async function complete(date: string, uuid: string): Promise<void> {
         throw new Error('The task no longer exists.');
     }
     // Record effort before completing the note; a failure leaves a truthful work record to retry.
-    await plans.recordResult(date, uuid, 'worked');
+    const unlisted = await unlistedOf(plans.recordResult(date, uuid, 'worked'));
     await tasks.setStatus(task.path, makeDefaultStatus('done'), task.version);
+    if (unlisted !== null) {
+        throw unlisted;
+    }
 }
 async function logWork(): Promise<void> {
     const date = logDate.value;
     const task = logTask.value;
     if (date && task) {
-        await plans.logWork(date, task);
+        const unlisted = await unlistedOf(plans.logWork(date, task));
+        // Closed once it is logged, whether the plan can show it or not: it would be logged again.
         logDate.value = null;
+        if (unlisted !== null) {
+            throw unlisted;
+        }
     }
 }
 async function collect(): Promise<void> {

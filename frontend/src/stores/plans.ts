@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import axios from 'axios';
 import { refusalOf } from '@/api';
 import { useFilesStore } from '@/stores/files';
+import { SavedUnlisted } from '@/stores/tasks';
 import { planMonthOf, readPlan, type MonthPlan, type PlanChange, type PlanResult, type PlansChanged } from '@/plans';
 
 const planPath = (month: string) => `.mory/plans/${month}.yaml`;
@@ -81,6 +82,12 @@ export const usePlansStore = defineStore('plans', () => {
     // keep the months after it from being read, or the planned days they hold would go unseen.
     // What failed is named once all are read, and kept in `errors` for the views that show it.
     async function readMonths(wanted: Iterable<string>): Promise<void> {
+        const failures = await failuresOf(wanted);
+        if (failures.length > 0) {
+            throw new Error(`These day plans could not be read: ${failures.join('; ')}`);
+        }
+    }
+    async function failuresOf(wanted: Iterable<string>): Promise<string[]> {
         const failures: string[] = [];
         for (const month of [...new Set(wanted)].sort()) {
             try {
@@ -90,9 +97,7 @@ export const usePlansStore = defineStore('plans', () => {
                 failures.push(`${month}: ${error instanceof Error ? error.message : String(error)}`);
             }
         }
-        if (failures.length > 0) {
-            throw new Error(`These day plans could not be read: ${failures.join('; ')}`);
-        }
+        return failures;
     }
     function loadMonths(visible: readonly string[]): Promise<void> {
         return serialize(() => readMonths(visible));
@@ -115,7 +120,9 @@ export const usePlansStore = defineStore('plans', () => {
     }
     // Asks moried for `changes`, which makes them in one commit or refuses them all, as it does
     // for the plan tools: what a change comes to is not worked out here. The months it wrote are
-    // read again before this resolves, so the views draw the plan as it now stands.
+    // read again before this resolves, so the views draw the plan as it now stands. Rejects with
+    // `SavedUnlisted` where it made them and a month could not be read again: they are not to be asked
+    // for a second time.
     //
     // A refusal mostly means the view asked about a plan it no longer shows as it is -- a task
     // taken off the day on another device, say -- so the months named are read again then too.
@@ -134,7 +141,10 @@ export const usePlansStore = defineStore('plans', () => {
                 }
                 throw error;
             }
-            await readMonths(changed.months);
+            const unread = await failuresOf(changed.months);
+            if (unread.length > 0) {
+                throw new SavedUnlisted(undefined, unread.join('; '), 'the day plans');
+            }
             return changed;
         });
     }

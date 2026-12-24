@@ -238,4 +238,19 @@ describe('saving the task assessment prompt', () => {
         await store.save('Yours.', '"v1"');
         expect(store.prompt).toBe('Yours.');
     });
+
+    // Counted from the version before it, the next save found this one there, and was refused as over
+    // a change made elsewhere.
+    it('counts the next save from what it wrote though reading it back fails', async () => {
+        serve('Mine.\n', '"v1"');
+        const store = useTaskAssessmentStore();
+        await store.ready();
+        files.writeChecked.mockImplementation(async () => {
+            files.readVersion.mockRejectedValue(new Error('Network Error'));
+            return '"v2"';
+        });
+        await store.save('Yours.', store.version);
+        await store.save('Ours.', store.version);
+        expect(files.writeChecked).toHaveBeenLastCalledWith('.mory/task-assessment.md', 'Ours.\n', '"v2"');
+    });
 });

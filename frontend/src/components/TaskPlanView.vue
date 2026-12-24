@@ -592,7 +592,7 @@ import {
 } from '@mdi/js';
 
 import type { TaskNode } from '@/task-forest';
-import { makeDefaultStatus } from '@/task';
+import { type UUID, makeDefaultStatus } from '@/task';
 import type { PlanEntry } from '@/plans';
 import { DEFAULT_WORK_HOURS, estimateMinutes, formatEstimate, resolvedEstimate, type ResolvedEstimate } from '@/estimate';
 import { DEFAULT_EVENT_COLOR, eventsFromEntries, mergeImported, taskDatesFromEntries, type CalendarEvent } from '@/events';
@@ -603,7 +603,7 @@ import { statusColor, statusGround } from '@/status-color';
 import { statusIcon } from '@/status-icon';
 import { tagsOf } from '@/tags';
 import { useFilesStore } from '@/stores/files';
-import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
+import { SavedUnlisted, unlistedOf, useTasksStore } from '@/stores/tasks';
 import { usePlansStore } from '@/stores/plans';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { useZoneStore } from '@/stores/zone';
@@ -961,7 +961,8 @@ async function run(operation: () => Promise<void>, uuid?: string | null, tell = 
         await operation();
     }
     catch (failure) {
-        tell(failure instanceof Error ? failure.message : String(failure), undefined, about);
+        // Written all the same, though the view goes on showing the task or its day as it was.
+        tell(failure instanceof SavedUnlisted ? `The change was made, but ${failure.message}` : failure instanceof Error ? failure.message : String(failure), undefined, about);
     }
     finally {
         busy.value = false;
@@ -1009,8 +1010,11 @@ async function complete(date: string, uuid: string): Promise<void> {
         throw new Error('The task no longer exists.');
     }
     // Record effort before completing the note; a failure leaves a truthful work record to retry.
-    await plans.recordResult(date, uuid, 'worked');
+    const unlisted = await unlistedOf(plans.recordResult(date, uuid, 'worked'));
     await tasks.setStatus(task.path, makeDefaultStatus('done'), task.version);
+    if (unlisted !== null) {
+        throw unlisted;
+    }
 }
 // Where a task left unfinished goes on: the day after, or today for a day gone by. Collect undone
 // passes over a day worked on, so without this a task set down for the day is on no day at all.
@@ -1029,8 +1033,12 @@ async function logWork(): Promise<void> {
     const date = logDate.value;
     const task = logTask.value;
     if (date && task) {
-        await plans.logWork(date, task);
+        const unlisted = await unlistedOf(plans.logWork(date, task));
+        // Closed once it is logged, whether the plan can show it or not: it would be logged again.
         logDate.value = null;
+        if (unlisted !== null) {
+            throw unlisted;
+        }
     }
 }
 async function collect(): Promise<void> {
@@ -1046,6 +1054,10 @@ const { tellFailure: tellAddFailure, isLeft } = useFailureNotice((message) => {
     addError.value = message;
 });
 const adding = ref(false);
+// The line last asked for, the task it goes under and the UUID it was given, kept until it is made.
+// A try whose answer was lost may have made it all the same, and the same line tried again there
+// under the same name is refused as already there, as Quick add has it, rather than made twice.
+let asked: { line: string; root: string | null; uuid: UUID } | null = null;
 async function add(): Promise<void> {
     const line = added.value.replace(/\s*\n\s*/g, ' ').trim();
     if (line === '' || adding.value || props.nowhereToAdd) {
@@ -1060,16 +1072,24 @@ async function add(): Promise<void> {
     if (task.fields.status === 'backlog') {
         task.fields.status = 'todo';
     }
+    const root = props.listRoot ?? null;
+    if (asked?.line !== line || asked.root !== root) {
+        asked = { line, root, uuid: crypto.randomUUID() };
+    }
+    const { uuid } = asked;
     adding.value = true;
+    addError.value = '';
     try {
-        const writes = writesOf(outline.tasks, (uuid) => tasks.pathUnder(props.listRoot ?? null, uuid));
+        const writes = writesOf(outline.tasks, (id) => tasks.pathUnder(root, id), () => uuid);
         await tasks.createAll(writes);
+        asked = null;
         added.value = '';
     }
     catch (failure) {
         const why = failure instanceof Error ? failure.message : String(failure);
         if (failure instanceof SavedUnlisted) {
             // Made all the same, so it is not left to be made again.
+            asked = null;
             added.value = '';
             tellAddFailure(`Added "${task.title}", but ${why}`);
         }

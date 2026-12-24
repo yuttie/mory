@@ -136,7 +136,7 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
                 throw new ReadWithoutVersion(TASK_ASSESSMENT_PROMPT_PATH);
             }
             try {
-                await files.writeChecked(TASK_ASSESSMENT_PROMPT_PATH, `${next}\n`, basedOn);
+                version.value = await files.writeChecked(TASK_ASSESSMENT_PROMPT_PATH, `${next}\n`, basedOn);
             }
             catch (err) {
                 if (axios.isAxiosError(err) && err.response?.status === 412) {
@@ -145,7 +145,7 @@ export const useTaskAssessmentStore = defineStore('task-assessment', () => {
                 throw err;
             }
         }
-        // In use at once, even should the read for its version fail.
+        // In use at once, and the next save counted from it, even should it fail to be read back.
         custom.value = next;
         hasRead = true;
         await load();
