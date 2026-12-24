@@ -381,6 +381,7 @@
             v-model="leaveDialogIsVisible"
             max-width="25em"
             v-bind:close-on-back="false"
+            v-bind:style="leaveAskedOverLogin ? 'z-index: 9010;' : undefined"
             v-on:after-leave="returnFocusAfterLeaveDialog"
         >
             <v-card>
@@ -534,6 +535,9 @@ const notFound = ref(false);
 const loadFailed = ref(false);
 const showConfirmationDialog = ref(false);
 const leaveDialogIsVisible = ref(false);
+// Asked as the reader goes back from the login, the question is drawn over it, which has a z-index of
+// its own; one open already as the session expired waits under it, as any dialog does.
+const leaveAskedOverLogin = ref(false);
 const error = ref(false);
 const errorText = ref('');
 const breadcrumbsClippedLeft = ref(false);
@@ -1226,6 +1230,7 @@ function confirmLeave(to: RouteLocationNormalized, from: RouteLocationNormalized
     }
     focusBeforeLeaveDialog = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     positionAsked = window.history.state?.position;
+    leaveAskedOverLogin.value = !appStore.hasToken;
     leaveDialogIsVisible.value = true;
     void nextTick(() => {
         stayButton.value?.$el.focus();
