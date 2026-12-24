@@ -2,9 +2,9 @@
 
 import { type Completion, type CompletionContext, type CompletionResult, autocompletion, snippet, startCompletion } from '@codemirror/autocomplete';
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
-import type { LanguageSupport } from '@codemirror/language';
+import { type LRLanguage, type LanguageSupport, indentNodeProp } from '@codemirror/language';
 import { linter, setDiagnosticsEffect } from '@codemirror/lint';
-import { type EditorState, type Extension, RangeSetBuilder, StateEffect, StateField, type RangeSet, type Text } from '@codemirror/state';
+import { EditorState, type Extension, RangeSetBuilder, StateEffect, StateField, type RangeSet, type Text } from '@codemirror/state';
 import { EditorView, GutterMarker, gutterLineClass, tooltips } from '@codemirror/view';
 
 import { continuedLists, yamlIndentation } from '@/editor-yaml';
@@ -75,12 +75,22 @@ const withinPanes: Extension = [
     }),
 ];
 
+// Where a note's frontmatter is not closed, the language reads all of the note as YAML.
+const isFrontmatter = (state: EditorState, pos: number) => isInFrontmatter(frontmatterSpan(state.doc.toString()), pos);
+
 /// Reads the frontmatter as YAML and the text after it as `text`, which is what colours, folds,
 /// indents and comments each. To Markdown the keys are a paragraph that the closing fence makes a
 /// heading of.
 export function withFrontmatter(text: LanguageSupport): Extension {
+    const { language, support } = yamlFrontmatter({ content: text });
     return [
-        yamlFrontmatter({ content: text }),
+        // At the first line of the text and the end of the last it is the whole that is asked, not the
+        // text. A line begun there would start at the margin, where Markdown keeps to the line above.
+        (language as LRLanguage).configure({ props: [indentNodeProp.add({ Document: () => null })] }),
+        support,
+        EditorState.languageData.of((state, pos, side) => (
+            side > 0 && pos === state.doc.length && !isFrontmatter(state, pos) ? state.facet(text.language.data) : []
+        )),
         continuedLists,
     ];
 }
@@ -107,9 +117,6 @@ export function frontmatterMarks(noteOf: () => FrontmatterNote | undefined): Ext
         }),
     ];
 }
-
-// Where a note's frontmatter is not closed, the language reads all of the note as YAML.
-const isFrontmatter = (state: EditorState, pos: number) => isInFrontmatter(frontmatterSpan(state.doc.toString()), pos);
 
 /// Offers what may be written at the cursor, in the frontmatter alone: this takes the place of what
 /// the language itself would offer, which for Markdown is every HTML tag at each `<`.
