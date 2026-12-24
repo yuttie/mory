@@ -1002,17 +1002,7 @@ async function load(path: string) {
             return;
         }
         if (err.response) {
-            if (err.response.status === 401) {
-                // Unauthorized
-                emit('tokenExpired', async () => {
-                    if (read !== latestRead) {
-                        return;
-                    }
-                    await load(path);
-                    focusOrBlurEditor();
-                });
-            }
-            else if (err.response.status === 404) {
+            if (err.response.status === 404) {
                 // Not Found
                 showNoText();
                 isLoading.value = false;
@@ -1086,17 +1076,7 @@ async function loadTemplate(path: string) {
             return;
         }
         if (err.response) {
-            if (err.response.status === 401) {
-                // Unauthorized
-                emit('tokenExpired', async () => {
-                    if (read !== latestRead) {
-                        return;
-                    }
-                    await loadTemplate(path);
-                    focusOrBlurEditor();
-                });
-            }
-            else if (err.response.status === 404) {
+            if (err.response.status === 404) {
                 // Not Found
                 showNoText();
                 isLoading.value = false;
@@ -1190,7 +1170,7 @@ function focusOrBlurEditor() {
     });
 }
 
-function notifyUpstreamState(e: FocusEvent) {
+function notifyUpstreamState() {
     // A note being read has no text here yet to compare, as when a click on an event alarm brings
     // the window up and moves to the alarm's note at once. What the read finds is the latest.
     if (isLoading.value) {
@@ -1204,24 +1184,9 @@ function notifyUpstreamState(e: FocusEvent) {
             }
         })
         .catch(err => {
-            if (err.response) {
-                if (err.response.status === 401) {
-                    // Unauthorized
-                    emit('tokenExpired', () => {
-                        notifyUpstreamState(e);
-                    });
-                }
-                else {
-                    error.value = true;
-                    errorText.value = err.toString();
-                    throw err;
-                }
-            }
-            else {
-                error.value = true;
-                errorText.value = err.toString();
-                throw err;
-            }
+            error.value = true;
+            errorText.value = err.toString();
+            throw err;
         });
 }
 

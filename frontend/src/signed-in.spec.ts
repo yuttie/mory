@@ -14,9 +14,11 @@ const app = vi.hoisted(() => ({
     },
 }));
 vi.mock('@/idb', () => ({ clearEntries: vi.fn(), readCacheBase: vi.fn(), applyEntryDelta: vi.fn(), readEntriesAt: vi.fn(), readEntryAt: vi.fn(), replaceEntries: vi.fn() }));
-// Each write moried is asked for, refused until the reader has logged in again.
+// Each file read or changed, refused until the reader has logged in again.
 const api = vi.hoisted(() => {
     const answers: Record<string, unknown> = {
+        getFile: { content: '# A', etag: 'v1' },
+        getNote: { data: '# A' },
         saveFileChecked: 'v2',
         saveNoteChecked: { version: 'v2', content: '# A' },
         addNote: undefined,
@@ -116,7 +118,9 @@ describe('whileSignedIn', () => {
 
 describe('the files store, where the session has expired', () => {
     const files = () => useFilesStore();
-    const writes: Record<string, () => Promise<unknown>> = {
+    const requests: Record<string, () => Promise<unknown>> = {
+        getFile: () => files().readVersion('a.md'),
+        getNote: () => files().read('a.md'),
         saveFileChecked: () => files().writeChecked('.mory/tasks.yaml', '', 'v1'),
         saveNoteChecked: () => files().writeNote('a.md', '# A', 'v1'),
         addNote: () => files().write('.mory/default_config.yaml', ''),
@@ -130,15 +134,15 @@ describe('the files store, where the session has expired', () => {
         deleteTask: () => files().removeTask('.tasks/a.md'),
         uploadFiles: () => files().upload(new FormData()),
     };
-    it('knows every write above', () => {
-        expect(Object.keys(writes)).toEqual(Object.keys(api.answers));
+    it('is asked for each of them below', () => {
+        expect(Object.keys(requests)).toEqual(Object.keys(api.answers));
     });
-    for (const [name, write] of Object.entries(writes)) {
+    for (const [name, request] of Object.entries(requests)) {
         it(`asks for ${name} again after the login`, async () => {
-            const writing = write();
+            const asking = request();
             await vi.waitFor(() => expect(app.waiting).toHaveLength(1));
             app.logIn('second');
-            await writing;
+            await asking;
             expect(api.asked).toEqual([`${name} as first`, `${name} as second`]);
         });
     }
