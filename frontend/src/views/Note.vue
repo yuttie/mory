@@ -238,6 +238,8 @@
             </v-dialog>
             <EditableViewer
                 v-model="text"
+                v-bind:text-id="textId"
+                v-bind:being-replaced="isLoading"
                 v-bind:path="notePath"
                 v-bind:language="editorMode"
                 v-bind:editor-visible="editorIsVisible"
@@ -459,6 +461,7 @@ import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboar
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
 import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
+import { useAppStore } from '@/stores/app';
 
 const ajv = new Ajv();
 const validateMetadata = ajv.compile(metadataSchema);
@@ -471,6 +474,7 @@ const emit = defineEmits<{
 // Composables
 const router = useRouter();
 const route = useRoute();
+const appStore = useAppStore();
 const files = useFilesStore();
 
 // The repeatable :path* route parameter is an array of path segments in Vue Router 4
@@ -484,6 +488,12 @@ const notePath = computed<string>(() => notePathOf(route));
 // Reactive states
 const text = ref('');
 const initialText = ref('');
+// Counts the texts the view has held, for undo to stay within one. Not the note's path, which a
+// rename changes under the text it leaves in place, and a move to another note before that note's
+// text is read.
+const textId = ref(0);
+// The path of the note the text is of, or `null` where it is no note's.
+const textPath = ref<string | null>(null);
 const upstreamState = ref('same');
 // The version of the note that `initialText` is: the one read, or the one last saved. A save
 // replaces that version and no other, and moried checks it as it writes, so what was saved
@@ -547,7 +557,9 @@ let stopWaitingToStay: (() => void) | null = null;
 
 // Counts the reads that fill the view, so one overtaken by a later read, as on a move from a note
 // still loading to another, leaves the view to the later one rather than putting its text there.
+// What is tried again after a login goes by it too, as Back leaves for another note from there.
 let latestRead = 0;
+let unmounted = false;
 
 // Template Refs
 const editableViewer = ref<InstanceType<typeof EditableViewer> | null>(null);
@@ -642,8 +654,14 @@ const toc = computed(() => {
     return toc;
 });
 
+// The text in the view is still that of the note before, while the one the address names is read.
+// Its reader has left it, so nothing of it is to save, least of all at this address, or to ask about.
+const isOfNoteBefore = computed((): boolean => {
+    return isLoading.value && textPath.value !== notePath.value;
+});
+
 const isModified = computed((): boolean => {
-    return text.value !== initialText.value;
+    return !isOfNoteBefore.value && text.value !== initialText.value;
 });
 
 const upstreamStateSnackbarColor = computed((): string => {
@@ -662,7 +680,7 @@ const upstreamStateSnackbarColor = computed((): string => {
 });
 
 const needSave = computed((): boolean => {
-    if (loadFailed.value) {
+    if (loadFailed.value || notFound.value || isOfNoteBefore.value) {
         return false;
     }
     if (noteHasUpstream.value) {
@@ -719,13 +737,12 @@ async function loadNoteFromRoute() {
             await loadTemplate(route.query.template as string);
         }
         else {
-            text.value = `---
+            showText(`---
 tags:
 events:
 ---
 
-# ${notePath.value}`;
-            initialText.value = text.value;
+# ${notePath.value}`, notePath.value);
             // Overtakes a read still under way, which would put the note before over this one.
             latestRead += 1;
             isLoading.value = false;
@@ -750,7 +767,7 @@ events:
 
 // Lifecycle hooks
 onMounted(async () => {
-    document.title = `${title.value} | ${import.meta.env.VITE_APP_NAME}`;
+    updatePageTitle();
 
     window.addEventListener('focus', notifyUpstreamState);
     window.addEventListener('focus', focusOrBlurEditor);
@@ -761,6 +778,10 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+    // Whatever is still to come is of a note left, as on a move to another.
+    unmounted = true;
+    latestRead += 1;
+
     breadcrumbResizeObserver.disconnect();
 
     window.removeEventListener('focus', notifyUpstreamState);
@@ -915,20 +936,31 @@ function onRendered({ metadata, parseError, content }: { metadata: unknown, pars
         };
     }
 
-    // Update the page title
+    updatePageTitle();
+}
+
+function updatePageTitle() {
     document.title = `${title.value} | ${import.meta.env.VITE_APP_NAME}`;
 }
 
-// How the note upstream compares with the one this text was read as, and its version there.
-function checkUpstreamState(): Promise<'same' | 'different' | 'deleted'> {
+// How the note upstream compares with the one this text was read as, and its version there, or
+// `null` where the view has gone on to another note meanwhile, whose text this one's says nothing of.
+function checkUpstreamState(): Promise<'same' | 'different' | 'deleted' | null> {
     const path = notePath.value;
+    const read = latestRead;
     return files.readVersion(path, noteHasUpstream.value ? baseVersion : undefined)
         .then(({ content, etag }) => {
+            if (read !== latestRead) {
+                return null;
+            }
             upstreamVersion = etag;
             // Not sent again when it is still the version read.
             return content === null || content === initialText.value ? 'same' : 'different';
         })
         .catch(error => {
+            if (read !== latestRead) {
+                return null;
+            }
             if (error.response?.status === 404) {
                 upstreamVersion = 'absent';
                 return 'deleted';
@@ -945,8 +977,7 @@ async function load(path: string) {
         if (read !== latestRead) {
             return;
         }
-        text.value = content ?? '';
-        initialText.value = text.value;
+        showText(content ?? '', path);
         baseVersion = etag;
         upstreamState.value = 'same';
         noteHasUpstream.value = true;
@@ -973,18 +1004,22 @@ async function load(path: string) {
             if (err.response.status === 401) {
                 // Unauthorized
                 emit('tokenExpired', async () => {
+                    if (read !== latestRead) {
+                        return;
+                    }
                     await load(path);
                     focusOrBlurEditor();
                 });
             }
             else if (err.response.status === 404) {
                 // Not Found
+                showNoText();
                 isLoading.value = false;
                 notFound.value = true;
                 loadFailed.value = false;
             }
             else {
-                failLoad();
+                failLoad(path);
                 error.value = true;
                 errorText.value = err.toString();
                 isLoading.value = false;
@@ -992,7 +1027,7 @@ async function load(path: string) {
             }
         }
         else {
-            failLoad();
+            failLoad(path);
             error.value = true;
             errorText.value = err.toString();
             isLoading.value = false;
@@ -1001,10 +1036,30 @@ async function load(path: string) {
     });
 }
 
-function failLoad() {
+// Puts the text of the note at `path` in the view, or one that is no note's for `null`.
+function showText(content: string, path: string | null) {
+    // The same note read again keeps what was typed in it within reach of an undo.
+    if (path === null || path !== textPath.value) {
+        textId.value += 1;
+    }
+    textPath.value = path;
+    text.value = content;
+    initialText.value = content;
+}
+
+function failLoad(path: string) {
     loadFailed.value = true;
-    text.value = '';
-    initialText.value = '';
+    showText('', path === textPath.value ? path : null);
+}
+
+// Where the view has no text to show for its path. Left as they were, the text of the note before
+// would be saved there, and its title and version taken for this one's.
+function showNoText() {
+    showText('', null);
+    // Nothing renders on the page for a path with no note, which would say so.
+    rendered.value = { metadata: null, content: '' };
+    noteHasUpstream.value = false;
+    updatePageTitle();
 }
 
 async function loadTemplate(path: string) {
@@ -1015,8 +1070,7 @@ async function loadTemplate(path: string) {
         if (read !== latestRead) {
             return;
         }
-        text.value = content;
-        initialText.value = text.value;
+        showText(content, notePath.value);
         editableViewer.value?.focus();
 
         await editableViewer.value?.whenRendered();
@@ -1034,16 +1088,21 @@ async function loadTemplate(path: string) {
             if (err.response.status === 401) {
                 // Unauthorized
                 emit('tokenExpired', async () => {
+                    if (read !== latestRead) {
+                        return;
+                    }
                     await loadTemplate(path);
                     focusOrBlurEditor();
                 });
             }
             else if (err.response.status === 404) {
                 // Not Found
+                showNoText();
                 isLoading.value = false;
                 notFound.value = true;
             }
             else {
+                showNoText();
                 error.value = true;
                 errorText.value = err.toString();
                 isLoading.value = false;
@@ -1051,6 +1110,7 @@ async function loadTemplate(path: string) {
             }
         }
         else {
+            showNoText();
             error.value = true;
             errorText.value = err.toString();
             isLoading.value = false;
@@ -1130,9 +1190,14 @@ function focusOrBlurEditor() {
 }
 
 function notifyUpstreamState(e: FocusEvent) {
+    // A note being read has no text here yet to compare, as when a click on an event alarm brings
+    // the window up and moves to the alarm's note at once. What the read finds is the latest.
+    if (isLoading.value) {
+        return;
+    }
     checkUpstreamState()
         .then(state => {
-            if (noteHasUpstream.value || state === 'different') {
+            if (state !== null && (noteHasUpstream.value || state === 'different')) {
                 upstreamState.value = state;
                 showUpstreamState.value = true;
             }
@@ -1338,12 +1403,17 @@ function save(expected: string | undefined): void {
             });
         }
     }).catch(async (failure) => {
-        // Left without saving, as its reader agreed to: nothing to retry or ask about here.
+        // Left meanwhile: nothing to retry or ask about here.
         if (read !== latestRead) {
+            tellOfNoteLeft(path, 'saved', failure, content);
             return;
         }
         if (failure.response?.status === 401) {
             emit('tokenExpired', () => {
+                if (read !== latestRead) {
+                    tellOfNoteLeft(path, 'saved', failure, content);
+                    return;
+                }
                 save(expected);
                 focusOrBlurEditor();
             });
@@ -1353,7 +1423,8 @@ function save(expected: string | undefined): void {
             // there was none -- or read without one. Nothing was written, and whether to write over
             // it is the reader's to say, knowing which.
             const state = await checkUpstreamState();
-            if (read !== latestRead) {
+            if (state === null) {
+                tellOfNoteLeft(path, 'saved', failure, content);
                 return;
             }
             if (upstreamVersion === undefined) {
@@ -1383,6 +1454,17 @@ function save(expected: string | undefined): void {
     }).finally(() => {
         isSaving.value = false;
     });
+}
+
+// Says of a note its reader has left since that what they had asked of it failed, over whatever is
+// shown by then. They pressed the button for it, and are not asked about leaving a new note nothing
+// was typed in, so they would take it for done. `content` is the text a save did not write.
+function tellOfNoteLeft(path: string, asked: 'saved' | 'renamed' | 'moved', failure: unknown, content?: string) {
+    const status = axios.isAxiosError(failure) ? failure.response?.status : undefined;
+    const why = status === 401 ? 'the session had expired.'
+        : status === 412 ? 'it was changed elsewhere since it was read.'
+            : refusalOf(failure) ?? String(failure);
+    appStore.tellLate(`"${path}", left meanwhile, was not ${asked}: ${why}`, content);
 }
 
 function onNewNameKeydown(e: KeyboardEvent) {
@@ -1452,7 +1534,7 @@ function rename() {
     // again there would ask for the same rename over, which moried answers with 404 once the first
     // has renamed the note.
     if (renameDialogIsVisible.value && canRenameTo.value) {
-        void relocate(oldPath, async () => (await files.rename(oldPath, name))[0]?.[1] ?? null);
+        void relocate(oldPath, 'renamed', async () => (await files.rename(oldPath, name))[0]?.[1] ?? null);
     }
 }
 
@@ -1460,19 +1542,22 @@ function rename() {
 // under it: moried lays the move out and makes it in one commit.
 function move(folder: string) {
     const oldPath = notePath.value;
-    void relocate(oldPath, async () => (await files.moveNote(oldPath, folder))[0]?.[1] ?? null);
+    void relocate(oldPath, 'moved', async () => (await files.moveNote(oldPath, folder))[0]?.[1] ?? null);
 }
 
 // Gives the note at `from` another path, as `run` does, which resolves to it, or to `null` where
 // the note stays, and takes the view along.
-async function relocate(from: string, run: () => Promise<string | null>) {
+async function relocate(from: string, asked: 'renamed' | 'moved', run: () => Promise<string | null>) {
     isRenaming.value = true;
     try {
         const to = await run();
         // Only from the note itself: a reader who has gone on to another while the rename was
         // under way has its text in the view now, which would be shown as the renamed note's.
         if (to !== null && notePath.value === from) {
-            skipNextPathWatch = true;
+            // Unless there is no text of it to take along: read again meanwhile, by a reader who left
+            // and came back, it may have been gone from here already.
+            skipNextPathWatch = !isLoading.value && !notFound.value && !loadFailed.value;
+            textPath.value = to;
             ownNavigation = true;
             // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
             void router.replace({
@@ -1484,13 +1569,18 @@ async function relocate(from: string, run: () => Promise<string | null>) {
         }
     }
     catch (err) {
-        if (axios.isAxiosError(err) && err.response?.status === 401) {
+        if (!unmounted && axios.isAxiosError(err) && err.response?.status === 401) {
             // Unauthorized: nothing was renamed, so it is asked for again once the reader has
             // logged in again.
             emit('tokenExpired', () => {
-                void relocate(from, run);
+                void relocate(from, asked, run);
                 focusOrBlurEditor();
             });
+            return;
+        }
+        // Or gone from this view and back to the note in another, which knows nothing of the asking.
+        if (unmounted || notePath.value !== from) {
+            tellOfNoteLeft(from, asked, err);
             return;
         }
         error.value = true;
@@ -1545,6 +1635,11 @@ watch(notePath, async (newPath, oldPath) => {
         return;
     }
     if (newPath !== oldPath) {
+        // Each was opened for the note left, and would rename, move or save the one moved to. Back
+        // closes one rather than move under it, but a click on an event alarm moves.
+        renameDialogIsVisible.value = false;
+        moveDialogIsVisible.value = false;
+        showConfirmationDialog.value = false;
         await loadNoteFromRoute();
     }
 });

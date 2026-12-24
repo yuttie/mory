@@ -56,6 +56,7 @@ import { computed, reactive, ref, watch } from 'vue';
 
 import ColorField from '@/components/ColorField.vue';
 import StoredInRepository from '@/components/StoredInRepository.vue';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { DEFAULT_STATUS_COLOR, parseStatusColor, type StatusColorEdits, type StatusColors } from '@/status-color';
 import { TASK_SETTINGS_PATH, useTaskSettingsStore } from '@/stores/taskSettings';
 import { STATUS_KINDS, STATUS_LABEL, type StatusKind } from '@/task';
@@ -68,6 +69,9 @@ const taskSettings = useTaskSettingsStore();
 const draft = reactive(Object.fromEntries(STATUS_KINDS.map((kind) => [kind, ''])) as Record<StatusKind, string>);
 const isSaving = ref(false);
 const error = ref('');
+const { tellFailure } = useFailureNotice((message) => {
+    error.value = message;
+});
 
 // Computed properties
 const changed = computed(() => STATUS_KINDS.some(
@@ -119,7 +123,7 @@ async function save() {
         await taskSettings.saveStatusColors(edits);
     }
     catch (err) {
-        error.value = `Could not save ${TASK_SETTINGS_PATH}: ${err}`;
+        tellFailure(`Could not save ${TASK_SETTINGS_PATH}: ${err}`);
     }
     finally {
         isSaving.value = false;

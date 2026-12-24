@@ -124,6 +124,7 @@ import { mdiDelete, mdiPencil, mdiPlus } from '@mdi/js';
 import { AI_ACTIONS_PATH, loadAiActions, updateAiActions } from '@/ai-actions';
 import type { AiAction } from '@/ai-actions';
 import StoredInRepository from '@/components/StoredInRepository.vue';
+import { useFailureNotice } from '@/composables/failureNotice';
 
 // Bound rather than written inline in the template, so the placeholder's own
 // braces cannot be read as an interpolation.
@@ -141,6 +142,10 @@ const draftName = ref('');
 const draftPrompt = ref('');
 const error = ref(false);
 const errorText = ref('');
+const { tellFailure, isLeft } = useFailureNotice((message) => {
+    errorText.value = message;
+    error.value = true;
+});
 
 // Computed properties
 const sortedActions = computed((): AiAction[] => {
@@ -204,15 +209,16 @@ async function reload() {
 
 // Returns whether the write succeeded, so callers can keep their dialog open
 // rather than dismissing it over a failure. The change is made to the file as
-// it is now, which a failed load does not show.
-async function persist(change: (current: AiAction[]) => AiAction[]): Promise<boolean> {
+// it is now, which a failed load does not show. `typed` is the prompt the change writes, if any.
+async function persist(change: (current: AiAction[]) => AiAction[], typed?: string): Promise<boolean> {
     try {
         actions.value = await updateAiActions(change);
         return true;
     }
     catch (err) {
-        error.value = true;
-        errorText.value = `Failed to save AI Actions: ${err}`;
+        // Its dialog, closed or gone with the settings while the write ran, holds it no longer.
+        const held = !isLeft() && editDialogIsVisible.value;
+        tellFailure(`Failed to save AI Actions: ${err}`, held ? undefined : typed);
         return false;
     }
 }
@@ -257,7 +263,7 @@ async function saveDraft() {
 
     // Only dismissed once the write is safely in the repository: the dialog holds
     // the only copy of what was typed, and the snackbar alone is easy to miss.
-    if (await persist(change)) {
+    if (await persist(change, draft.prompt)) {
         editDialogIsVisible.value = false;
     }
 }

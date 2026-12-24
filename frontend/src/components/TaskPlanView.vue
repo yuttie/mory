@@ -561,7 +561,7 @@
                     </v-btn>
                     <v-btn
                         v-bind:disabled="!logTask || busy"
-                        v-on:click="run(logWork)"
+                        v-on:click="run(logWork, logTask)"
                     >
                         Log work
                     </v-btn>
@@ -603,11 +603,12 @@ import { statusColor, statusGround } from '@/status-color';
 import { statusIcon } from '@/status-icon';
 import { tagsOf } from '@/tags';
 import { useFilesStore } from '@/stores/files';
-import { useTasksStore } from '@/stores/tasks';
+import { SavedUnlisted, useTasksStore } from '@/stores/tasks';
 import { usePlansStore } from '@/stores/plans';
 import { useTaskSettingsStore } from '@/stores/taskSettings';
 import { useZoneStore } from '@/stores/zone';
 import { HIDDEN_CALENDARS_STORAGE_KEY, HIDDEN_CATEGORIES_STORAGE_KEY, useCalendarsStore } from '@/stores/calendars';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { useLocalStorage } from '@/composables/localStorage';
 import { LENT_FIELDS, usePlanCandidates } from '@/composables/planCandidates';
 
@@ -653,6 +654,10 @@ const nowMinutes = computed(() => present.value.hour() * 60 + present.value.minu
 const cursor = ref(dayjs().format('YYYY-MM-DD'));
 const busy = ref(false);
 const error = ref('');
+function showError(message: string): void {
+    error.value = message;
+}
+const { tellFailure } = useFailureNotice(showError, 'Plan');
 const draggedFrom = ref<string | null>(null);
 const logDate = ref<string | null>(null);
 const logTask = ref<string | null>(null);
@@ -942,17 +947,21 @@ function onContextMenu(event: MouseEvent): void {
 function onClone(event: { clone: HTMLElement }): void {
     event.clone.classList.add('vacated');
 }
-async function run(operation: () => Promise<void>): Promise<void> {
+// `uuid` is the task `operation` changes something of, called what it is as the change is asked for:
+// the listing taken again as one is refused may hold it no longer.
+async function run(operation: () => Promise<void>, uuid?: string | null, tell = tellFailure): Promise<void> {
     if (busy.value) {
         return;
     }
+    const task = uuid ? taskOf(uuid) : undefined;
+    const about = task ? task.title || 'Untitled' : uuid ?? undefined;
     busy.value = true;
     error.value = '';
     try {
         await operation();
     }
     catch (failure) {
-        error.value = failure instanceof Error ? failure.message : String(failure);
+        tell(failure instanceof Error ? failure.message : String(failure), undefined, about);
     }
     finally {
         busy.value = false;
@@ -961,7 +970,7 @@ async function run(operation: () => Promise<void>): Promise<void> {
 // What the menu does, after which it has nothing more to say.
 function act(operation: () => Promise<void>): void {
     menuOpen.value = false;
-    void run(operation);
+    void run(operation, chosen.value?.row.entry.task);
 }
 function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry; newIndex: number }; moved?: { element: Row; newIndex: number } }): void {
     // A day-to-day drop also emits `removed`; the destination persists both sides together.
@@ -982,7 +991,7 @@ function onDayChange(date: string, event: { added?: { element: DraggedPlanEntry;
             // A day is reordered as an entry is moved to another: to its place among the rest.
             await plans.moveTask(date, date, event.moved.element.entry.task, event.moved.newIndex);
         }
-    });
+    }, event.added?.element.task ?? event.moved?.element.entry.task);
 }
 function saveEstimate(): void {
     const task = chosen.value?.row.task;
@@ -1033,6 +1042,9 @@ async function collect(): Promise<void> {
 // alike, since a task in the backlog is no candidate and would vanish as it is added.
 const added = ref('');
 const addError = ref('');
+const { tellFailure: tellAddFailure, isLeft } = useFailureNotice((message) => {
+    addError.value = message;
+});
 const adding = ref(false);
 async function add(): Promise<void> {
     const line = added.value.replace(/\s*\n\s*/g, ' ').trim();
@@ -1055,7 +1067,16 @@ async function add(): Promise<void> {
         added.value = '';
     }
     catch (failure) {
-        addError.value = failure instanceof Error ? failure.message : String(failure);
+        const why = failure instanceof Error ? failure.message : String(failure);
+        if (failure instanceof SavedUnlisted) {
+            // Made all the same, so it is not left to be made again.
+            added.value = '';
+            tellAddFailure(`Added "${task.title}", but ${why}`);
+        }
+        else {
+            // The field, there still, says what it is of and holds what was typed.
+            tellAddFailure(isLeft() ? `Could not add "${task.title}": ${why}` : why, isLeft() ? line : undefined);
+        }
     }
     finally {
         adding.value = false;
@@ -1064,7 +1085,7 @@ async function add(): Promise<void> {
 
 // Read when the months shown change, not at every step, as the Schedule view reads them.
 const shownMonths = computed(() => [...new Set(dates.value.map((date) => date.slice(0, 7)))]);
-watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value)); }, { immediate: true });
+watch(() => shownMonths.value.join(), () => { void run(() => plans.loadMonths(shownMonths.value), null, showError); }, { immediate: true });
 watch([eventWindow, () => calendars.subscriptionRevision], ([window]) => {
     calendars.load(window.from, window.to).catch((failure) => {
         // A calendar that fails is reported per calendar in the response; this is the request

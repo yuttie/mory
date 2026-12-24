@@ -129,3 +129,62 @@ test('fits the chip beside the progress bar on a phone', async ({ context, page 
     const p = (await page.locator('.header-progress').boundingBox())!;
     expect(c.y < p.y + p.height && p.y < c.y + c.height).toBe(true);
 });
+
+// Answers each assessment only once told to, by the title it was asked for, with a score of its own.
+async function holdAssessments(page: Page, scores: Record<string, number>): Promise<(title: string) => Promise<void>> {
+    const releases: Record<string, () => void> = {};
+    const released = Object.fromEntries(Object.keys(scores).map((title) => [title, new Promise<void>((resolve) => {
+        releases[title] = resolve;
+    })]));
+    const titleOf = (body: string) => Object.keys(scores).find((title) => body.includes(title)) as string;
+    await page.route(`${API_URL}v2/assess-task`, async (route) => {
+        const title = titleOf(route.request().postData() ?? '');
+        await released[title];
+        await route.fulfill({ json: { quality_score: scores[title], feedback: '', suggestions: [], note_suggestions: [] } });
+    });
+    return async (title) => {
+        const answered = page.waitForResponse((response) => response.url().endsWith('/v2/assess-task') && titleOf(response.request().postData() ?? '') === title);
+        releases[title]();
+        await answered;
+        await page.waitForTimeout(200);
+    };
+}
+
+// The editor is one for every task opened in it, and each is assessed as it opens.
+test('shows no assessment of the task open before', async ({ context, page }) => {
+    const other = uuid(2);
+    await mockBackend(context, { ...NOTES, [`.tasks/${other}.md`]: NOTES[`.tasks/${TASK}.md`].replace('Write the report', 'Book a train') });
+    const answer = await holdAssessments(page, { 'Write the report': 1, 'Book a train': 9 });
+    const list = '/tasks-next/_/descendants/status';
+    const asked = page.waitForRequest(`${API_URL}v2/assess-task`);
+    await page.goto(`${list}?task=${TASK}`);
+    await asked;
+    await page.evaluate((to) => {
+        const app = document.querySelector('#app') as unknown as {
+            __vue_app__: { config: { globalProperties: { $router: { push: (to: string) => Promise<unknown> } } } },
+        };
+        void app.__vue_app__.config.globalProperties.$router.push(to);
+    }, `${list}?task=${other}`);
+    await expect(page.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Book a train');
+    const chip = page.locator('.editor-overview').getByRole('button', { name: /^Task assessment/ });
+    await answer('Write the report');
+    await expect(chip).toHaveAccessibleName('Task assessment: loading');
+    await answer('Book a train');
+    await expect(chip).toHaveAccessibleName('Task assessment: 9.0 out of 10');
+});
+
+test('shows the assessment of the title as it now reads, whichever comes last', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    const answer = await holdAssessments(page, { 'Write the report': 1, 'Write it all': 9 });
+    const first = page.waitForRequest(`${API_URL}v2/assess-task`);
+    await page.goto(`/tasks-next/_/descendants/status?task=${TASK}`);
+    await first;
+    const second = page.waitForRequest(`${API_URL}v2/assess-task`);
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Write it all');
+    await second;
+    const chip = page.locator('.editor-overview').getByRole('button', { name: /^Task assessment/ });
+    await answer('Write it all');
+    await expect(chip).toHaveAccessibleName('Task assessment: 9.0 out of 10');
+    await answer('Write the report');
+    await expect(chip).toHaveAccessibleName('Task assessment: 9.0 out of 10');
+});

@@ -482,3 +482,18 @@ test('keeps its controls within a phone\'s width', async ({ context, page }) => 
     await page.getByText('Collect undone').click();
     await expect.poll(() => planOf(repository.writes, '2026-10-05')?.map((entry: { task: string }) => entry.task)).toEqual([A, B, C]);
 });
+
+// Left in the field, it would be added again.
+test('takes a task out of the field it was added from though the list was not refreshed', async ({ context, page }) => {
+    await page.clock.setFixedTime(MORNING);
+    const repository = await mockBackend(context, NOTES, { zone: 'Asia/Tokyo' });
+    await page.goto('/tasks-next/_/descendants/plan');
+    const field = page.locator('.candidate-add').getByRole('textbox');
+    await field.fill('Ask for a quote [2h]');
+    await expect(plan(page).locator('.candidates')).toContainText('Gamma');
+    await page.route(`${API_URL}v2/entries*`, (route) => route.fulfill({ status: 500, body: '' }));
+    await field.press('Enter');
+    await expect(page.locator('.candidate-add')).toContainText('Added "Ask for a quote", but the task list could not be refreshed');
+    await expect(field).toHaveValue('');
+    expect(repository.taskCreations).toHaveLength(1);
+});

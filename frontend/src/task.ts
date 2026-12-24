@@ -3,6 +3,7 @@ import { type Importance, readImportance } from '@/urgency';
 
 import { type TaskAlarms, alarmValueProblems } from '@/alarms';
 import type { UUID } from '@/api';
+import { stringifyQuotingIndented } from '@/frontmatter';
 
 export { UUID };
 
@@ -362,4 +363,17 @@ export function changeOf(before: Task | undefined, after: Task): TaskChange {
         }
     }
     return clear.length > 0 ? { ...change, clear } : change;
+}
+
+// All the editor held of a task, laid out as a note holds one, for its reader to copy where a save
+// failed once the editor was closed. It is text for them to take from: what a note is given is
+// moried's to write (`changeOf`).
+export function draftText(task: Task): string {
+    const { title, body, tags, due_by_alarms: dueBy, deadline_alarms: deadline, ...fields } = changeOf(undefined, task);
+    const alarms = { ...(dueBy ? { due_by: dueBy } : {}), ...(deadline ? { deadline } : {}) };
+    const frontmatter = stringifyQuotingIndented({
+        ...(tags ? { tags } : {}),
+        task: { ...fields, ...(Object.keys(alarms).length > 0 ? { alarms } : {}) },
+    }, { indent: 4, lineWidth: 0 });
+    return `---\n${frontmatter}---\n\n# ${title}\n\n${body ?? ''}`;
 }

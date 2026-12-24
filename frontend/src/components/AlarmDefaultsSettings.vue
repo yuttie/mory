@@ -41,6 +41,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import type { AlarmDefaults, AlarmDraft } from '@/alarms';
 import { alarmDraftChanged, readAlarmDraft } from '@/alarms';
 import AlarmField from '@/components/AlarmField.vue';
+import { useFailureNotice } from '@/composables/failureNotice';
 import { CALENDARS_PATH, useCalendarsStore } from '@/stores/calendars';
 
 // The four kinds of alarm the file sets, with what each is called.
@@ -55,6 +56,9 @@ const calendars = useCalendarsStore();
 
 const isSaving = ref(false);
 const error = ref('');
+const { tellFailure } = useFailureNotice((message) => {
+    error.value = message;
+});
 const draft = reactive<AlarmDraft>({ timed: [], allDay: [], dueBy: [], deadline: [] });
 
 const changed = computed(() => alarmDraftChanged(draft, calendars.effectiveAlarmDefaults));
@@ -81,7 +85,7 @@ async function save() {
         await calendars.saveAlarmDefaults(reading.defaults);
     }
     catch (err) {
-        error.value = `Could not save ${CALENDARS_PATH}: ${err}`;
+        tellFailure(`Could not save ${CALENDARS_PATH}: ${err}`);
     }
     finally {
         isSaving.value = false;
