@@ -370,6 +370,13 @@ export const useCalendarsStore = defineStore('calendars', () => {
         keepEqual(unread, written.unread);
     }
 
+    // Where the note of each imported event being made one goes, until the listing shows it there. An
+    // answer lost, or a listing that could not be taken again after it, leaves the event drawn as
+    // imported though its note may be made, with the button to make it: asked for at the same path,
+    // the note is found there rather than made a second time. Held here, as the Calendar can be left
+    // and come back to meanwhile.
+    const conversions = new Map<string, string>();
+
     /// How each subscribed feed fares now, for a check rather than a view: what is loaded for a view
     /// is left alone, since replacing it would make the calendar fetch its own window again. Any
     /// window will do, as the feeds are read whole whichever window is asked for.
@@ -475,6 +482,7 @@ export const useCalendarsStore = defineStore('calendars', () => {
         saveCategories,
         invalidate,
         load,
+        conversions,
         feedReports,
     };
 });
