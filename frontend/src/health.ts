@@ -101,7 +101,7 @@ export function frontmatterChecks(entries: readonly ListEntry2[]): HealthCheck[]
         {
             id: 'frontmatter-schema',
             title: 'Frontmatter follows metadata-schema.json',
-            description: 'created_at, tags, events and task have the shapes the schema gives them, as the note view checks for one note. tags is a list of text: the tag tree, the other views and moried\'s tools leave out any other value and any item that is not text, while search indexes a lone text whole.',
+            description: 'created_at, tags, events, task and table have the shapes the schema gives them, as the note view checks for one note. tags is a list of text: the tag tree, the other views and moried\'s tools leave out any other value and any item that is not text, while search indexes a lone text whole.',
             problems: invalid,
         },
         {
@@ -368,7 +368,7 @@ export function tableChecks(reports: { tables: readonly { note: string; problems
     return [{
         id: 'tables',
         title: 'Every table holds what its columns take',
-        description: 'Each note with a table: block names its columns with their types, and each row of the CSV file beside it holds values of those types: a relation the key of a row that is there, a note one that is there, a key no other row has. A value that is not is shown as it is written, and kept, but it is not sorted, summed or linked as its column says.',
+        description: 'Each note with a table: block names its columns with their types, and each row of the CSV file beside it holds values of those types: a relation the key of a row that is there, a note one that is there, a key no other row has. A value that is not is shown as it is written, and kept, but it is not sorted or linked as its column says.',
         problems,
     }];
 }
