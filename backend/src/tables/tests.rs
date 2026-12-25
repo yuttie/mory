@@ -205,6 +205,24 @@ fn a_key_renamed_is_renamed_where_it_is_named() {
 }
 
 #[test]
+fn a_key_renamed_is_renamed_through_a_table_it_is_the_key_of() {
+    let fixture = fixture();
+    let relation = |to: &str, key: &str| format!("---\ntable:\n    {key}fields:\n        food: {{type: relation, to: {to}}}\n---\n");
+    for (path, content) in [
+        ("log/stock.md", relation("food.csv", "key: food\n    ")),
+        ("log/stock.csv", "food\negg\nmilk\n".to_owned()),
+        ("log/orders.md", relation("stock.csv", "")),
+        ("log/orders.csv", "food\nmilk\negg\n".to_owned()),
+    ] {
+        crate::models::commit_save(&fixture.repo, path, content.as_bytes(), "By hand").unwrap();
+    }
+    let changed = make(&fixture, "log/food.csv", &[update(0, &[("name", "eggs")])]);
+    assert_eq!(changed.others, ["log/meals.csv", "log/orders.csv", "log/stock.csv"]);
+    assert_eq!(text(&fixture, "log/orders.csv"), "food\nmilk\neggs\n");
+    assert_eq!(messages(&read(&fixture.repo, "log/orders.md").unwrap().unwrap()), Vec::<String>::new());
+}
+
+#[test]
 fn a_key_names_one_row_and_one_named_is_not_deleted() {
     let fixture = fixture();
     let at = version(&fixture, "log/food.csv");
