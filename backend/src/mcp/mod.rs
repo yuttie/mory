@@ -859,7 +859,8 @@ impl Mory {
                        [am, pm], weight: { type: number, unit: kg }, food: { type: relation, to: \
                        food.csv } } }`; the first row makes the CSV file, over the version \
                        `absent`. A table others name rows of says which column by `key:`.",
-        annotations(title = "Add rows to a table", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+        // Not idempotent: a column whose default is `=now` makes another row of the same call.
+        annotations(title = "Add rows to a table", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
     pub async fn add_table_rows(
         &self,
