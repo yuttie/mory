@@ -101,6 +101,12 @@
             v-if="held.table === null && held.error === null && !held.missing"
             indeterminate
         />
+        <p
+            v-if="held.table === null && held.missing"
+            class="text-medium-emphasis"
+        >
+            There is no table here: neither {{ csv }} nor a note that declares it.
+        </p>
         <div
             v-if="held.table !== null"
             ref="scroller"
