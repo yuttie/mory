@@ -149,6 +149,16 @@ test('says why a row was not added, though the dialog is closed', async ({ conte
     await expect(page.locator('tr.adding')).toHaveCount(0);
 });
 
+test('says of a row passed over for one alike added since that it was not added', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/table-changes`, (route) => route.fulfill({ json: { commit: null, version: 'v', others: [], notes: [] } }));
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await pickFood(page, 'egg');
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('A row was not added to Meals: one that reads the same was added since')).toBeVisible();
+});
+
 test('keeps a number the browser cannot read from being recorded as none', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/note/log/meals.md');

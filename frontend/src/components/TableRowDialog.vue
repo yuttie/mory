@@ -524,11 +524,17 @@ async function save(goOn: boolean): Promise<void> {
     }
     failure.value = null;
     const table = name.value;
-    tables.add(props.csv, written).catch((error: unknown) => {
-        // Told over whatever is shown by then, with the row to copy: the dialog may hold the next.
+    // Told over whatever is shown by then, with the row to copy: the dialog may hold the next.
+    const tell = (why: string) => {
         const lost = Object.entries(written).filter(([, value]) => value !== '').map(([column, value]) => `${column}: ${value}`).join('\n');
-        appStore.tellLate(`A row was not added to ${table}: ${messageOf(error)}`, lost);
-    });
+        appStore.tellLate(`A row was not added to ${table}: ${why}`, lost);
+    };
+    tables.add(props.csv, written).then((changed) => {
+        // moried cannot tell a second row alike from this one sent again, and so passed it over.
+        if (changed.commit === null) {
+            tell('one that reads the same was added since the table was read. Add it again if it is another.');
+        }
+    }, (error: unknown) => tell(messageOf(error)));
     if (!goOn) {
         open.value = false;
         return;
