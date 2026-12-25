@@ -162,11 +162,18 @@ test('adds the row a relation names on the way', async ({ context, page }) => {
     await page.getByText(/Add “ruler” to/).click();
     const nested = dialog(page, 'Add to Items').last();
     await expect(nested.getByLabel('name')).toHaveValue('ruler');
+    // As a phone's keyboard leaves it, which no relation could name. The next field takes the focus only
+    // once the dialog is drawn.
+    await expect(nested.getByLabel('price')).toBeFocused();
+    await nested.getByLabel('name').fill('ruler ');
     await nested.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByText('Add to Items')).toBeHidden();
     await dialog(page, 'Add to Purchases').getByRole('button', { name: 'Add', exact: true }).click();
     await expect(rows(page).first()).toHaveText(/ruler/);
-    expect(repository.tableChanges.map(({ path }) => path)).toEqual(['log/item.csv', 'log/purchases.csv']);
+    expect(repository.tableChanges).toMatchObject([
+        { path: 'log/item.csv', changes: [{ kind: 'add', values: { name: 'ruler' } }] },
+        { path: 'log/purchases.csv', changes: [{ kind: 'add', values: { item: 'ruler' } }] },
+    ]);
 });
 
 test('changes and deletes a row', async ({ context, page }) => {
