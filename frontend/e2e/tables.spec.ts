@@ -121,6 +121,21 @@ test('says why a row was not added, though the dialog is closed', async ({ conte
     await expect(page.locator('tr.adding')).toHaveCount(0);
 });
 
+test('keeps a number the browser cannot read from being recorded as none', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await pickFood(page, 'egg');
+    const form = dialog(page, 'Add to Meals');
+    await form.getByLabel('amount').pressSequentially('1-5');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form.getByText('This does not read as typed')).toBeVisible();
+    expect(repository.tableChanges).toEqual([]);
+    await form.getByLabel('amount').fill('1.5');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page).first()).toHaveText(/egg1\.5$/);
+});
+
 test('adds the row a relation names on the way', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/note/log/meals.md');
