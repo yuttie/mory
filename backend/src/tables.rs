@@ -1278,7 +1278,16 @@ pub(crate) fn carried(repo: &Repository, index: &Index, renames: &mut Vec<(Strin
         return Ok(());
     };
     let files = Files::new(repo, index);
-    if !files.blobs.contains_key(&csv) || files.schema(&note).0.is_none() {
+    if !files.blobs.contains_key(&csv) {
+        // One without a row yet has nothing to carry, but would find a file of its new name there.
+        return match paths_of(&to) {
+            Some((new_note, there)) if new_note == to && files.blobs.contains_key(&there) && files.declares_unmade(&from) => {
+                Err(Refused(format!("{there} is there already, and would be taken for the rows of the table {from} declares, which has none yet.")))
+            },
+            _ => Ok(()),
+        };
+    }
+    if files.schema(&note).0.is_none() {
         return Ok(());
     }
     if from == csv {

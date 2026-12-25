@@ -408,6 +408,18 @@ fn a_table_moves_with_its_note_and_is_still_named() {
 }
 
 #[test]
+fn a_table_without_a_row_takes_no_others() {
+    let fixture = fixture();
+    let error = commit_rename_in_place(&fixture.repo, "new.md", "plain.md", None, true).unwrap_err();
+    assert!(error.to_string().contains("plain.csv is there already"), "{error}");
+    crate::models::commit_save(&fixture.repo, "log/new.csv", b"a\n1\n", "By hand").unwrap();
+    let error = commit_note_move(&fixture.repo, "new.md", Destination::Into("log"), None, false).unwrap_err();
+    assert!(error.to_string().contains("log/new.csv is there already"), "{error}");
+    // A note that declares none goes beside a file as it ever did.
+    commit_rename_in_place(&fixture.repo, "note.md", "plain.md", None, false).unwrap().unwrap().commit.expect("renamed");
+}
+
+#[test]
 fn a_table_named_with_quotes_is_followed_again() {
     let fixture = fixture();
     let schema = |to: &str| MEALS_NOTE.replace("to: food.csv", &format!("to: {to}"));
