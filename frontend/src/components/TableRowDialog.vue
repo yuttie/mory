@@ -77,6 +77,8 @@
                             auto-select-first
                             hide-details="auto"
                             v-on:update:model-value="set(column, $event ?? '')"
+                            v-on:focus="delete unpicked[column.name]"
+                            v-on:blur="onLeft(column)"
                         >
                             <template
                                 v-if="column.type === 'relation'"
@@ -279,6 +281,8 @@ const formId = useId();
 const form = ref<{ validate: () => Promise<{ valid: boolean }>; resetValidation: () => void; $el: HTMLElement } | null>(null);
 const values = reactive<RowValues>({});
 const searches = reactive<Record<string, string>>({});
+// What was typed in a field to pick by, and left there unpicked.
+const unpicked = reactive<Record<string, string>>({});
 // What was typed for each datetime, with what it was kept as. Chromium gives a year at each digit, as
 // 0002 for the first of 2026, and one shown again by way of its offset is not that year any more.
 const typedTimes: Record<string, { text: string; value: string }> = {};
@@ -317,6 +321,9 @@ function begin(): void {
     confirming.value = false;
     added.value = 0;
     making.value = null;
+    for (const name of Object.keys(unpicked)) {
+        delete unpicked[name];
+    }
     fill(props.row === null ? { ...defaults(), ...props.initial } : rowOf(table, props.row));
     // The rows a relation names, which may never have been read, or have changed since.
     for (const to of new Set(columns.value.map((column) => column.to))) {
@@ -384,6 +391,7 @@ function keysOf(csv: string): string[] {
 function rulesOf(column: TableColumn): (() => true | string)[] {
     return [
         () => !isUnreadable(column) || 'This does not read as typed',
+        () => unpicked[column.name] === undefined || `“${unpicked[column.name]}” was typed here, and nothing picked`,
         // A row there already may hold what its column does not take, which only a change of it mends.
         () => (props.row !== null && values[column.name] === before.value[column.name]
             ? true
@@ -432,6 +440,15 @@ function setTyped(column: TableColumn, text: string): void {
     set(column, value);
 }
 
+// The field empties itself as it is left, which pressing Add does, and the row would be recorded without
+// what was typed, unseen.
+function onLeft(column: TableColumn): void {
+    const typed = typedIn(column);
+    if (typed !== '' && typed !== values[column.name].trim()) {
+        unpicked[column.name] = typed;
+    }
+}
+
 function typedIn(column: TableColumn): string {
     return (searches[column.name] ?? '').trim();
 }
@@ -452,6 +469,7 @@ function named(row: RowValues): void {
     const key = making.value === null ? null : tables.of(making.value.csv).table?.key;
     if (making.value !== null && key != null) {
         values[making.value.column] = row[key];
+        delete unpicked[making.value.column];
     }
 }
 
