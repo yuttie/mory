@@ -1,0 +1,314 @@
+use super::*;
+use crate::models::{commit_note_move, commit_rename_in_place};
+use crate::note_moves::Destination;
+use crate::tests::RepoFixture;
+
+const ITEMS_NOTE: &str = "---\ntable:\n    key: name\n    fields:\n        name: text\n        price: number\n        memo: note\n---\n# Items\n";
+const ITEMS: &str = "name,price,memo\npen,120,\n\"paper, white\",480,\nglue,90,\n";
+const PURCHASES_NOTE: &str = "---\ntable:\n    fields:\n        day: {type: date, required: true, default: =today}\n        shop: [market, online]\n        item: {type: relation, to: item.csv, required: true}\n        amount: {type: number, default: 1}\n---\n# Purchases\n";
+const PURCHASES: &str = "day,shop,item,amount\n2026-12-20,online,pen,2\n2026-12-20,online,pen,2\n2026-12-21,,\"paper, white\",1.5\n";
+
+fn fixture() -> RepoFixture {
+    let fixture = RepoFixture::new();
+    {
+        let mut config = fixture.repo.config().unwrap();
+        config.set_str("user.name", "Fixture").unwrap();
+        config.set_str("user.email", "fixture@example.invalid").unwrap();
+    }
+    fixture.commit_at(
+        "refs/heads/main",
+        &[],
+        &[
+            ("log/item.md", Some(ITEMS_NOTE)),
+            ("log/item.csv", Some(ITEMS)),
+            ("log/purchases.md", Some(PURCHASES_NOTE)),
+            ("log/purchases.csv", Some(PURCHASES)),
+            ("plain.csv", Some("a,b\n1,x\n")),
+            ("new.md", Some("---\ntable:\n    fields:\n        day: date\n        text: text\n---\n# New\n")),
+            ("note.md", Some("# Note\n")),
+        ],
+        1_700_000_000,
+        0,
+        "Root",
+    );
+    fixture.set_head("refs/heads/main");
+    fixture
+}
+
+fn values(cells: &[(&str, &str)]) -> Values {
+    cells.iter().map(|(name, value)| ((*name).to_owned(), Cell((*value).to_owned()))).collect()
+}
+
+fn add(cells: &[(&str, &str)]) -> Change {
+    Change::Add { values: values(cells) }
+}
+
+fn update(row: usize, cells: &[(&str, &str)]) -> Change {
+    Change::Update { row, values: values(cells) }
+}
+
+fn text(fixture: &RepoFixture, path: &str) -> String {
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap().id();
+    fixture.blob_at(head, path).unwrap_or_else(|| panic!("{path} is there"))
+}
+
+fn version(fixture: &RepoFixture, path: &str) -> String {
+    read(&fixture.repo, path).unwrap().unwrap().version
+}
+
+fn make(fixture: &RepoFixture, path: &str, changes: &[Change]) -> Changed {
+    commit(&fixture.repo, path, &version(fixture, path), changes, None).unwrap().unwrap()
+}
+
+fn refused(fixture: &RepoFixture, path: &str, version: &str, changes: &[Change]) -> String {
+    let error = commit(&fixture.repo, path, version, changes, None).expect_err("refused");
+    error.downcast_ref::<Refused>().unwrap_or_else(|| panic!("{error:?}")).0.clone()
+}
+
+fn messages(view: &View) -> Vec<String> {
+    view.problems.iter().map(|problem| problem.message.clone()).collect()
+}
+
+#[test]
+fn a_table_is_read_by_either_of_its_files() {
+    let fixture = fixture();
+    for path in ["log/purchases.md", "log/purchases.csv"] {
+        let view = read(&fixture.repo, path).unwrap().unwrap();
+        assert_eq!((view.note.as_deref(), view.csv.as_str(), view.title.as_deref()), (Some("log/purchases.md"), "log/purchases.csv", Some("Purchases")));
+        assert_eq!(view.columns[2].to.as_deref(), Some("log/item.csv"));
+        assert_eq!(view.rows[2], ["2026-12-21", "", "paper, white", "1.5"]);
+        assert_eq!(messages(&view), Vec::<String>::new());
+    }
+    assert!(read(&fixture.repo, "note.md").unwrap().is_none());
+    assert!(read(&fixture.repo, "none.csv").unwrap().is_none());
+    let new = read(&fixture.repo, "new.md").unwrap().unwrap();
+    assert_eq!((new.version.as_str(), new.rows.len()), ("absent", 0));
+}
+
+#[test]
+fn a_value_its_column_does_not_take_is_reported_where_it_is() {
+    let fixture = fixture();
+    crate::models::commit_save(
+        &fixture.repo,
+        "log/purchases.csv",
+        b"item,day,shop,extra\npen,2026-02-30,kiosk,\ntape,,online,x,more\n",
+        "By hand",
+    ).unwrap();
+    let view = read(&fixture.repo, "log/purchases.csv").unwrap().unwrap();
+    assert_eq!(view.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(), ["day", "shop", "item", "amount", "extra"]);
+    assert_eq!(view.rows[0], ["2026-02-30", "kiosk", "pen", "", ""]);
+    assert_eq!(messages(&view), [
+        "The row has 5 cells for 4 columns.",
+        "\"2026-02-30\" is not a date as YYYY-MM-DD.",
+        "day is empty.",
+        "\"kiosk\" is not one of market, online.",
+        "\"tape\" is no row of log/item.csv.",
+        "The schema has no field extra, so it is read as text.",
+    ]);
+    let faulty = problems(&fixture.repo, &["log/purchases.md".to_owned(), "log/item.md".to_owned()]).unwrap();
+    assert_eq!(faulty.len(), 1);
+    assert_eq!(faulty[0].2, 6);
+}
+
+#[test]
+fn a_row_added_leaves_every_other_byte() {
+    let fixture = fixture();
+    let changed = make(&fixture, "log/purchases.md", &[
+        add(&[("day", "2026-12-22"), ("item", "paper, white"), ("shop", "")]),
+        add(&[("day", "2026-12-22"), ("item", "glue"), ("amount", "0.5")]),
+    ]);
+    assert_eq!(text(&fixture, "log/purchases.csv"), format!("{PURCHASES}2026-12-22,,\"paper, white\",1\n2026-12-22,,glue,0.5\n"));
+    assert_eq!(changed.version, version(&fixture, "log/purchases.csv"));
+    let commit = fixture.repo.find_commit(changed.commit.unwrap()).unwrap();
+    assert_eq!(commit.message().unwrap(), "Add 2 rows to log/purchases.csv");
+}
+
+#[test]
+fn a_default_is_worked_out_as_the_row_is_added() {
+    let fixture = fixture();
+    make(&fixture, "log/purchases.md", &[add(&[("item", "pen")])]);
+    let view = read(&fixture.repo, "log/purchases.md").unwrap().unwrap();
+    let today = chrono::Utc::now().with_timezone(&crate::urgency::local_zone()).format("%Y-%m-%d").to_string();
+    // A run over midnight may add it a day before it asks.
+    assert!(view.rows[3][0] == today || view.rows[3][0] < today);
+    assert_eq!(view.rows[3][1..], ["", "pen", "1"]);
+}
+
+#[test]
+fn the_first_row_makes_the_file_a_note_declares() {
+    let fixture = fixture();
+    let first = add(&[("day", "2026-12-22"), ("text", "a \"b\"")]);
+    let changed = commit(&fixture.repo, "new.md", "absent", &[first.clone()], None).unwrap().unwrap();
+    assert_eq!(text(&fixture, "new.csv"), "day,text\n2026-12-22,\"a \"\"b\"\"\"\n");
+    // Its answer lost, it is asked for again, and finds itself made.
+    let again = commit(&fixture.repo, "new.md", "absent", &[first], None).unwrap().unwrap();
+    assert_eq!((again.commit, again.version), (None, changed.version));
+}
+
+#[test]
+fn what_a_column_does_not_take_is_refused() {
+    let fixture = fixture();
+    let at = version(&fixture, "log/purchases.csv");
+    let pen = ("item", "pen");
+    for (change, why) in [
+        (add(&[("day", "")]), "day is required."),
+        (add(&[("day", "2026-12-22")]), "item is required."),
+        (add(&[pen, ("day", "22/12")]), "day: \"22/12\" is not a date"),
+        (add(&[pen, ("shop", "bank")]), "shop: \"bank\" is not one of"),
+        (add(&[pen, ("amount", "1e3")]), "amount: \"1e3\" is not a number"),
+        (add(&[("item", "tape")]), "item: \"tape\" is no row of log/item.csv"),
+        (add(&[pen, ("size", "1")]), "log/purchases.csv has no column size"),
+        (update(0, &[("item", "")]), "item is required."),
+        (update(9, &[pen]), "There is no row 9."),
+        (Change::Note { row: 0, column: "shop".to_owned() }, "no column shop of the type note"),
+    ] {
+        let said = refused(&fixture, "log/purchases.csv", &at, &[change]);
+        assert!(said.contains(why), "{said}");
+    }
+    assert_eq!(text(&fixture, "log/purchases.csv"), PURCHASES);
+}
+
+#[test]
+fn a_change_finds_its_row_where_others_moved_it() {
+    let fixture = fixture();
+    let read = version(&fixture, "log/item.csv");
+    make(&fixture, "log/item.csv", &[update(0, &[("price", "150")]), add(&[("name", "ruler")])]);
+    let pen = refused(&fixture, "log/item.csv", &read, &[update(0, &[("price", "1")])]);
+    assert!(pen.contains("changed or deleted since"), "{pen}");
+    let glue = [update(2, &[("price", "95")])];
+    let made = commit(&fixture.repo, "log/item.csv", &read, &glue, None).unwrap().unwrap();
+    assert!(made.commit.is_some());
+    assert_eq!(text(&fixture, "log/item.csv"), "name,price,memo\npen,150,\n\"paper, white\",480,\nglue,95,\nruler,,\n");
+    // Made again with the version it was made of, it finds the row as it left it.
+    assert_eq!(commit(&fixture.repo, "log/item.csv", &read, &glue, None).unwrap().unwrap().commit, None);
+}
+
+#[test]
+fn one_of_two_rows_alike_is_changed_by_its_place_among_them() {
+    let fixture = fixture();
+    let read = version(&fixture, "log/purchases.csv");
+    make(&fixture, "log/purchases.csv", &[add(&[("day", "2026-12-23"), ("item", "glue")])]);
+    commit(&fixture.repo, "log/purchases.csv", &read, &[update(1, &[("amount", "3")])], None).unwrap();
+    assert!(text(&fixture, "log/purchases.csv").starts_with("day,shop,item,amount\n2026-12-20,online,pen,2\n2026-12-20,online,pen,3\n"));
+    // One of the two is gone from what was read, so which is meant is not known.
+    let said = refused(&fixture, "log/purchases.csv", &read, &[Change::Delete { row: 0 }]);
+    assert!(said.contains("changed or deleted since"), "{said}");
+}
+
+#[test]
+fn a_key_renamed_is_renamed_where_it_is_named() {
+    let fixture = fixture();
+    let changed = make(&fixture, "log/item.csv", &[update(1, &[("name", "paper")])]);
+    assert_eq!(changed.others, ["log/purchases.csv"]);
+    assert_eq!(text(&fixture, "log/item.csv"), "name,price,memo\npen,120,\npaper,480,\nglue,90,\n");
+    assert!(text(&fixture, "log/purchases.csv").ends_with("2026-12-21,,paper,1.5\n"));
+}
+
+#[test]
+fn a_key_names_one_row_and_one_named_is_not_deleted() {
+    let fixture = fixture();
+    let at = version(&fixture, "log/item.csv");
+    for change in [add(&[("name", "pen")]), update(2, &[("name", "pen")])] {
+        let said = refused(&fixture, "log/item.csv", &at, &[change]);
+        assert_eq!(said, "\"pen\" is in log/item.csv already, and a key names one row.");
+    }
+    let said = refused(&fixture, "log/item.csv", &at, &[Change::Delete { row: 0 }]);
+    assert_eq!(said, "\"pen\" is named by 2 rows of log/purchases.csv, so it was not deleted.");
+    make(&fixture, "log/item.csv", &[Change::Delete { row: 2 }]);
+    assert_eq!(text(&fixture, "log/item.csv"), "name,price,memo\npen,120,\n\"paper, white\",480,\n");
+}
+
+#[test]
+fn a_change_that_says_what_is_there_writes_nothing() {
+    let fixture = fixture();
+    assert_eq!(make(&fixture, "log/item.csv", &[update(0, &[("price", "120")])]).commit, None);
+}
+
+#[test]
+fn a_column_the_file_lacks_is_added_as_it_is_first_written() {
+    let fixture = fixture();
+    crate::models::commit_save(&fixture.repo, "log/item.csv", b"name\npen\nglue\n", "By hand").unwrap();
+    make(&fixture, "log/item.csv", &[update(1, &[("price", "90")])]);
+    assert_eq!(text(&fixture, "log/item.csv"), "name,price\npen,\nglue,90\n");
+}
+
+#[test]
+fn a_row_is_given_a_note_named_by_its_key() {
+    let fixture = fixture();
+    let changed = make(&fixture, "log/item.csv", &[Change::Note { row: 1, column: "memo".to_owned() }]);
+    assert_eq!(changed.notes, ["log/item/paper, white.md"]);
+    let note = text(&fixture, "log/item/paper, white.md");
+    assert!(note.starts_with("---\ncreated_at: ") && note.ends_with("---\n\n# paper, white\n"), "{note}");
+    assert!(text(&fixture, "log/item.csv").contains("\"paper, white\",480,\"/log/item/paper, white.md\"\n"));
+    assert_eq!(messages(&read(&fixture.repo, "log/item.csv").unwrap().unwrap()), Vec::<String>::new());
+}
+
+#[test]
+fn a_table_moves_with_its_note_and_is_still_named() {
+    let fixture = fixture();
+    make(&fixture, "log/item.csv", &[Change::Note { row: 0, column: "memo".to_owned() }]);
+    let renamed = commit_rename_in_place(&fixture.repo, "log/item.md", "items.md", None, false).unwrap().unwrap();
+    assert!(renamed.renames.contains(&("log/item.csv".to_owned(), "log/items.csv".to_owned())));
+    assert!(text(&fixture, "log/purchases.md").contains("to: items.csv"), "{}", text(&fixture, "log/purchases.md"));
+    assert!(text(&fixture, "log/items.csv").contains("pen,120,/log/items/pen.md\n"));
+
+    commit_note_move(&fixture.repo, "log/items.md", Destination::Into("base"), None, false).unwrap().unwrap();
+    assert!(text(&fixture, "log/purchases.md").contains("to: /base/items.csv"), "{}", text(&fixture, "log/purchases.md"));
+    commit_note_move(&fixture.repo, "log/purchases.md", Destination::Into(""), None, false).unwrap().unwrap();
+    for path in ["base/items.md", "purchases.md"] {
+        assert_eq!(messages(&read(&fixture.repo, path).unwrap().unwrap()), Vec::<String>::new(), "{path}");
+    }
+
+    // A note a row names, moved by itself, is still named too.
+    commit_note_move(&fixture.repo, "base/items/pen.md", Destination::Into(""), None, false).unwrap().unwrap();
+    assert!(text(&fixture, "base/items.csv").contains("pen,120,/pen.md\n"));
+
+    let alone = commit_rename_in_place(&fixture.repo, "purchases.csv", "item.csv", None, true).unwrap_err();
+    assert!(alone.to_string().contains("Move or rename that note"), "{alone}");
+    let extension = commit_rename_in_place(&fixture.repo, "purchases.md", "purchases.txt", None, true).unwrap_err();
+    assert!(extension.to_string().contains("ends with .md"), "{extension}");
+    assert!(commit_rename_in_place(&fixture.repo, "plain.csv", "other.csv", None, false).unwrap().is_some());
+}
+
+#[test]
+fn a_file_without_a_schema_is_given_one_to_start_from() {
+    let fixture = fixture();
+    let mut rows = "day,count,weight,done,kind,\"a: b\",link\n".to_owned();
+    for day in 10..30 {
+        rows.push_str(&format!("2026-12-{day},{day},{day}.5,true,{},text {day},https://example.com/{day}\n", if day % 2 == 0 { "even" } else { "\"odd, 1\"" }));
+    }
+    crate::models::commit_save(&fixture.repo, "plain.csv", rows.as_bytes(), "Rows").unwrap();
+    let view = read(&fixture.repo, "plain.csv").unwrap().unwrap();
+    assert_eq!(view.note, None);
+    let suggestion = view.suggestion.unwrap();
+    crate::models::commit_save(&fixture.repo, "plain.md", suggestion.as_bytes(), "Declare").unwrap();
+    let view = read(&fixture.repo, "plain.csv").unwrap().unwrap();
+    assert_eq!(messages(&view), Vec::<String>::new(), "{suggestion}");
+    let kinds: Vec<_> = view.columns.iter().map(|column| column.kind).collect();
+    assert_eq!(kinds, [Kind::Date, Kind::Integer, Kind::Number, Kind::Checkbox, Kind::Choice, Kind::Text, Kind::Url]);
+}
+
+#[test]
+fn a_file_that_does_not_read_is_refused_whole() {
+    let fixture = fixture();
+    crate::models::commit_save(&fixture.repo, "log/item.csv", b"name,name\npen,1\n", "By hand").unwrap();
+    let error = read(&fixture.repo, "log/item.md").unwrap_err();
+    assert!(error.to_string().contains("two columns are named \"name\""), "{error}");
+    let purchases = messages(&read(&fixture.repo, "log/purchases.md").unwrap().unwrap());
+    assert_eq!(purchases.len(), 1);
+    assert!(purchases[0].contains("two columns are named"), "{purchases:?}");
+}
+
+/// The fixture both halves read: what moried says of a schema, the web app's validator of the same
+/// note must say alike.
+#[test]
+fn schemas_read_as_the_fixture_says() {
+    let cases = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/tables/schemas.yaml")).unwrap();
+    let cases: Value = serde_yaml::from_str(&cases).unwrap();
+    for (key, reads) in [("read", true), ("refused", false)] {
+        for case in cases[key].as_sequence().unwrap() {
+            let schema = schema_of("dir/note.md", Some(case)).unwrap();
+            assert_eq!(schema.problems.is_empty(), reads, "{}: {:?}", serde_yaml::to_string(case).unwrap(), schema.problems);
+        }
+    }
+}

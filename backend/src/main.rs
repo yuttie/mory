@@ -70,6 +70,7 @@ mod agenda;
 mod alarms;
 mod calendar_config;
 mod creation;
+mod csv;
 mod ical;
 mod mcp;
 mod note_events;
@@ -79,6 +80,7 @@ mod oauth;
 mod push;
 mod schedule;
 mod search;
+mod tables;
 mod task_changes;
 mod task_moves;
 mod tasks;
@@ -200,6 +202,9 @@ async fn main() -> Result<()> {
         .route("/renames", post(v2::post_renames))
         .route("/task-moves", post(v2::post_task_moves))
         .route("/plan-changes", post(v2::post_plan_changes))
+        .route("/tables", get(tables::routes::get_problems))
+        .route("/tables/*path", get(tables::routes::get_table))
+        .route("/table-changes", post(tables::routes::post_changes))
         .route("/task-deletions", post(v2::post_task_deletions))
         .route("/task-changes", post(v2::post_task_changes))
         .route("/tasks", post(v2::post_tasks))
@@ -3793,7 +3798,7 @@ mod models {
     }
 
     /// An in-memory index loaded from HEAD, with the commit to parent the next one on.
-    fn head_index(repo: &Repository) -> Result<(Index, git2::Commit<'_>)> {
+    pub(crate) fn head_index(repo: &Repository) -> Result<(Index, git2::Commit<'_>)> {
         let head = repo.head().context("the repository has no HEAD")?;
         let head_tree = head.peel_to_tree().context("HEAD does not peel to a tree")?;
         let head_commit = head.peel_to_commit().context("HEAD does not peel to a commit")?;
@@ -3804,7 +3809,7 @@ mod models {
 
     /// A staged regular file. The times and ownership are zeroed because nothing here comes from
     /// a working tree -- the index exists only to produce a tree.
-    fn blob_index_entry(path: &[u8], blob_oid: Oid) -> IndexEntry {
+    pub(crate) fn blob_index_entry(path: &[u8], blob_oid: Oid) -> IndexEntry {
         IndexEntry {
             ctime: IndexTime::new(0, 0),
             mtime: IndexTime::new(0, 0),
@@ -3823,7 +3828,7 @@ mod models {
 
     /// Compare on bytes rather than decoding: git paths need not be UTF-8, and a repository that
     /// happens to hold one must not take down a request that is about some other path.
-    fn find_index_entry(index: &Index, path: &str) -> Option<IndexEntry> {
+    pub(crate) fn find_index_entry(index: &Index, path: &str) -> Option<IndexEntry> {
         index.iter().find(|entry| entry.path == path.as_bytes())
     }
 
@@ -3859,7 +3864,7 @@ mod models {
     /// for one name and keeps only one: `path_taken`, comparing bytes, sees no collision, and a
     /// save or rename replaces or loses a file while reporting success. The other cases libgit2
     /// refuses only once the index is half staged, or not until the tree is written.
-    fn check_path(path: &[u8]) -> std::result::Result<(), BadPath> {
+    pub(crate) fn check_path(path: &[u8]) -> std::result::Result<(), BadPath> {
         let shown = || String::from_utf8_lossy(path).into_owned();
         if path.is_empty() {
             return Err(BadPath("A path is required".to_owned()));
@@ -3883,7 +3888,7 @@ mod models {
     }
 
     /// What already stands where a file at some path would go.
-    enum Taken {
+    pub(crate) enum Taken {
         /// A file at the path itself, with its blob.
         File(Oid),
         /// Files under it, as under a directory.
@@ -3897,7 +3902,7 @@ mod models {
     /// libgit2's `git_index_add` makes room for the entry it is given: it removes a file at `a`
     /// when `a/b` is added, and every file under `a/` when `a` is. Nothing here asks it to, so
     /// every write looks first.
-    fn path_taken(index: &Index, path: &[u8]) -> Option<Taken> {
+    pub(crate) fn path_taken(index: &Index, path: &[u8]) -> Option<Taken> {
         let below = |longer: &[u8], shorter: &[u8]| {
             longer.len() > shorter.len()
                 && longer.starts_with(shorter)
@@ -3919,7 +3924,7 @@ mod models {
         })
     }
 
-    fn conflict(path: &[u8], taken: &Taken) -> PathConflict {
+    pub(crate) fn conflict(path: &[u8], taken: &Taken) -> PathConflict {
         let path = String::from_utf8_lossy(path);
         PathConflict(match taken {
             Taken::File(_) => format!("{path} already exists"),
@@ -3931,7 +3936,7 @@ mod models {
     }
 
     /// Write `index` out as a tree and commit it onto `parent`, moving HEAD.
-    fn commit_index(
+    pub(crate) fn commit_index(
         repo: &Repository,
         index: &mut Index,
         parent: &git2::Commit,
@@ -4240,7 +4245,7 @@ mod models {
         repo: &Repository,
         mut index: Index,
         head_commit: &git2::Commit,
-        renames: Vec<(String, String)>,
+        mut renames: Vec<(String, String)>,
         message: Option<&str>,
         verb: &str,
         dry_run: bool,
@@ -4248,6 +4253,7 @@ mod models {
         if renames.is_empty() {
             return Ok(Some(NoteMoved { renames, commit: None, message: None }));
         }
+        crate::tables::carried(repo, &index, &mut renames)?;
         if !stage_renames(&mut index, &renames)? {
             return Ok(None);
         }
@@ -4255,6 +4261,7 @@ mod models {
             return Ok(Some(NoteMoved { renames, commit: None, message: None }));
         }
         let message = message.map_or_else(|| crate::note_moves::message(verb, &renames), str::to_owned);
+        crate::tables::follow(repo, &mut index, &renames)?;
         let commit = commit_index(repo, &mut index, head_commit, &message)?;
         Ok(Some(NoteMoved { renames, commit: Some(commit), message: Some(message) }))
     }
