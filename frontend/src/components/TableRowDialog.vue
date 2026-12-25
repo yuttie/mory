@@ -135,9 +135,9 @@
                             v-bind:rules="rulesOf(column)"
                             v-bind:disabled="column.unread"
                             v-bind:autofocus="index === firstTyped"
-                            v-bind:hint="column.unread ? 'What the schema says of it does not read.' : undefined"
-                            v-bind:persistent-hint="column.unread"
-                            v-bind:hide-details="column.unread ? false : 'auto'"
+                            v-bind:hint="hintOf(column)"
+                            v-bind:persistent-hint="hintOf(column) !== undefined"
+                            v-bind:hide-details="hintOf(column) === undefined ? 'auto' : false"
                             v-on:update:model-value="setTyped(column, $event ?? '')"
                         >
                             <template
@@ -246,9 +246,11 @@ import { computed, nextTick, reactive, ref, useId, watch } from 'vue';
 
 import { mdiPlus } from '@mdi/js';
 
+import { statusOf } from '@/api';
 import { useAppStore } from '@/stores/app';
 import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
+import { isPlanDate } from '@/plans';
 import { presentIn } from '@/present';
 import { type ColumnType, type RowValues, type Table, type TableChange, type TableColumn, choicesOf, faultOf, SEPARATOR } from '@/tables';
 import { taskInstant, withOffset } from '@/urgency';
@@ -428,6 +430,20 @@ function setChoice(column: TableColumn, value: string | string[] | undefined): v
     set(column, Array.isArray(value) ? value.map((part) => part.trim()).filter((part) => part !== '').join(SEPARATOR) : value ?? '');
 }
 
+// The browser shows a field of a type as empty where the row holds what the type does not take, though
+// that stays there until the field is changed.
+function hintOf(column: TableColumn): string | undefined {
+    if (column.unread) {
+        return 'What the schema says of it does not read.';
+    }
+    const value = values[column.name] ?? '';
+    const isHeld = props.row !== null && value !== '' && value === before.value[column.name];
+    const isShown = column.type === 'date' ? isPlanDate(value)
+        : column.type === 'datetime' ? shownIn(column) !== ''
+            : (column.type !== 'integer' && column.type !== 'number') || faultOf(column, value, false) === null;
+    return isHeld && !isShown ? `The row holds “${value}”, which stays unless another is given.` : undefined;
+}
+
 // A datetime is picked on moried's clock, where a time in a note is read, and kept with its offset.
 function shownIn(column: TableColumn): string {
     const value = values[column.name] ?? '';
@@ -536,16 +552,23 @@ async function save(goOn: boolean): Promise<void> {
     failure.value = null;
     const table = name.value;
     // Told over whatever is shown by then, with the row to copy: the dialog may hold the next.
-    const tell = (why: string) => {
+    const tell = (why: string, what = 'was not added') => {
         const lost = Object.entries(written).filter(([, value]) => value !== '').map(([column, value]) => `${column}: ${value}`).join('\n');
-        appStore.tellLate(`A row was not added to ${table}: ${why}`, lost);
+        appStore.tellLate(`A row ${what} to ${table}: ${why}`, lost);
     };
     tables.add(props.csv, written).then((changed) => {
         // moried cannot tell a second row alike from this one sent again, and so passed it over.
         if (changed.commit === null) {
             tell('one that reads the same was added since the table was read. Add it again if it is another.');
         }
-    }, (error: unknown) => tell(messageOf(error)));
+    }, (error: unknown) => {
+        // Without an answer it may have been written all the same, and one typed again would be a second.
+        if (error instanceof Error && error.cause === undefined && statusOf(error) === undefined) {
+            tell(`no answer came (${error.message}). Look whether it is there before adding it again.`, 'may not have been added');
+            return;
+        }
+        tell(messageOf(error));
+    });
     if (!goOn) {
         open.value = false;
         return;
