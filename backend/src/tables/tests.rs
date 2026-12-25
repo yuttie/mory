@@ -433,6 +433,24 @@ fn a_file_without_a_schema_is_given_one_to_start_from() {
 }
 
 #[test]
+fn the_schema_to_start_from_reads_whatever_the_file_holds() {
+    let fixture = fixture();
+    // A nameless index as pandas writes one, a name with an ideographic space after it, and choices
+    // YAML would take for more than text.
+    let mut rows = ",\u{540d}\u{524d}\u{3000},kind\n".to_owned();
+    for (row, kind) in [":a", "\"b, \u{304b}\u{3099}\"", "?"].iter().cycle().take(30).enumerate() {
+        rows.push_str(&format!("{row},text {row},{kind}\n"));
+    }
+    crate::models::commit_save(&fixture.repo, "plain.csv", rows.as_bytes(), "Rows").unwrap();
+    let suggestion = read(&fixture.repo, "plain.csv").unwrap().unwrap().suggestion.unwrap();
+    crate::models::commit_save(&fixture.repo, "plain.md", suggestion.as_bytes(), "Declare").unwrap();
+    let view = read(&fixture.repo, "plain.csv").unwrap().unwrap();
+    assert_eq!(messages(&view), ["The schema has no field , so it is read as text."], "{suggestion}");
+    assert_eq!(view.columns.iter().filter(|column| column.declared).count(), 2);
+    assert_eq!(view.columns[1].options, [":a", "?", "b, \u{304b}\u{3099}"]);
+}
+
+#[test]
 fn a_file_that_does_not_read_is_refused_whole() {
     let fixture = fixture();
     crate::models::commit_save(&fixture.repo, "log/food.csv", b"name,name\negg,1\n", "By hand").unwrap();

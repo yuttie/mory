@@ -1378,10 +1378,11 @@ fn suggestion(table: &Table) -> String {
     // A text of several lines would be written as a block, which is no key and no item of a list.
     let quoted = |text: &str| {
         let plain = serde_yaml::to_string(text).ok().filter(|_| !text.contains(char::is_control));
-        plain.map_or_else(|| serde_json::to_string(text).unwrap_or_default(), |text| text.trim_end().to_owned())
+        plain.map_or_else(|| serde_json::to_string(text).unwrap_or_default(), |text| text.trim_end_matches('\n').to_owned())
     };
     let mut note = "---\ntable:\n    fields:\n".to_owned();
-    for (place, name) in table.data.header.values().iter().enumerate() {
+    // A column without a name, as pandas writes the index of its rows, is one no field can declare.
+    for (place, name) in table.data.header.values().iter().enumerate().filter(|(_, name)| !name.is_empty()) {
         let values: Vec<&str> = table.data.records.iter().map(|record| record.get(place)).filter(|value| !value.is_empty()).collect();
         let fits = |kind: Kind| {
             let column = Column { kind, ..Column::text(name, true) };
@@ -1393,9 +1394,11 @@ fn suggestion(table: &Table) -> String {
         let declared = match kind {
             Some(kind) => Kind::ALL.iter().find(|(_, known)| *known == kind).map_or("text", |(name, _)| name).to_owned(),
             None if few && !distinct.is_empty() => {
-                // Flow style, where a comma or a bracket needs quotes a plain scalar does not.
+                // Flow style, where a comma or a bracket needs quotes a plain scalar does not, and
+                // so does more beside them, such as a colon it begins with.
+                let plain = |value: &str| value.chars().all(|letter| letter.is_alphanumeric() || " /._-".contains(letter));
                 let options: Vec<String> = distinct.iter()
-                    .map(|value| if value.contains([',', '[', ']', '{', '}']) { format!("{value:?}") } else { quoted(value) })
+                    .map(|value| if plain(value) { quoted(value) } else { serde_json::to_string(value).unwrap_or_default() })
                     .collect();
                 format!("[{}]", options.join(", "))
             },
