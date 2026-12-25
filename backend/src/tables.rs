@@ -568,6 +568,9 @@ fn view(files: &Files, table: &Table) -> View {
             if is_key && !seen.insert(text) {
                 found(Some(row), name, format!("\"{text}\" names another row already."));
             }
+            if is_key && text.trim() != text {
+                found(Some(row), name, format!("\"{text}\" has white space around it, which no relation is written with."));
+            }
             if let Some(fault) = column.fault(text) {
                 found(Some(row), name, format!("{fault}."));
             }
@@ -968,9 +971,11 @@ impl Work<'_> {
     }
 
     /// The values given, by the columns they are for, in the table's order, spelt as the file has
-    /// them: white space around anything but a text is no part of it.
+    /// them: white space around anything but a text is no part of it, nor is any around a key,
+    /// which a relation then could not name.
     fn given(&mut self, values: &Values) -> Result<Vec<(String, String)>, Refused> {
         let columns = self.table().columns();
+        let key = self.table().key().map(str::to_owned);
         if let Some(unknown) = values.keys().find(|name| !columns.iter().any(|(column, _)| column.name == **name)) {
             return Err(Refused(format!(
                 "{} has no column {unknown}. It has {}.",
@@ -982,7 +987,8 @@ impl Work<'_> {
             .into_iter()
             .filter_map(|(column, _)| {
                 let Cell(text) = values.get(&column.name)?;
-                let text = if column.kind == Kind::Text { text.as_str() } else { text.trim() };
+                let kept = column.kind == Kind::Text && key.as_deref() != Some(&column.name);
+                let text = if kept { text.as_str() } else { text.trim() };
                 Some((column.name, text.to_owned()))
             })
             .collect())
