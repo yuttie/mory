@@ -279,6 +279,9 @@ const formId = useId();
 const form = ref<{ validate: () => Promise<{ valid: boolean }>; resetValidation: () => void; $el: HTMLElement } | null>(null);
 const values = reactive<RowValues>({});
 const searches = reactive<Record<string, string>>({});
+// What was typed for each datetime, with what it was kept as. Chromium gives a year at each digit, as
+// 0002 for the first of 2026, and one shown again by way of its offset is not that year any more.
+const typedTimes: Record<string, { text: string; value: string }> = {};
 // The table and the row as they were when the dialog opened: the change is made of them, whatever is
 // read of the table meanwhile.
 const made = ref<Table | null>(null);
@@ -406,17 +409,24 @@ function shownIn(column: TableColumn): string {
     if (column.type !== 'datetime' || value === '') {
         return value;
     }
+    const typed = typedTimes[column.name];
+    if (typed?.value === value) {
+        return typed.text;
+    }
     const instant = taskInstant(value, zones.zone);
     return instant === undefined ? '' : presentIn(zones.zone, instant).now.replace(' ', 'T');
 }
 
-function setTyped(column: TableColumn, value: string): void {
-    if (column.type !== 'datetime' || value === '') {
-        set(column, value);
+function setTyped(column: TableColumn, text: string): void {
+    // A year of more digits than four is no part of a datetime, which moried says as it refuses it.
+    const [, date, time, seconds = ':00'] = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(:\d\d)?$/.exec(text) ?? [];
+    if (column.type !== 'datetime' || date === undefined) {
+        set(column, text);
         return;
     }
-    // The browser leaves the seconds out where they are none.
-    set(column, withOffset(`${value.slice(0, 10)} ${value.slice(11)}${value.length === 16 ? ':00' : ''}`, zones.zone));
+    const value = withOffset(`${date} ${time}${seconds}`, zones.zone);
+    typedTimes[column.name] = { text, value };
+    set(column, value);
 }
 
 function typedIn(column: TableColumn): string {
