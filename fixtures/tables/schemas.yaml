@@ -37,7 +37,68 @@ read:
               link: { type: url, default: 'HTTPS://example.com/' }
               tags: { type: choices, default: a;b }
               size: { type: choice, options: [1, 2], default: '1' }
+    # Worked out, and arranged.
+    - table:
+          key: name
+          fields:
+              name: text
+              weight: number
+              reps: integer
+              day: date
+              at: { type: datetime }
+              food: { type: relation, to: food.csv }
+              tags: choices
+              volume: =weight * reps
+              kcal: { formula: =food.kcal * weight, unit: kcal, decimals: 0 }
+              '1/3 kcal[g]': =`kcal` / 3
+              best: =max("sets.csv", weight)
+          views:
+              daily: { group: day, sum: [volume, weight], sort: day, descending: true, where: { day: last 10d }, columns: [day, volume] }
+              one: { sum: volume, where: { name: [a, b], tags: a, at: last 2w, reps: 3, food: } }
+              plain:
+          actions:
+              breakfast: { set: { day: =today, at: =now, tags: a;b }, edit: [weight, reps] }
+          row_actions:
+              next: { set: { reps: =reps + 1, weight: 40 }, edit: weight }
+              again: { copy: [day, food], set: { name: '' } }
+              eat: { into: /log/meals.csv, set: { food: =name, any: =today }, edit: [slot] }
+              copy:
+    # A mapping left empty is not set.
+    - table: { fields: { day: date }, views: , actions: , row_actions: }
 refused:
+    - table: { fields: { day: date, twice: { formula: day * 2 } } }
+    - table: { fields: { a: number, b: { formula: =a, type: number } } }
+    - table: { fields: { a: number, b: { formula: =a, decimals: 1.5 } } }
+    - table: { fields: { a: number, b: { formula: =a, decimals: 11 } } }
+    - table: { fields: { a: number, b: { formula: } } }
+    - table: { fields: { a: = } }
+    - table: { fields: { b: =1 + 2 } }
+    - table: { key: b, fields: { a: number, b: =a } }
+    - table: { fields: { a: number }, views: [a] }
+    - table: { fields: { a: number }, views: { x: [a] } }
+    - table: { fields: { a: number }, views: { x: { group: b } } }
+    - table: { fields: { a: number }, views: { x: { sum: [b] } } }
+    - table: { fields: { a: text }, views: { x: { sum: [a] } } }
+    - table: { fields: { a: number }, views: { x: { sort: -a } } }
+    - table: { fields: { a: number }, views: { x: { columns: [a, b] } } }
+    - table: { fields: { a: number }, views: { x: { where: { b: 1 } } } }
+    - table: { fields: { a: number }, views: { x: { where: { a: [] } } } }
+    - table: { fields: { a: number }, views: { x: { where: [a] } } }
+    - table: { fields: { a: date }, views: { x: { where: { a: last month } } } }
+    - table: { fields: { a: number }, views: { x: { order: a } } }
+    - table: { fields: { a: number }, views: { x: { descending: 'yes' } } }
+    - table: { fields: { a: number }, actions: { x: { copy: [a] } } }
+    - table: { fields: { a: number }, actions: { x: { set: { b: 1 } } } }
+    - table: { fields: { a: number }, actions: { x: { set: { a: one } } } }
+    - table: { fields: { a: number }, actions: { x: { set: { a: =today } } } }
+    - table: { fields: { a: number }, actions: { x: { set: { a: =a + 1 } } } }
+    - table: { fields: { a: number, b: =a }, actions: { x: { set: { b: 1 } } } }
+    - table: { fields: { a: number, b: =a }, actions: { x: { edit: [b] } } }
+    - table: { fields: { a: number }, row_actions: { x: { edit: [b] } } }
+    - table: { fields: { a: number }, row_actions: { x: { copy: [b] } } }
+    - table: { fields: { a: number }, row_actions: { x: { into: b.csv, copy: [a] } } }
+    - table: { fields: { a: number }, row_actions: { x: { into: b.md } } }
+    - table: { fields: { a: number }, row_actions: { x: { set: [a] } } }
     - table:
     - table: text
     - table: {}
@@ -81,3 +142,11 @@ refused:
     - table: { fields: { day: { type: date, unit: d } } }
     - table: { key: name, fields: { day: date } }
     - table: { fields: { day: date }, name: Days }
+# What only moried reads: the inside of a formula. The web app marks no more than that there is one.
+refused_by_moried:
+    - table: { fields: { a: number, b: =a + } }
+    - table: { fields: { a: number, b: =c * 2 } }
+    - table: { fields: { a: number, b: { formula: =a % 2 } } }
+    - table: { fields: { a: number, b: =mean(a) } }
+    - table: { fields: { a: number }, row_actions: { x: { set: { a: =a + } } } }
+    - table: { fields: { a: number }, row_actions: { x: { set: { a: =b + 1 } } } }

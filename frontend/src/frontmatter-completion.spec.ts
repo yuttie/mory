@@ -429,4 +429,27 @@ describe('completionsAt, a table', () => {
         expect(labels(table('    |\n'))).toEqual([]);
         expect(labels(table('    |\n'), true)).toContain('A row of another table');
     });
+
+    it('offers what goes with a formula', () => {
+        expect(labels(table('    twice: { formula: =n * 2, | }\n'), true)).toEqual(['unit', 'decimals']);
+    });
+
+    it('offers the columns of the table in its views and its actions', () => {
+        const arranged = (lines: string) => table(`    n: number\n    twice: =n * 2\n${lines}`);
+        expect(labels(arranged('  views:\n    a: { | }\n'), true)).toEqual(['group', 'sum', 'sort', 'descending', 'where', 'columns']);
+        expect(labels(arranged('  views:\n    a: { group: | }\n'))).toEqual(['name', 'n', 'twice']);
+        expect(labels(arranged('  views:\n    a: { sum: [n, |] }\n'))).toEqual(expect.arrayContaining(['twice']));
+        expect(labels(arranged('  views:\n    a: { where: { n: 1, | } }\n'), true)).toEqual(['name', 'twice']);
+        // Nothing is written where a value is worked out.
+        expect(labels(arranged('  actions:\n    a: { edit: | }\n'))).toEqual(['name', 'n']);
+        expect(labels(arranged('  row_actions:\n    a: { set: { | } }\n'), true)).toEqual(['name', 'n']);
+        // The columns of another table are not those of this one.
+        expect(labels(arranged('  row_actions:\n    a: { into: food.csv, set: { | } }\n'), true)).toEqual([]);
+        expect(labels(arranged('  row_actions:\n    a: { into: | }\n')).slice(0, 2)).toEqual(['/food.csv', 'set.csv']);
+    });
+
+    it('offers whole views and actions where one is to be named, when asked', () => {
+        expect(labels(table('  views:\n    |\n'), true)).toContain('Sums of each day');
+        expect(labels(table('  row_actions:\n    |\n'), true)).toContain('The row again, today');
+    });
 });

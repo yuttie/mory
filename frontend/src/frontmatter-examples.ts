@@ -120,15 +120,44 @@ export function occurrencesOf(event: unknown, from: string, to: string, zone: st
     return generated.map(written).filter((occurrence) => !excluded.has(taskInstant(occurrence, zone)));
 }
 
-/// The kinds of column a table has, each whole, under a name no field in `taken` has.
-export function fieldExamples(taken: readonly string[] = []): FrontmatterExample[] {
-    const field = (title: string, name: string, written: string) => {
+// One of what a table names, whole, under a name none in `taken` has.
+function namedExample(taken: readonly string[]) {
+    return (title: string, name: string, written: string): FrontmatterExample => {
         let free = name;
         for (let n = 2; taken.includes(free); n++) {
             free = `${name} ${n}`;
         }
         return { title, body: `\${${free}}: ${written}` };
     };
+}
+
+/// What may be written under `key` of a table that holds `taken` already.
+export function tableExamplesAt(key: string, taken: readonly string[]): FrontmatterExample[] {
+    const example = namedExample(taken);
+    switch (key) {
+        case 'fields':
+            return fieldExamples(taken);
+        case 'views':
+            return [
+                example('Sums of each day', 'Daily', '{ group: ${Date}, sum: [${Amount}], sort: ${Date}, descending: true }'),
+                example('The last days alone', 'Lately', '{ where: { ${Date}: last ${10}d } }'),
+            ];
+        case 'actions':
+            return [example('A row with some of it filled in', 'Breakfast', '{ set: { ${Date}: =today, ${Slot}: ${morning} }, edit: [${Food, Amount}] }')];
+        case 'row_actions':
+            return [
+                example('The next one of a kind', 'Next', '{ set: { ${Set}: =${Set} + 1 }, edit: [${Weight, Reps}] }'),
+                example('The row again, today', 'Again today', '{ set: { ${Date}: =today } }'),
+                example('A row of another table that names it', 'Add to meals', '{ into: ${meals.csv}, set: { ${Date}: =today, ${Food}: =${Name} }, edit: [${Amount}] }'),
+            ];
+        default:
+            return [];
+    }
+}
+
+/// The kinds of column a table has, each whole, under a name no field in `taken` has.
+export function fieldExamples(taken: readonly string[] = []): FrontmatterExample[] {
+    const field = namedExample(taken);
     return [
         field('Text', 'Memo', '{ type: text, multiline: true }'),
         field('A number with a unit', 'Weight', '{ type: number, unit: ${kg}, step: ${2.5} }'),
@@ -137,6 +166,7 @@ export function fieldExamples(taken: readonly string[] = []): FrontmatterExample
         field('Any of a few values', 'Tags', '{ type: choices, options: [${home, work}] }'),
         field('A row of another table', 'Food', '{ type: relation, to: ${food.csv} }'),
         field('Yes or no', 'Done', 'checkbox'),
+        field('A number worked out', 'Total', '=${Weight} * ${Reps}'),
         field('A note of its own', 'Note', 'note'),
     ];
 }

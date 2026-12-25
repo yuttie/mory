@@ -667,14 +667,46 @@
             "required": ["type"],
             "additionalProperties": false
         },
+        "table-formula": {
+            "description": "How the column is worked out: with + - * / ^ over the numbers of the row, those of a row a relation names after a dot, and sum, count, min, max or average of the rows of another table that name this one. A name with a space or a sign in it goes between backquotes.",
+            "type": "string",
+            "pattern": "^=[\\s\\S]*\\S",
+            "examples": ["=weight * reps", "=food.kcal * amount", "=max(\"sets.csv\", weight)"]
+        },
+        "table-computed": {
+            "description": "A number worked out from others, and written nowhere.",
+            "type": "object",
+            "properties": {
+                "formula": {
+                    "description": "How the column is worked out, as =weight * reps.",
+                    "$ref": "#/definitions/table-formula"
+                },
+                "unit": {
+                    "description": "What it counts, shown beside it: kg, kcal, min.",
+                    "type": ["string", "number", "boolean"],
+                    "examples": ["kg", "cm"]
+                },
+                "decimals": {
+                    "description": "How many decimals it is shown with: two at most, unless said.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10,
+                    "examples": [0, 1]
+                }
+            },
+            "required": ["formula"],
+            "additionalProperties": false
+        },
         "table-field": {
-            "description": "What a column holds: a type alone, a list of the values it is one of, or a mapping with a type.",
+            "description": "What a column holds: a type alone, a list of the values it is one of, a formula, or a mapping with a type.",
             "oneOf": [
                 {
                     "type": "string",
                     "enum": ["text", "integer", "number", "date", "datetime", "checkbox", "choices", "url", "note"]
                 },
                 { "$ref": "#/definitions/table-options" },
+                { "$ref": "#/definitions/table-formula" },
+                { "$ref": "#/definitions/table-computed" },
                 { "$ref": "#/definitions/table-text" },
                 { "$ref": "#/definitions/table-integer" },
                 { "$ref": "#/definitions/table-number" },
@@ -704,9 +736,125 @@
                         { "type": "null" },
                         { "$ref": "#/definitions/table-key" }
                     ]
+                },
+                "views": {
+                    "description": "Ways to list the rows, each under its name: some of them, in groups, with their sums. The table opens in the first.",
+                    "oneOf": [
+                        { "type": "null" },
+                        {
+                            "type": "object",
+                            "additionalProperties": {
+                                "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-view" }]
+                            }
+                        }
+                    ]
+                },
+                "actions": {
+                    "description": "What the table's reader presses to begin a new row from given values, each under its name.",
+                    "oneOf": [
+                        { "type": "null" },
+                        {
+                            "type": "object",
+                            "additionalProperties": {
+                                "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-action" }]
+                            }
+                        }
+                    ]
+                },
+                "row_actions": {
+                    "description": "What begins a new row from one that is there, each under its name: the next set of an exercise, or a meal eaten again.",
+                    "oneOf": [
+                        { "type": "null" },
+                        {
+                            "type": "object",
+                            "additionalProperties": {
+                                "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-row-action" }]
+                            }
+                        }
+                    ]
                 }
             },
             "required": ["fields"],
+            "additionalProperties": false
+        },
+        "table-view": {
+            "description": "A way to list the rows.",
+            "type": "object",
+            "properties": {
+                "group": {
+                    "description": "The column whose rows alike go together, a datetime's by its day.",
+                    "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-key" }]
+                },
+                "sum": { "description": "The columns of numbers to add up, for each group and for all.", "$ref": "#/definitions/table-names" },
+                "sort": {
+                    "description": "The column the rows are in the order of: the last recorded first, unless said.",
+                    "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-key" }]
+                },
+                "descending": { "description": "Whether the greatest, or the latest, comes first.", "type": ["boolean", "null"] },
+                "where": {
+                    "description": "What the rows listed hold: under each column a value, or a list of those it may be. For a date, last 10d or last 2w too.",
+                    "oneOf": [
+                        { "type": "null" },
+                        {
+                            "type": "object",
+                            "additionalProperties": { "$ref": "#/definitions/table-wanted" }
+                        }
+                    ]
+                },
+                "columns": { "description": "The columns shown, in order: all of them, unless said.", "$ref": "#/definitions/table-names" }
+            },
+            "additionalProperties": false
+        },
+        "table-wanted": {
+            "description": "A value, or a list of those it may be. For a date, last 10d or last 2w too.",
+            "oneOf": [
+                { "type": "null" },
+                { "type": ["string", "number", "boolean"] },
+                { "type": "array", "minItems": 1, "items": { "type": ["string", "number", "boolean"] } }
+            ]
+        },
+        "table-names": {
+            "description": "Columns of the table, or one alone.",
+            "oneOf": [
+                { "type": "null" },
+                { "$ref": "#/definitions/table-key" },
+                { "type": "array", "items": { "$ref": "#/definitions/table-key" } }
+            ]
+        },
+        "table-given": {
+            "description": "What columns of the new row hold, each under its name.",
+            "oneOf": [
+                { "type": "null" },
+                {
+                    "type": "object",
+                    "additionalProperties": {
+                        "description": "A value, or =today or =now. In a row action, any formula of the row it is taken of.",
+                        "type": ["string", "number", "boolean", "null"]
+                    }
+                }
+            ]
+        },
+        "table-action": {
+            "description": "What begins a new row from given values.",
+            "type": "object",
+            "properties": {
+                "set": { "description": "What columns of the new row hold: a value, =today or =now.", "$ref": "#/definitions/table-given" },
+                "edit": { "description": "The columns to fill in before it is added: all of them, unless said.", "$ref": "#/definitions/table-names" }
+            },
+            "additionalProperties": false
+        },
+        "table-row-action": {
+            "description": "What begins a new row from one that is there.",
+            "type": "object",
+            "properties": {
+                "set": { "description": "What columns of the new row hold: a value, =today, =now, or a formula of the row it is taken of, as =set + 1.", "$ref": "#/definitions/table-given" },
+                "edit": { "description": "The columns to fill in before it is added: all of them, unless said.", "$ref": "#/definitions/table-names" },
+                "copy": { "description": "The columns copied: all of them but the key and notes, unless said.", "$ref": "#/definitions/table-names" },
+                "into": {
+                    "description": "The .csv file of another table to add the row to. Nothing is copied then: set says what each column is.",
+                    "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-file" }]
+                }
+            },
             "additionalProperties": false
         },
         "table-key": {
