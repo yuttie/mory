@@ -1,0 +1,441 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+import { API_URL, mockBackend } from './backend';
+
+const MEALS = `---
+table:
+    fields:
+        day: date
+        slot: [lunch, dinner]
+        food: { type: relation, to: food.csv, required: true }
+        amount: number
+---
+
+# Meals
+
+Everything eaten.
+`;
+const FOOD = `---
+table:
+    key: name
+    fields:
+        name: text
+        kcal: { type: number, unit: kcal }
+---
+
+# Foods
+`;
+
+const NOTES = {
+    'log/meals.md': MEALS,
+    'log/meals.csv': 'day,slot,food,amount\n2026-12-20,lunch,egg,1\n2026-12-21,dinner,rice,2\n',
+    'log/food.md': FOOD,
+    'log/food.csv': 'name,kcal\negg,142\nrice,234\n',
+    'plain.csv': 'a,b\n1,2\n',
+};
+
+const rows = (page: Page) => page.locator('.table-view tbody tr.row');
+const dialog = (page: Page, title: string) => page.getByRole('dialog').filter({ hasText: title });
+
+// The first field takes the focus only once the dialog is drawn, which closes a list opened before.
+async function openAdd(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(dialog(page, 'Add to Meals').getByLabel('day')).toBeFocused();
+}
+
+async function pickFood(page: Page, name: string): Promise<void> {
+    await page.getByRole('combobox', { name: 'food' }).fill(name);
+    await page.getByRole('option', { name, exact: true }).click();
+}
+
+test('shows a table under the text of its note, whichever of the two files is opened, the last row first', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.csv');
+    await expect(rows(page)).toHaveText([/2026-12-21.*rice/, /2026-12-20.*egg/]);
+    await expect(page).toHaveURL('/note/log/meals.md');
+    await expect(page.getByRole('paragraph').filter({ hasText: 'Everything eaten.' })).toBeVisible();
+
+    await page.getByRole('textbox', { name: 'Narrow the rows' }).fill('EGG');
+    await expect(rows(page)).toHaveText([/egg/]);
+    await expect(page.getByRole('status').filter({ hasText: 'rows' })).toHaveText('1 of 2 rows');
+});
+
+test('shows a table right after the text, whatever room a custom note CSS leaves there', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, '.mory/custom-note.css': '.rendered-content::after { content: ""; display: block; height: 100vh; }' });
+    await page.goto('/note/log/meals.md');
+    await expect(rows(page).first()).toBeInViewport();
+    // The room is left under a note without a table.
+    await page.goto('/note/log/none.md?mode=create');
+    const after = () => page.locator('.rendered-content').evaluate((element) => getComputedStyle(element, '::after').display);
+    await expect.poll(after).toBe('block');
+});
+
+test('shows a CSV file no note declares as text, and gives it as text when asked', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/plain.csv');
+    await expect(rows(page)).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'Give them types' })).toBeVisible();
+    await page.goto('/note/plain.csv?view=text');
+    await expect(page.getByRole('button', { name: 'Save' }).first()).toBeAttached();
+    await expect(page.locator('.table-view')).toHaveCount(0);
+});
+
+test('opens a CSV file that does not read as a table as text from there, and goes back', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/tables/plain.csv`, (route) => route.fulfill({ status: 409, body: 'Line 2 has 3 fields.', contentType: 'text/plain' }));
+    await page.goto('/note/plain.csv');
+    await expect(page.getByText('Line 2 has 3 fields.')).toBeVisible();
+    await page.getByRole('link', { name: 'Open as text' }).click();
+    await expect(page.locator('.cm-content')).toBeVisible();
+    await expect(page.getByText('Line 2 has 3 fields.')).toBeHidden();
+    await page.goBack();
+    await expect(page.getByText('Line 2 has 3 fields.')).toBeVisible();
+    await expect(page.locator('.cm-content')).toBeHidden();
+});
+
+test('opens as text a file named in capitals, which no table is read from', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'log/OLD.CSV': 'name,kcal\negg,151\n' });
+    await page.goto('/note/log/OLD.CSV');
+    await expect(page.locator('.cm-content').getByText('egg,151')).toBeVisible();
+});
+
+test('adds rows one after another without waiting for moried', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    // Held until both rows are on the screen.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/table-changes`, async (route) => {
+        await held;
+        await route.fallback();
+    });
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    const form = dialog(page, 'Add to Meals');
+    await pickFood(page, 'egg');
+    await form.getByRole('button', { name: 'Add and next' }).click();
+    await expect(form.getByText('1 added')).toBeVisible();
+    await pickFood(page, 'rice');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form).toBeHidden();
+    await expect(page.locator('tr.adding')).toHaveText([/rice/, /egg/]);
+
+    release();
+    await expect(rows(page)).toHaveText([/rice/, /egg/, /2026-12-21/, /2026-12-20/]);
+    await expect(page.locator('tr.adding')).toHaveCount(0);
+    expect(repository.tableChanges.map(({ changes }) => changes.map((change) => change.kind))).toEqual([['add'], ['add']]);
+});
+
+test('begins each row after another with the time it is by then, unless one was typed', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n---\n\n# Runs\n',
+    });
+    await page.clock.install({ time: new Date('2026-12-20T00:00:00Z') });
+    await page.goto('/note/run.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = dialog(page, 'Add to Runs');
+    const next = form.getByRole('button', { name: 'Add and next' });
+    for (const lap of ['1', '2']) {
+        await form.getByLabel('lap').fill(lap);
+        await page.clock.fastForward('10:00');
+        await next.click();
+        await expect(form.getByText(`${lap} added`)).toBeVisible();
+    }
+    await form.getByLabel('at').fill('2026-12-19T08:00:05');
+    await next.click();
+    await expect(form.getByText('3 added')).toBeVisible();
+    await page.clock.fastForward('10:00');
+    await next.click();
+    await expect(form.getByText('4 added')).toBeVisible();
+    await expect.poll(() => repository.tableChanges.length).toBe(4);
+    const times = repository.tableChanges.map(({ changes: [change] }) => Date.parse((change as { values: Record<string, string> }).values.at.replace(' ', 'T')));
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(600_000);
+    expect(times[2]).toBeLessThan(times[0]);
+    expect(times[3]).toBe(times[2]);
+});
+
+test('says why a row was not added, though the dialog is closed', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/table-changes`, (route) => route.fulfill({ status: 409, body: 'There is no such day.', contentType: 'text/plain' }));
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await pickFood(page, 'egg');
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('There is no such day.')).toBeVisible();
+    await expect(rows(page)).toHaveCount(2);
+    await expect(page.locator('tr.adding')).toHaveCount(0);
+});
+
+test('says that a row may have been added where no answer came', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/table-changes`, (route) => route.abort());
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await pickFood(page, 'egg');
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('A row may not have been added to Meals: no answer came')).toBeVisible();
+});
+
+test('says what a row holds that its field shows as empty', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'log/meals.csv': 'day,slot,food,amount\n20 Dec,lunch,egg,1\n' });
+    await page.goto('/note/log/meals.md');
+    await rows(page).first().click();
+    const form = dialog(page, 'Change a row of Meals');
+    await expect(form.getByText('The row holds “20 Dec”')).toBeVisible();
+    await form.getByLabel('day').fill('2026-12-20');
+    await expect(form.getByText('The row holds')).toBeHidden();
+});
+
+test('says of a row passed over for one alike added since that it was not added', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/table-changes`, (route) => route.fulfill({ json: { commit: null, version: 'v', others: [], notes: [] } }));
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await pickFood(page, 'egg');
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('A row was not added to Meals: one that reads the same was added since')).toBeVisible();
+});
+
+test('keeps a number the browser cannot read from being recorded as none', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await pickFood(page, 'egg');
+    const form = dialog(page, 'Add to Meals');
+    await form.getByLabel('amount').pressSequentially('1-5');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form.getByText('This does not read as typed')).toBeVisible();
+    expect(repository.tableChanges).toEqual([]);
+    await form.getByLabel('amount').fill('1.5');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page).first()).toHaveText(/egg1\.5$/);
+});
+
+test('takes a datetime typed a digit at a time', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'run.md': '---\ntable:\n    fields:\n        at: datetime\n---\n\n# Runs\n',
+        'run.csv': 'at\n2026-12-20 09:15:30+09:00\n',
+    });
+    await page.goto('/note/run.md');
+    await rows(page).first().click();
+    const form = dialog(page, 'Change a row of Runs');
+    await expect(form.getByLabel('at')).toHaveValue(/^\d{4}-/);
+    // In the month, the first of its parts here.
+    await form.getByLabel('at').click({ position: { x: 24, y: 28 } });
+    await page.keyboard.type('03042025', { delay: 20 });
+    await expect(form.getByLabel('at')).toHaveValue(/^2025-03-04T/);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+    expect(repository.tableChanges[0].changes).toMatchObject([{ kind: 'update', values: { at: expect.stringMatching(/^2025-03-04 \d\d:15:30[+-]\d\d:\d\d$/) } }]);
+});
+
+test('records a checkbox that must say as unticked where it is left so', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'pay.md': '---\ntable:\n    fields:\n        what: text\n        paid: { type: checkbox, required: true }\n        home: checkbox\n---\n\n# Payments\n',
+    });
+    await page.goto('/note/pay.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = dialog(page, 'Add to Payments');
+    await expect(form.getByLabel('what')).toBeFocused();
+    await form.getByLabel('what').fill('rent');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page)).toHaveCount(1);
+    expect(repository.tableChanges[0].changes).toEqual([{ kind: 'add', values: { what: 'rent', paid: 'false', home: '' } }]);
+});
+
+test('says what was typed to pick by and not picked, rather than add the row without it', async ({ context, page }) => {
+    const repository = await mockBackend(context, { ...NOTES, 'log/meals.md': MEALS.replace(', required: true', '') });
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    const form = dialog(page, 'Add to Meals');
+    const food = page.getByRole('combobox', { name: 'food' });
+    await food.fill('ri');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form.getByText('“ri” was typed here')).toBeVisible();
+    expect(repository.tableChanges).toEqual([]);
+    await pickFood(page, 'rice');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form).toBeHidden();
+    await expect(rows(page).first()).toHaveText(/rice/);
+});
+
+test('adds the row a relation names on the way', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await page.getByRole('combobox', { name: 'food' }).fill('tofu');
+    await page.getByText(/Add “tofu” to/).click();
+    const nested = dialog(page, 'Add to Foods').last();
+    await expect(nested.getByLabel('name')).toHaveValue('tofu');
+    // As a phone's keyboard leaves it, which no relation could name. The next field takes the focus only
+    // once the dialog is drawn.
+    await expect(nested.getByLabel('kcal')).toBeFocused();
+    await nested.getByLabel('name').fill('tofu ');
+    await nested.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('Add to Foods')).toBeHidden();
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page).first()).toHaveText(/tofu/);
+    expect(repository.tableChanges).toMatchObject([
+        { path: 'log/food.csv', changes: [{ kind: 'add', values: { name: 'tofu' } }] },
+        { path: 'log/meals.csv', changes: [{ kind: 'add', values: { food: 'tofu' } }] },
+    ]);
+});
+
+test('changes and deletes a row', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.md');
+    await rows(page).first().click();
+    const form = dialog(page, 'Change a row of Meals');
+    await form.getByLabel('amount').fill('3');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(rows(page).first()).toHaveText(/3/);
+    expect(repository.tableChanges[0].changes).toEqual([{ kind: 'update', row: 1, values: { amount: '3' } }]);
+
+    await rows(page).first().click();
+    await form.getByRole('button', { name: 'Delete' }).click();
+    await form.getByRole('button', { name: 'Delete' }).click();
+    await expect(rows(page)).toHaveText([/egg/]);
+});
+
+test('gives the focus back to the row or the button a dialog was opened from', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.md');
+    await rows(page).nth(1).focus();
+    await page.keyboard.press('Enter');
+    const form = dialog(page, 'Change a row of Meals');
+    await expect(form.getByLabel('amount')).toBeVisible();
+    await form.getByRole('button', { name: 'Cancel' }).click();
+    await expect(rows(page).nth(1)).toBeFocused();
+    await openAdd(page);
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page, 'Add to Meals')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeFocused();
+});
+
+test('sends of a changed row only what was changed, whatever white space the rest has', async ({ context, page }) => {
+    const repository = await mockBackend(context, { ...NOTES, 'log/meals.csv': 'day,slot,food,amount\n2026-12-20, brunch ,egg, 1\n' });
+    await page.goto('/note/log/meals.md');
+    await rows(page).first().click();
+    const form = dialog(page, 'Change a row of Meals');
+    await form.getByLabel('day').fill('2026-12-21');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+    expect(repository.tableChanges[0].changes).toEqual([{ kind: 'update', row: 0, values: { day: '2026-12-21' } }]);
+});
+
+test('makes a table from its name and what its note says of the columns', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/tables');
+    await expect(page.getByRole('link', { name: /Meals/ })).toBeVisible();
+    await page.getByRole('button', { name: 'New table' }).click();
+    await page.getByLabel('Name').fill('log/sets');
+    await page.getByRole('button', { name: 'Say its columns' }).click();
+    await expect(page.locator('.cm-content')).toContainText('table:');
+    await page.locator('.cm-content').press('Control+s');
+    await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual(['log/sets.md']);
+    await expect(page.getByText('No rows yet.')).toBeVisible();
+});
+
+test('goes on scrolling with the keys once the row they began at is out of sight', async ({ context, page }) => {
+    const many = Array.from({ length: 500 }, (_, i) => `2026-01-01,lunch,egg,${i}`);
+    await mockBackend(context, { ...NOTES, 'log/meals.csv': `day,slot,food,amount\n${many.join('\n')}\n` });
+    await page.goto('/note/log/meals.md');
+    const scroller = page.locator('.table-view .scroller');
+    await rows(page).first().focus();
+    let before = -1;
+    for (let pages = 0; pages < 5; pages += 1) {
+        await page.keyboard.press('PageDown');
+        await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(before);
+        // Settled, for the next to be measured from there.
+        await expect.poll(async () => {
+            const last = before;
+            before = await scroller.evaluate((element) => element.scrollTop);
+            return before === last;
+        }).toBe(true);
+    }
+    await expect(scroller).toBeFocused();
+});
+
+test('shows the rows of a table come to from another scrolled down', async ({ context, page }) => {
+    const many = (what: string, count: number) => Array.from({ length: count }, (_, i) => `2026-01-01,lunch,${what},${i}`).join('\n');
+    await mockBackend(context, {
+        ...NOTES,
+        'log/meals.md': `${MEALS}\n[Snacks](/log/snacks.md)\n`,
+        'log/meals.csv': `day,slot,food,amount\n${many('egg', 1000)}\n`,
+        'log/snacks.md': MEALS.replace('# Meals', '# Snacks'),
+        'log/snacks.csv': `day,slot,food,amount\n${many('rice', 40)}\n`,
+    });
+    await page.goto('/note/log/meals.md');
+    const scroller = page.locator('.table-view .scroller');
+    for (const coming of ['for the first time', 'again']) {
+        await test.step(coming, async () => {
+            await expect(rows(page).first()).toHaveText(/egg999$/);
+            await scroller.evaluate((element) => element.scrollTo(0, 20_000));
+            await expect(rows(page).first()).not.toHaveText(/egg999$/);
+            await page.getByRole('link', { name: 'Snacks' }).first().click();
+            await expect(rows(page).first()).toHaveText(/rice39$/);
+            await expect(rows(page).first()).toBeInViewport();
+            await page.goBack();
+        });
+    }
+});
+
+test('shows ten thousand rows again within 0.3 s, drawing those in sight', async ({ context, page }) => {
+    const many = Array.from({ length: 10_000 }, (_, i) => `2026-01-01,lunch,egg,${i}`);
+    await mockBackend(context, { ...NOTES, 'log/meals.csv': `day,slot,food,amount\n${many.join('\n')}\n` });
+    await page.goto('/note/log/meals.md');
+    await expect(rows(page).first()).toHaveText(/9999/);
+    expect(await rows(page).count()).toBeLessThan(80);
+
+    // From the browser's own copy: moried is not answering.
+    await page.goto('/tables');
+    await page.route(`${API_URL}v2/tables/**`, () => undefined);
+    const link = page.getByRole('link', { name: /Meals/ });
+    await expect(link).toBeVisible();
+    const took = await page.evaluate(() => new Promise<number>((resolve) => {
+        const pressed = performance.now();
+        new MutationObserver((_, observer) => {
+            if (document.querySelector('.table-view tbody tr.row') !== null) {
+                observer.disconnect();
+                requestAnimationFrame(() => resolve(performance.now() - pressed));
+            }
+        }).observe(document.body, { childList: true, subtree: true });
+        [...document.querySelectorAll<HTMLElement>('main a')].find((a) => a.textContent?.includes('Meals'))!.click();
+    }));
+    test.info().annotations.push({ type: 'took', description: `${Math.round(took)} ms` });
+    expect(took).toBeLessThan(300);
+
+    // Scrolled to the end, the first recorded is there.
+    await page.locator('.table-view .scroller').evaluate((scroller) => scroller.scrollTo(0, scroller.scrollHeight));
+    await expect(rows(page).last()).toHaveText(/lunchegg0$/);
+});
+
+for (const { note, holds, said } of [
+    { note: '---\ntags: [a]\n---\n\n# Plain\n\nBy hand.\n', holds: '---\ntags: [a]\ntable:\n    fields:\n        a: integer\n---\n\n# Plain\n\nBy hand.\n', said: null },
+    { note: '---\ntags: [a\n---\n\n# Plain\n\nBy hand.\n', holds: null, said: /The note could not be given the columns/ },
+]) {
+    test(`gives a CSV file's types to the note there is beside it, ${holds === null ? 'or says why not' : 'which keeps what it says'}`, async ({ context, page }) => {
+        const repository = await mockBackend(context, { ...NOTES, 'plain.md': note });
+        await page.route(`${API_URL}v2/tables/plain.csv`, (route) => route.fulfill({
+            json: {
+                note: null, csv: 'plain.csv', title: null, version: 'v', key: null, rows: [['1']], problems: [], problem_count: 0,
+                columns: [{ name: 'a', type: 'text', required: false, declared: false }],
+                suggestion: '---\ntable:\n    fields:\n        a: integer\n---\n\n# plain\n',
+            },
+        }));
+        await page.goto('/note/plain.csv');
+        await page.getByRole('link', { name: 'Give them types' }).click();
+        const code = page.locator('.cm-content');
+        await expect(code).toContainText('By hand.');
+        if (said !== null) {
+            await expect(page.getByText(said)).toBeVisible();
+            await expect(code).not.toContainText('fields:');
+            return;
+        }
+        await expect(code).toContainText('fields:');
+        await code.press('Control+s');
+        await expect.poll(() => repository.writes).toMatchObject([{ path: 'plain.md', content: holds }]);
+    });
+}

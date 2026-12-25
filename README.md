@@ -26,6 +26,11 @@ the repository with a colour and a name template such as `[MTG] {{name}}`, and
 shown or hidden together on the calendar. A note only names its category, so it
 reads the same without the app.
 
+Records of one kind — meals, training sets — can be kept as a table: a CSV file
+with a row for each, and a note beside it that says what its columns hold. mory
+shows the rows under that note and asks for new ones with fields of the right
+type, while the file stays one that any spreadsheet or script opens.
+
 mory is a **personal tool for private use only**. It is intentionally designed
 without multi-user support or collaboration features. This single-user focus
 helps keep the app **simple** and ensures your data remains **private and under

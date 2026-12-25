@@ -12,6 +12,8 @@ export interface FrontmatterNote {
     /// The categories an event may name; `undefined` until they are known, which checks none.
     categories: EventCategories | undefined;
     alarmDefaults: AlarmDefaults | undefined;
+    /// The CSV files a relation may name rows of.
+    tables: readonly string[];
 }
 
 /// Whether a file is a note, whose text may open with frontmatter. A YAML file opens with the same

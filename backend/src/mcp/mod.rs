@@ -30,6 +30,7 @@ pub(crate) mod frontmatter;
 mod event_tools;
 pub(crate) mod task_tools;
 mod plan_tools;
+mod table_tools;
 pub(crate) mod tools;
 
 /// What every tool returns: one JSON object, as `structuredContent` and again as the text.
@@ -369,8 +370,9 @@ impl Mory {
                        changing only the readable prefix in front of it; a file in `.tasks/` \
                        named outside the convention is renamed into it to mend it. Fails rather \
                        than overwriting an existing file or directory, and refuses to give \
-                       `.mory/calendars.yaml` a file update_note would refuse to write there. \
-                       Links to the files renamed are not rewritten.",
+                       `.mory/calendars.yaml` a file update_note would refuse to write there. A \
+                       table's note takes the CSV file of its rows along, and the tables naming \
+                       what was renamed go on naming it; other links to it are not rewritten.",
         annotations(title = "Rename a note", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]
@@ -399,7 +401,9 @@ impl Mory {
                        path has a part beginning with a dot -- under `.tasks/`, `.events/` or \
                        `.mory/`, say -- a folder named so or holding a backslash, a move under the \
                        note itself, and one that meets a file or a directory already there; \
-                       nothing is renamed then. Links to the files moved are not rewritten.",
+                       nothing is renamed then. A table's note takes the CSV file of its rows \
+                       along, and the tables naming what was moved go on naming it; other links \
+                       to it are not rewritten.",
         annotations(title = "Move a note in the note tree", read_only_hint = false,
                     destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
@@ -811,6 +815,128 @@ impl Mory {
     }
 
     #[tool(
+        name = "list_tables",
+        description = "List the tables: structured records such as meals or training sets, each a \
+                       CSV file of rows beside a Markdown note of the same name whose `table:` \
+                       frontmatter names its columns and their types. Gives each note's path, how \
+                       many rows it has and its columns; read_table reads one.",
+        annotations(title = "List tables", read_only_hint = true, open_world_hint = false)
+    )]
+    pub async fn list_tables(
+        &self,
+    ) -> Result<CallToolResult, ErrorData> {
+        table_tools::list_tables(&self.state).await
+    }
+
+    #[tool(
+        name = "read_table",
+        description = "Read rows of a table with its columns and its version. Give the path of \
+                       its note or its CSV file. The last rows are given, which are mostly the \
+                       latest, 50 unless `limit` says otherwise; `where` and `containing` narrow \
+                       them, and `offset` goes further back. Each row has its number, which the \
+                       tools that change a row take together with the `version`, and the cells \
+                       that hold something. A column of the type relation names a row of the \
+                       table `to` by that table's key. `problems` names cells holding what their \
+                       column does not take. The note itself, which may say how the columns are \
+                       meant, is read with read_note.",
+        annotations(title = "Read a table", read_only_hint = true, open_world_hint = false)
+    )]
+    pub async fn read_table(
+        &self,
+        Parameters(args): Parameters<table_tools::ReadArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        table_tools::read_table(&self.state, args).await
+    }
+
+    #[tool(
+        name = "add_table_rows",
+        description = "Add rows after the last of a table, in one commit or none. Requires the \
+                       notes:write scope. Each row is its values by column name. A column left \
+                       out takes its default, which may be today's date; one given an empty text \
+                       is left empty. Dates are bare (`2026-03-15`), datetimes carry their offset \
+                       (`2026-03-15 09:00:00+09:00`), a choice is one of its options, several \
+                       choices are a list, and a relation is the key of a row that is already in \
+                       the table it names. A value its column does not take is refused, naming \
+                       why, and nothing is added. To make a table, make its note with \
+                       create_note, with a `table:` block: `table: { fields: { day: date, slot: \
+                       [am, pm], weight: { type: number, unit: kg }, food: { type: relation, to: \
+                       food.csv } } }`; the first row makes the CSV file, over the version \
+                       `absent`. A table others name rows of says which column by `key:`.",
+        // Not idempotent: a column whose default is `=now` makes another row of the same call.
+        annotations(title = "Add rows to a table", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+    )]
+    pub async fn add_table_rows(
+        &self,
+        Parameters(args): Parameters<table_tools::AddArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        table_tools::add_rows(&self.state, args).await
+    }
+
+    #[tool(
+        name = "update_table_rows",
+        description = "Change cells of a table's rows, in one commit or none, leaving every other \
+                       cell as it is. Requires the notes:write scope. Rows are named by their \
+                       number in the `version` read_table gave; one changed or deleted since is \
+                       refused, so read the table again. Values are written as add_table_rows \
+                       takes them. A key changed is changed in every table that names the row by \
+                       it too, which `also_changed` lists.",
+        annotations(title = "Change rows of a table", read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+    )]
+    pub async fn update_table_rows(
+        &self,
+        Parameters(args): Parameters<table_tools::UpdateArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        table_tools::update_rows(&self.state, args).await
+    }
+
+    #[tool(
+        name = "delete_table_rows",
+        description = "Delete rows of a table, in one commit or none. Requires the notes:write \
+                       scope. Rows are named by their number in the `version` read_table gave; \
+                       one changed since is refused, as is one that rows of another table name by \
+                       its key.",
+        annotations(title = "Delete rows of a table", read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+    )]
+    pub async fn delete_table_rows(
+        &self,
+        Parameters(args): Parameters<table_tools::DeleteArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        table_tools::delete_rows(&self.state, args).await
+    }
+
+    #[tool(
+        name = "add_table_row_note",
+        description = "Make a note for one row of a table and name it in a column of the type \
+                       `note`, in one commit. Requires the notes:write scope. The note is made \
+                       under the table's own, named by the row's key, and holds only that as its \
+                       title: write in it with update_note. For a row that needs more said of it \
+                       than its cells hold.",
+        annotations(title = "Add a note to a row", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+    )]
+    pub async fn add_table_row_note(
+        &self,
+        Parameters(args): Parameters<table_tools::NoteArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        table_tools::add_note(&self.state, args).await
+    }
+
+    #[tool(
         name = "list_plan",
         description = "Read the day plans between two dates, both included.\n\nA day plan is \
                        the ordered list of tasks to work on that day. Each entry names its task \
@@ -1020,6 +1146,11 @@ tools cannot do, such as mending a note one of them refuses to edit. Day plans a
 which tasks are worked on which day is kept apart from the tasks, in one file a month, and \
 changed with the plan tools rather than update_note.
 
+Records kept as rows -- meals, training sets, anything logged again and again -- are tables: a CSV \
+file beside a note of the same name, whose `table:` frontmatter says what its columns hold. Read \
+and change them with the table tools (list_tables, read_table, add_table_rows, update_table_rows, \
+delete_table_rows, add_table_row_note), which check each value against its column.
+
 Two things are easy to get wrong and expensive to fix:
 - Datetimes carry their UTC offset (2025-10-06 13:00:00+09:00), to the second at most; plain \
 dates are bare (2025-10-06). The one exception is `repeat.tz`, which is an IANA zone name. Many older notes \
@@ -1133,8 +1264,9 @@ mod argument_tests {
         }
         requiring.sort();
         assert_eq!(requiring, [
-            "add_event", "cancel_task", "complete_task", "remove_event", "set_task_dates",
-            "update_event", "update_note", "update_task",
+            "add_event", "add_table_row_note", "add_table_rows", "cancel_task", "complete_task",
+            "delete_table_rows", "remove_event", "set_task_dates", "update_event", "update_note",
+            "update_table_rows", "update_task",
         ]);
 
         for version in [serde_json::json!({}), serde_json::json!({"version": null})] {

@@ -17,6 +17,7 @@ import type { PathForestPolicy } from '@/path-forest';
 import { buildPathForest, stripExtension } from '@/path-forest';
 import { compareInstantsDesc } from '@/utils';
 import { routeForMime } from '@/file-route';
+import { csvPathOf, isTableNote } from '@/tables';
 
 // The application's own directories -- `.tasks/`, `.mory/`, `.events/` -- are storage, not notes.
 const HIDDEN_SEGMENT = /(^|\/)\./;
@@ -147,7 +148,20 @@ export function buildNoteForest(
 ): Forest<NoteNode> {
     // Filtered here rather than rejected in `idOf`, which would warn once on every rebuild for
     // the couple of hundred entries the application stores under its own directories.
-    const visible = entries.filter((entry) => !isHiddenPath(entry.path));
+    const files = new Map(entries.map((entry) => [entry.path, entry]));
+    const visible = entries.flatMap((entry): ListEntry2[] => {
+        if (isHiddenPath(entry.path)) {
+            return [];
+        }
+        // A table is one thing to its reader, in two files: its note stands for both, and is as new as
+        // the row last recorded.
+        if (isTableNote(entry)) {
+            const rows = files.get(csvPathOf(entry.path));
+            return [rows !== undefined && compareInstantsDesc(rows.time, entry.time) < 0 ? { ...entry, time: rows.time } : entry];
+        }
+        const note = entry.path.endsWith('.csv') ? files.get(entry.path.replace(/\.csv$/, '.md')) : undefined;
+        return note !== undefined && isTableNote(note) ? [] : [entry];
+    });
     const forest = buildPathForest(visible, prefix, notePolicy);
     assignLatest(forest);
     sortForest(forest, compareByLatestDesc);

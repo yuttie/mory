@@ -4,6 +4,7 @@ import { defineStore } from 'pinia';
 
 import * as api from '@/api';
 import type { PlanChange, PlansChanged } from '@/plans';
+import type { TableChange, TableChanged } from '@/tables';
 import type { TaskChange } from '@/task';
 import type {
     ImageSearchReport,
@@ -386,6 +387,20 @@ export const useFilesStore = defineStore('files', () => {
         return changed;
     }
 
+    // What is wrong in the tables the notes declare, as the health check asks.
+    function tableProblems() {
+        return api.getTableProblems();
+    }
+
+    // Changes the rows of a table, as moried makes the changes, in one commit.
+    async function changeTable(path: string, version: string, changes: readonly TableChange[]): Promise<TableChanged> {
+        const changed = await whileSignedIn(() => api.changeTable(path, version, changes));
+        if (changed.commit !== null) {
+            invalidate();
+        }
+        return changed;
+    }
+
     async function moved(move: () => Promise<[string, string][]>): Promise<[string, string][]> {
         const renames = await whileSignedIn(move);
         const renamed = new Map(renames);
@@ -516,6 +531,8 @@ export const useFilesStore = defineStore('files', () => {
         moveNote,
         moveTask,
         changePlans,
+        changeTable,
+        tableProblems,
         removeTask,
         changeTask,
         createTasks,

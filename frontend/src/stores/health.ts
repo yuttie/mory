@@ -4,7 +4,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import axios from 'axios';
 import dayjs from 'dayjs';
 
-import { eventChecks, frontmatterChecks, guardChecks, imageChecks, settingsChecks, statusOf, taskChecks } from '@/health';
+import { eventChecks, frontmatterChecks, guardChecks, imageChecks, settingsChecks, statusOf, tableChecks, taskChecks } from '@/health';
 import type { ImageSearchReport } from '@/api';
 import type { HealthCheck, HealthProblem, HealthSeverity, HealthStatus } from '@/health';
 import { planMonthOf } from '@/plans';
@@ -13,6 +13,7 @@ import { CALENDARS_PATH, useCalendarsStore } from '@/stores/calendars';
 import { useFilesStore } from '@/stores/files';
 import { usePlansStore } from '@/stores/plans';
 import { TASK_SETTINGS_PATH, useTaskSettingsStore } from '@/stores/taskSettings';
+import { isTableNote } from '@/tables';
 
 export interface HealthSection {
     id: string;
@@ -465,7 +466,7 @@ export const useHealthStore = defineStore('health', () => {
             }
             checking.value = true;
             try {
-                const { reached, calendarsError, feeds, images } = await read(key, force);
+                const { reached, calendarsError, feeds, images, tables } = await read(key, force);
                 if (started !== session) {
                     rerunIfSignedIn();
                     return;
@@ -478,7 +479,7 @@ export const useHealthStore = defineStore('health', () => {
                     feeds,
                     // What was read is of the commit only if the listing is still of it.
                     complete: reached && key.commit !== null && files.commitId === key.commit,
-                    sections: sectionsOf(key.day, feeds.errors, calendarsError, images),
+                    sections: sectionsOf(key.day, feeds.errors, calendarsError, images, tables),
                 };
                 record.value = next;
                 if (next.complete) {
@@ -501,8 +502,10 @@ export const useHealthStore = defineStore('health', () => {
         /// What moried had described of the images, which changes without a commit as it works
         /// through them, so it is asked at every check rather than taken over from the last.
         images: Images;
+        tables: Tables;
     }
 
+    type Tables = Parameters<typeof tableChecks>[0];
     type Images = { report: ImageSearchReport } | { error: string };
 
     // Each store keeps what it last read, and reading again is what makes a fix show up. Every read
@@ -512,11 +515,16 @@ export const useHealthStore = defineStore('health', () => {
     async function read(key: HealthKey, force: boolean): Promise<Read> {
         const months = listedMonths();
         const { commit } = key;
-        const [calendarsRead, images] = await Promise.all([
+        const [calendarsRead, images, tables] = await Promise.all([
             readCalendars(key.day, force),
             files.searchImages().then(
                 (report): Images => ({ report }),
                 (error: unknown): Images => ({ error: String(error) }),
+            ),
+            // Most repositories of notes have none, and nothing to ask about then.
+            (files.entries.some(isTableNote) ? files.tableProblems() : Promise.resolve([])).then(
+                (found): Tables => ({ tables: found }),
+                (error: unknown): Tables => ({ error: String(error) }),
             ),
             // Never rejects: the store reports a file it cannot read among its problems.
             commit === null ? taskSettings.load() : taskSettings.loadAt(commit),
@@ -525,7 +533,9 @@ export const useHealthStore = defineStore('health', () => {
         return {
             ...calendarsRead,
             images,
+            tables,
             reached: calendarsRead.reached
+                && 'tables' in tables
                 && 'report' in images && images.report.commit === key.commit
                 && taskSettings.readAt === key.commit
                 && months.every((month) => plans.readAt(month) === key.commit),
@@ -535,7 +545,7 @@ export const useHealthStore = defineStore('health', () => {
     // `.mory/calendars.yaml`, then the feeds it subscribes to, unless the check before, this tab's
     // or one it took from another, asked about the same subscriptions the same day, within
     // `RECORD_LIFETIME_MS`.
-    async function readCalendars(day: string, force: boolean): Promise<Omit<Read, 'images'>> {
+    async function readCalendars(day: string, force: boolean): Promise<Omit<Read, 'images' | 'tables'>> {
         const failure = await calendars.reloadConfiguration().then(() => null, (error: unknown) => ({ error }));
         const calendarsError = failure === null ? null : String(failure.error);
         // A file that is not YAML is the file's fault, and moried, which cannot read it either,
@@ -565,7 +575,7 @@ export const useHealthStore = defineStore('health', () => {
 
     // Worked out once a check has read everything, rather than kept computed: every tab would
     // otherwise work all of them out again at each sync, for a verdict one tab records for all.
-    function sectionsOf(day: string, feeds: string[], calendarsError: string | null, images: Images): HealthSection[] {
+    function sectionsOf(day: string, feeds: string[], calendarsError: string | null, images: Images, tables: Tables): HealthSection[] {
         const span = {
             from: dayjs(day).subtract(1, 'year').format('YYYY-MM-DD'),
             to: dayjs(day).add(1, 'year').format('YYYY-MM-DD'),
@@ -593,6 +603,11 @@ export const useHealthStore = defineStore('health', () => {
                 id: 'tasks',
                 title: 'Tasks',
                 checks: guardChecks('tasks', 'Tasks can be checked', () => taskChecks(entries)),
+            },
+            {
+                id: 'tables',
+                title: 'Tables',
+                checks: guardChecks('tables', 'Tables can be checked', () => tableChecks(tables)),
             },
             {
                 id: 'settings',

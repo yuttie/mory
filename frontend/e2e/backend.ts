@@ -6,6 +6,8 @@ import { CREATED_AT, held } from './creation';
 import { inTaskTree, move, rename, taskDirectoryOf } from './moves';
 import { NEW_TASKS, NOTE_SAVE, TASK_CHANGE, TASK_DELETION, readBody, versionNamed } from './bodies';
 import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike } from './task-changes';
+import { changedTable, tableOf } from './tables';
+import type { TableChange } from '../src/tables';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
 // VITE_APP_API_URL of its own: `playwright.config.ts` hands this value to the dev
@@ -27,13 +29,14 @@ export function uuid(n: number): string {
     return `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
 }
 
-// The type moried lists a file as, by its extension: a medium's own, and Markdown for any other: the
+// The type moried lists a file as, by its extension: a medium's or a table's own, and Markdown for any other: the
 // tests tell the rest apart by their paths, never by their type.
 const MEDIA_TYPES: Record<string, string> = {
     png: 'image/png',
     jpg: 'image/jpeg',
     mp4: 'video/mp4',
     pdf: 'application/pdf',
+    csv: 'text/csv',
 };
 
 function mimeTypeOf(path: string): string {
@@ -53,6 +56,8 @@ export interface Repository {
     // The changes to the day plans asked for together, as one commit.
     planChanges: Change[][];
     deletes: string[];
+    // The changes to the rows of a table asked for together, as one commit.
+    tableChanges: { path: string; changes: TableChange[] }[];
 }
 
 // When each file named was last changed, for a test of what is listed by it. Every other file was
@@ -77,7 +82,7 @@ export async function mockBackend(
     options: MockOptions = {},
 ): Promise<Repository> {
     const files = new Map(Object.entries(notes));
-    const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], taskChanges: [], taskCreations: [], deletes: [] };
+    const repository: Repository = { writes: [], renames: [], moves: [], planChanges: [], taskChanges: [], taskCreations: [], deletes: [], tableChanges: [] };
     let commit = 1;
     const commitId = () => String(commit).padStart(40, '0');
     // Every version handed out, by its ETag, with what it named, as moried reads a version named
@@ -317,6 +322,42 @@ export async function mockBackend(
             repository.deletes.push(task);
             commit += 1;
             await route.fulfill({ json: { commit: commitId() } });
+            return;
+        }
+        // The tables the notes declare, as the health check asks of them.
+        if (path === '/api/v2/tables') {
+            await route.fulfill({ json: { tables: [] } });
+            return;
+        }
+        if (path.startsWith('/api/v2/tables/')) {
+            const table = tableOf(files, path.slice('/api/v2/tables/'.length), etagOf);
+            if (table === null) {
+                await route.fulfill({ status: 404, json: {} });
+                return;
+            }
+            const etag = etagOf(JSON.stringify(table));
+            const headers = { etag, 'access-control-expose-headers': 'ETag' };
+            await route.fulfill(versionNamed(request.headers()['if-none-match'] ?? '') === etag ? { status: 304, headers } : { json: table, headers });
+            return;
+        }
+        // Rows changed as moried changes them, of the version they were counted in, all or none.
+        if (path === '/api/v2/table-changes' && request.method() === 'POST') {
+            const asked = request.postDataJSON() as { path: string; version: string; changes: TableChange[] };
+            const table = tableOf(files, asked.path, etagOf);
+            if (table === null || table.version !== asked.version) {
+                await route.fulfill({ status: table === null ? 404 : 412, json: {} });
+                return;
+            }
+            const answer = changedTable(table, asked.changes);
+            if ('refused' in answer) {
+                await route.fulfill({ status: 409, body: answer.refused, contentType: 'text/plain' });
+                return;
+            }
+            files.set(table.csv, answer.content);
+            repository.tableChanges.push({ path: asked.path, changes: asked.changes });
+            repository.writes.push({ path: table.csv, content: answer.content });
+            commit += 1;
+            await route.fulfill({ json: { commit: commitId(), version: etagOf(answer.content).replace(/"/g, ''), others: [], notes: [] } });
             return;
         }
         // The day plans changed as moried changes them, every change asked for or none, in one

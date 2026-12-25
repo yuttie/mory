@@ -131,6 +131,25 @@ describe('the directory-cover rule', () => {
     });
 });
 
+describe('a table', () => {
+    const declares = { metadata: { table: { fields: { a: 'text' } } } as unknown as ListEntry2['metadata'] };
+
+    it('is listed by its note alone, as new as the row last recorded', () => {
+        const { byId } = buildNoteForest([
+            entry('food.md', { ...declares, time: at(1) }),
+            entry('food.csv', { mime_type: 'text/csv', time: at(9) }),
+            entry('other.csv', { mime_type: 'text/csv' }),
+        ]);
+        expect([...byId.keys()].sort()).toEqual(['food.md', 'other.csv']);
+        expect(byId.get('food.md')?.latest).toBe(at(9));
+    });
+
+    it('is two files where no note declares one', () => {
+        const { byId } = buildNoteForest([entry('food.md'), entry('food.csv', { mime_type: 'text/csv' })]);
+        expect(byId.has('food.csv')).toBe(true);
+    });
+});
+
 describe('latest', () => {
     it('gives a synthesized directory the newest time beneath it', () => {
         const forest = buildNoteForest([

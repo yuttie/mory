@@ -1,7 +1,7 @@
 // What the panel beside a note says of its frontmatter: how to write what the cursor is at, the keys
 // that may stand there, and examples to put in.
 
-import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrenceExamples, ruleExamples } from '@/frontmatter-examples';
+import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, fieldExamples, occurrenceExamples, ruleExamples, TABLE_EXAMPLE } from '@/frontmatter-examples';
 import { frontmatterSpan, placeAt, valuesOf } from '@/frontmatter-place';
 import { type MetadataPath, type MetadataShape, isKeyed, isMapping, itemShapes, keysOf, shapesAt, valueAt } from '@/metadata-shape';
 import type { Present } from '@/present';
@@ -154,6 +154,11 @@ function examplesFor(scope: MetadataPath, metadata: unknown, path: string, prese
     if (scope[0] === 'events') {
         return events;
     }
+    if (scope[0] === 'table') {
+        const fields = valueAt(['table', 'fields'], metadata);
+        const isTable = isMapping(valueAt(['table'], metadata));
+        return fieldExamples(isMapping(fields) ? Object.keys(fields) : []).map((example) => ({ ...example, into: isTable ? ['table', 'fields'] : null }));
+    }
     if (scope.length > 0) {
         return [];
     }
@@ -161,5 +166,6 @@ function examplesFor(scope: MetadataPath, metadata: unknown, path: string, prese
         { title: 'Tags', body: 'tags:\n\t- ${tag}', into: [] },
         ...(isTaskPath(path) ? [{ title: 'A task', body: 'task:\n\tstatus:\n\t\tkind: ${todo}', into: [] }] : []),
         ...events,
+        ...(isMapping(valueAt(['table'], metadata)) ? [] : [{ ...TABLE_EXAMPLE, into: [] }]),
     ];
 }

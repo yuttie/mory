@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computed, reactive } from 'vue';
 
 import type { ListEntry2 } from '@/api';
-import { eventChecks, frontmatterChecks, guardChecks, settingsChecks, taskChecks } from '@/health';
+import { eventChecks, frontmatterChecks, guardChecks, settingsChecks, tableChecks, taskChecks } from '@/health';
 import type { HealthCheck } from '@/health';
 
 function entry(path: string, metadata: unknown): ListEntry2 {
@@ -365,6 +365,24 @@ describe('taskChecks', () => {
         const [problem] = problemsOf(taskChecks([entry(`.tasks/${A}.md`, metadata)]))['task-model'];
         expect(problem.message).toBe('Holds urgency, start_at, importance (as a number).');
         expect(frontmatterChecks([entry(`.tasks/${A}.md`, metadata)]).flatMap((check) => check.problems)).toEqual([]);
+    });
+});
+
+describe('tableChecks', () => {
+    it('names the row and the column of each value, and how many more there are', () => {
+        const problems = Array.from({ length: 25 }, (_, row) => ({ row, column: 'kcal', message: 'no number' }));
+        const [check] = tableChecks({ tables: [
+            { note: 'food.md', problems, problem_count: 300 },
+            { note: 'broken.md', problems: [{ message: 'does not read' }], problem_count: 1 },
+        ] });
+        expect(check.problems).toHaveLength(22);
+        expect(check.problems[0]).toEqual({ severity: 'warning', message: 'Row 1, kcal: no number', path: 'food.md' });
+        expect(check.problems[20].message).toMatch(/^280 more/);
+        expect(check.problems[21]).toEqual({ severity: 'warning', message: 'does not read', path: 'broken.md' });
+    });
+
+    it('is not passed where moried did not answer', () => {
+        expect(tableChecks({ error: 'offline' })[0].problems).toMatchObject([{ severity: 'error' }]);
     });
 });
 
