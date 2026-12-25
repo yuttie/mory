@@ -342,6 +342,11 @@ fn a_column_the_file_lacks_is_added_as_it_is_first_written() {
     make(&fixture, "log/item.csv", &[update(1, &[("price", "90")])]);
     assert_eq!(text(&fixture, "log/item.csv"), "name,price\npen,\nglue,90\n");
 
+    // One each row must hold a value of is missed while the file has no column for it.
+    crate::models::commit_save(&fixture.repo, "log/purchases.csv", b"day,shop\n2026-12-20,online\n", "By hand").unwrap();
+    let view = read(&fixture.repo, "log/purchases.csv").unwrap().unwrap();
+    assert_eq!(messages(&view), ["No row has a item, as the file has no column of that name."]);
+
     // What a row has beyond the columns is no value of the new one, nor lost to it.
     crate::models::commit_save(&fixture.repo, "log/item.csv", b"name\npaper, white\nglue\n", "By hand").unwrap();
     make(&fixture, "log/item.csv", &[update(0, &[("price", "480")])]);

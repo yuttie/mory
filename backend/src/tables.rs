@@ -582,10 +582,13 @@ fn view(files: &Files, table: &Table) -> View {
             },
             _ => None,
         };
+        let is_key = table.key() == name;
         let Some(place) = *place else {
+            if (column.required || is_key) && !table.data.records.is_empty() {
+                found(None, name, format!("No row has a {}, as the file has no column of that name.", column.name));
+            }
             continue;
         };
-        let is_key = table.key() == name;
         let mut seen = BTreeSet::new();
         for (row, record) in table.data.records.iter().enumerate() {
             let text = record.get(place);
