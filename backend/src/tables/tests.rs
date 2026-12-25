@@ -196,6 +196,24 @@ fn one_of_two_rows_alike_is_changed_by_its_place_among_them() {
 }
 
 #[test]
+fn rows_like_one_added_since_are_added_beside_it() {
+    let fixture = fixture();
+    let read = version(&fixture, "log/meals.csv");
+    let (egg, milk) = (add(&[("day", "2026-12-23"), ("food", "egg")]), add(&[("day", "2026-12-23"), ("food", "milk")]));
+    make(&fixture, "log/meals.csv", &[egg.clone()]);
+    let both = [egg.clone(), milk];
+    let made = commit(&fixture.repo, "log/meals.csv", &read, &both, None).unwrap().unwrap();
+    assert!(made.commit.is_some());
+    let rows = format!("{MEALS}2026-12-23,,egg,1\n2026-12-23,,egg,1\n2026-12-23,,milk,1\n");
+    assert_eq!(text(&fixture, "log/meals.csv"), rows);
+    // Made again, all of them are there, and so are two alike.
+    for again in [&both[..], &[egg.clone(), egg.clone()]] {
+        assert_eq!(commit(&fixture.repo, "log/meals.csv", &read, again, None).unwrap().unwrap().commit, None);
+    }
+    commit(&fixture.repo, "log/meals.csv", &read, &[egg.clone(), egg.clone(), egg], None).unwrap().unwrap().commit.expect("three are more than were added");
+}
+
+#[test]
 fn a_key_renamed_is_renamed_where_it_is_named() {
     let fixture = fixture();
     let changed = make(&fixture, "log/food.csv", &[update(1, &[("name", "rice")])]);
