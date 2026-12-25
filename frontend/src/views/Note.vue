@@ -477,8 +477,9 @@ import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboar
 import { LAGGING_RETRY_MS, useFilesStore } from '@/stores/files';
 import { useConfigValue } from '@/config';
 import { useFrontmatterNote } from '@/composables/frontmatterNote';
-import type { Insertion } from '@/frontmatter-insertion';
+import { type Insertion, insertionOf } from '@/frontmatter-insertion';
 import { takesFrontmatter } from '@/frontmatter-note';
+import { frontmatterSpan } from '@/frontmatter-place';
 import { frontmatterProblems } from '@/frontmatter-problems';
 import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
 import { useAppStore } from '@/stores/app';
@@ -1132,21 +1133,45 @@ function showNoText() {
 }
 
 // Begins the note that declares a table, whose columns are worked out from the CSV file at `csv` where
-// there is one.
+// there is one. A note of that name there already keeps what it says, and is given the columns.
 async function beginTable(csv: string) {
     const read = ++latestRead;
     const path = notePath.value;
     if (csv !== '') {
         isLoading.value = true;
-        await tables.load(csv);
+        // The listing too, which says whether there is such a note.
+        await Promise.all([tables.load(csv), files.list().catch(() => undefined)]);
         if (read !== latestRead) {
             return;
         }
     }
+    const suggestion = csv === '' ? undefined : tables.of(csv).table?.suggestion;
+    if (files.entries.some((entry) => entry.path === path)) {
+        await addToNote(path, suggestion);
+        return;
+    }
     const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '');
-    showText((csv === '' ? undefined : tables.of(csv).table?.suggestion) ?? newTableNote(name), path);
+    showText(suggestion ?? newTableNote(name), path);
     isLoading.value = false;
     editableViewer.value?.focus();
+}
+
+// Reads a note and puts the frontmatter of `suggestion` in it, left to be saved over the version read.
+async function addToNote(path: string, suggestion: string | undefined) {
+    const loading = load(path);
+    const read = latestRead;
+    await loading;
+    const span = suggestion === undefined ? null : frontmatterSpan(suggestion);
+    if (read !== latestRead || notFound.value || suggestion === undefined || span === null) {
+        return;
+    }
+    const insertion = insertionOf(text.value, [], suggestion.slice(span.from, span.to).trimEnd());
+    if ('refusal' in insertion) {
+        error.value = true;
+        errorText.value = `The note could not be given the columns: ${insertion.refusal}`;
+        return;
+    }
+    text.value = text.value.slice(0, insertion.at) + insertion.insert + text.value.slice(insertion.at);
 }
 
 async function loadTemplate(path: string) {
