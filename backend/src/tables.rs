@@ -821,6 +821,10 @@ pub(crate) fn commit(
         }
     }
     for (path, content) in &notes {
+        // As every write looks: staging it would take away a file named as the directory it goes in.
+        if let Some(taken) = models::path_taken(&index, path.as_bytes()) {
+            return Err(models::conflict(path.as_bytes(), &taken).into());
+        }
         let content = crate::creation::held(path, content.as_bytes(), None)?;
         let blob = repo.blob(&content).context("failed to write the blob")?;
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
