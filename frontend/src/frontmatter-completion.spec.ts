@@ -10,6 +10,7 @@ const context: FrontmatterContext = {
     path: 'notes/a.md',
     tags: ['work', 'a: b', '2026', '日記'],
     categories: new Map([['meeting', { name: '[MTG] {{name}}' }], ['meeting/1on1', {}]]),
+    tables: ['food.csv', 'notes/set.csv'],
 };
 const task = { ...context, path: '.tasks/00000001-0000-4000-8000-000000000000.md' };
 
@@ -69,14 +70,14 @@ describe('completionsAt, where', () => {
 
     it('waits for a first letter before listing keys, unless asked', () => {
         expect(labels('---\n|\n---\n')).toEqual([]);
-        expect(labels('---\n|\n---\n', true)).toEqual(['tags', 'events']);
-        expect(labels('---\ne|\n---\n')).toEqual(['tags', 'events']);
+        expect(labels('---\n|\n---\n', true)).toEqual(['tags', 'events', 'table']);
+        expect(labels('---\ne|\n---\n')).toEqual(['tags', 'events', 'table']);
     });
 });
 
 describe('completionsAt, keys', () => {
     it('leaves out those already there, and the ones mory writes itself', () => {
-        expect(labels('---\ntags: [a]\n|\n---\n', true)).toEqual(['events']);
+        expect(labels('---\ntags: [a]\n|\n---\n', true)).toEqual(['events', 'table']);
     });
 
     it('sees the key on the line below, which a key without its colon runs on into', () => {
@@ -87,7 +88,7 @@ describe('completionsAt, keys', () => {
     });
 
     it('offers a task only to a note in the task tree', () => {
-        expect(labels('---\n|\n---\n', true, task)).toEqual(['tags', 'events', 'task']);
+        expect(labels('---\n|\n---\n', true, task)).toEqual(['tags', 'events', 'task', 'table']);
     });
 
     it('offers no older spelling, and puts last a key that needs another first', () => {
@@ -145,7 +146,7 @@ describe('completionsAt, keys', () => {
     });
 
     it('writes no second colon', () => {
-        expect(complete('---\nev|ents:\n---\n')).toMatchObject({ options: [{ label: 'tags', insert: 'tags', goesOn: false }, { label: 'events', insert: 'events' }] });
+        expect(complete('---\nev|ents:\n---\n')).toMatchObject({ options: [{ label: 'tags', insert: 'tags', goesOn: false }, { label: 'events', insert: 'events' }, { label: 'table', insert: 'table' }] });
     });
 
     it('offers whole events where one is to be named, when asked', () => {
@@ -371,5 +372,35 @@ describe('completionsAt, together', () => {
         };
         follow(text, written.indexOf('|'), 0, '');
         expect(complain).toEqual([]);
+    });
+});
+
+describe('completionsAt, a table', () => {
+    const table = (lines: string) => `---\ntable:\n  fields:\n    name: text\n${lines}---\n`;
+
+    it('offers the types a column may have by its name alone', () => {
+        const offered = labels(table('    day: |\n'));
+        expect(offered).toEqual(expect.arrayContaining(['text', 'number', 'date', 'note']));
+        expect(offered).not.toContain('relation');
+    });
+
+    it('offers every type in a mapping, and the keys that go with the one there', () => {
+        expect(labels(table('    food: { type: | }\n'))).toEqual(expect.arrayContaining(['text', 'choice', 'relation']));
+        expect(labels(table('    food: { type: relation, | }\n'), true)).toEqual(['to', 'required', 'default']);
+        expect(labels(table('    kcal: { type: number, | }\n'), true)).toEqual(['required', 'default', 'unit', 'step']);
+    });
+
+    it('offers the tables there are, as a link in the note names them', () => {
+        expect(labels(table('    food: { type: relation, to: | }\n')).slice(0, 2)).toEqual(['/food.csv', 'set.csv']);
+    });
+
+    it('offers the columns for the key, and the options for a default', () => {
+        expect(labels(table('  key: |\n'))).toEqual(['name']);
+        expect(labels(table('    slot: { type: choice, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
+    });
+
+    it('offers whole columns where one is to be named, when asked', () => {
+        expect(labels(table('    |\n'))).toEqual([]);
+        expect(labels(table('    |\n'), true)).toContain('A row of another table');
     });
 });

@@ -432,6 +432,283 @@
             },
             "required": ["status"],
             "additionalProperties": false
+        },
+        "table-file": {
+            "description": "The .csv file whose rows it names: from the repository's root after a leading slash, from the note's own directory otherwise. The note of that file says by `key` which column names a row.",
+            "type": "string",
+            "pattern": "^(?!.*//).*[^/]\\.csv$",
+            "examples": ["food.csv", "/log/food.csv"]
+        },
+        "table-options": {
+            "description": "The values it may hold.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": ["string", "number", "boolean"], "pattern": "^\\S(.*\\S)?$" }
+        },
+        "table-default-choice": {
+            "description": "What a new row holds unless it says otherwise: one of the options.",
+            "type": ["string", "number", "boolean"],
+            "pattern": "^(?!=)"
+        },
+        "table-text": {
+            "description": "Any text.",
+            "type": "object",
+            "properties": {
+                "type": { "description": "Any text.", "const": "text" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": ["string", "number", "boolean"],
+                    "pattern": "^(?!=)",
+                    "examples": ["none"]
+                },
+                "multiline": { "description": "Whether it may hold several lines.", "type": "boolean" }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-integer": {
+            "description": "A whole number.",
+            "type": "object",
+            "properties": {
+                "type": { "description": "A whole number.", "const": "integer" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": ["integer", "string"],
+                    "pattern": "^-?[0-9]{1,15}$",
+                    "examples": [1, 10]
+                },
+                "unit": {
+                    "description": "What it counts, shown beside it: kg, kcal, min.",
+                    "type": "string",
+                    "examples": ["kg", "min"]
+                },
+                "step": {
+                    "description": "What the arrows of its field add and take away.",
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "examples": [1, 2.5]
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-number": {
+            "description": "A number, with decimals or without.",
+            "type": "object",
+            "properties": {
+                "type": { "description": "A number, with decimals or without.", "const": "number" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": ["number", "string"],
+                    "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                    "examples": [1, 2.5]
+                },
+                "unit": {
+                    "description": "What it counts, shown beside it: kg, kcal, min.",
+                    "type": "string",
+                    "examples": ["kg", "min"]
+                },
+                "step": {
+                    "description": "What the arrows of its field add and take away.",
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "examples": [1, 2.5]
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-date": {
+            "description": "A date.",
+            "type": "object",
+            "properties": {
+                "type": { "description": "A date.", "const": "date" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise: =today is the day it is added.",
+                    "type": "string",
+                    "pattern": "^(=today|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
+                    "examples": ["=today", "2026-12-24"]
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-datetime": {
+            "description": "A date and time, with its offset.",
+            "type": "object",
+            "properties": {
+                "type": { "description": "A date and time, with its offset.", "const": "datetime" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise: =now is the moment it is added.",
+                    "type": "string",
+                    "pattern": "^(=now|[0-9]{4}-[0-9]{2}-[0-9]{2}[ T].+)$",
+                    "examples": ["=now", "2026-12-24 10:00:00+09:00"]
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-checkbox": {
+            "description": "Yes or no, kept as true or false.",
+            "type": "object",
+            "properties": {
+                "type": { "description": "Yes or no, kept as true or false.", "const": "checkbox" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": "boolean"
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-choice": {
+            "description": "One of the options.",
+            "type": "object",
+            "properties": {
+                "type": { "description": "One of the options.", "const": "choice" },
+                "options": { "description": "The values it may hold.", "$ref": "#/definitions/table-options" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise: one of the options.",
+                    "$ref": "#/definitions/table-default-choice"
+                }
+            },
+            "required": ["type", "options"],
+            "additionalProperties": false
+        },
+        "table-choices": {
+            "description": "Any of the options, or any texts at all without them. The file parts them with \";\".",
+            "type": "object",
+            "properties": {
+                "type": {
+                    "description": "Any of the options, or any texts at all without them. The file parts them with \";\".",
+                    "const": "choices"
+                },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": ["string", "number", "boolean"],
+                    "pattern": "^(?!=)",
+                    "examples": ["a;b"]
+                },
+                "options": {
+                    "description": "The values it may hold. None may hold a \";\".",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": ["string", "number", "boolean"],
+                        "pattern": "^[^\\s;]([^;]*[^\\s;])?$"
+                    }
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-relation": {
+            "description": "A row of another table, by the key of that table.",
+            "type": "object",
+            "properties": {
+                "type": {
+                    "description": "A row of another table, by the key of that table.",
+                    "const": "relation"
+                },
+                "to": { "description": "The .csv file of the table whose rows it names.", "$ref": "#/definitions/table-file" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": ["string", "number"],
+                    "pattern": "^(?!=)",
+                    "examples": ["egg"]
+                }
+            },
+            "required": ["type", "to"],
+            "additionalProperties": false
+        },
+        "table-url": {
+            "description": "An http or https address.",
+            "type": "object",
+            "properties": {
+                "type": { "description": "An http or https address.", "const": "url" },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": "string",
+                    "pattern": "^https?://.+$",
+                    "examples": ["https://example.com/"]
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-note": {
+            "description": "A note of the repository, by its path as a link would name it. The web app makes one for a row at a click.",
+            "type": "object",
+            "properties": {
+                "type": {
+                    "description": "A note of the repository, by its path as a link would name it. The web app makes one for a row at a click.",
+                    "const": "note"
+                },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": "string",
+                    "pattern": "^(?!=).+$",
+                    "examples": ["/ideas.md"]
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
+        "table-field": {
+            "description": "What a column holds: a type alone, a list of the values it is one of, or a mapping with a type.",
+            "oneOf": [
+                {
+                    "type": "string",
+                    "enum": ["text", "integer", "number", "date", "datetime", "checkbox", "choices", "url", "note"]
+                },
+                { "$ref": "#/definitions/table-options" },
+                { "$ref": "#/definitions/table-text" },
+                { "$ref": "#/definitions/table-integer" },
+                { "$ref": "#/definitions/table-number" },
+                { "$ref": "#/definitions/table-date" },
+                { "$ref": "#/definitions/table-datetime" },
+                { "$ref": "#/definitions/table-checkbox" },
+                { "$ref": "#/definitions/table-choice" },
+                { "$ref": "#/definitions/table-choices" },
+                { "$ref": "#/definitions/table-relation" },
+                { "$ref": "#/definitions/table-url" },
+                { "$ref": "#/definitions/table-note" }
+            ]
+        },
+        "table": {
+            "description": "What the columns of the CSV file beside the note, of the same name, hold.",
+            "type": "object",
+            "properties": {
+                "fields": {
+                    "description": "The columns, each under its name, in the order they are shown.",
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": { "$ref": "#/definitions/table-field" }
+                },
+                "key": {
+                    "description": "The column whose value names a row, for other tables to name it by: each row has one, and no two the same.",
+                    "$ref": "#/definitions/table-key"
+                }
+            },
+            "required": ["fields"],
+            "additionalProperties": false
+        },
+        "table-key": {
+            "description": "The column whose value names a row, for other tables to name it by: each row has one, and no two the same.",
+            "type": ["string", "number", "boolean"]
         }
     },
     "type": "object",
@@ -468,6 +745,10 @@
                 { "type": "null" },
                 { "$ref": "#/definitions/task" }
             ]
+        },
+        "table": {
+            "description": "What the columns of the CSV file beside the note, of the same name, hold: the note is then a table.",
+            "$ref": "#/definitions/table"
         }
     }
 }

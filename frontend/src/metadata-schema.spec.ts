@@ -1,5 +1,6 @@
 // The schema is compiled at runtime by `metadata-problems.ts`, for the health page, the note view and
-// its editor, with an Ajv that is draft-07 with strict mode on, as a bare `new Ajv()` is. Strict mode
+// its editor, with an Ajv that is draft-07 with strict mode on, but for a value of either of two types, as a
+// choice may be text or a number. Strict mode
 // *throws at compile time* on an unknown keyword, so a keyword from a later draft would break all
 // three wholesale rather than just misjudge one note. Compiling it here is the guard against that.
 
@@ -17,7 +18,7 @@ import { isWrittenTaskDate, leadTimeDays } from '@/urgency';
 
 import grammar from '../../fixtures/calendar/alarm-grammar.json';
 
-const ajv = new Ajv();
+const ajv = new Ajv({ allowUnionTypes: true });
 const validate = ajv.compile(metadataSchema);
 
 const ok = (metadata: unknown) => validate(metadata) === true;
@@ -51,7 +52,7 @@ describe('metadata schema, as the editor reads it', () => {
         for (const [at, schema] of schemasIn(metadataSchema)) {
             const { examples, ...rest } = schema;
             if (Array.isArray(examples)) {
-                const takes = new Ajv().compile({ ...rest, definitions: metadataSchema.definitions });
+                const takes = new Ajv({ allowUnionTypes: true }).compile({ ...rest, definitions: metadataSchema.definitions });
                 expect(examples.filter((example) => !takes(example)), at).toEqual([]);
             }
         }

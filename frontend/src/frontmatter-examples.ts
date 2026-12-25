@@ -120,6 +120,33 @@ export function occurrencesOf(event: unknown, from: string, to: string, zone: st
     return generated.map(written).filter((occurrence) => !excluded.has(taskInstant(occurrence, zone)));
 }
 
+/// The kinds of column a table has, each whole, under a name no field in `taken` has.
+export function fieldExamples(taken: readonly string[] = []): FrontmatterExample[] {
+    const field = (title: string, name: string, written: string) => {
+        let free = name;
+        for (let n = 2; taken.includes(free); n++) {
+            free = `${name} ${n}`;
+        }
+        return { title, body: `\${${free}}: ${written}` };
+    };
+    return [
+        field('Text', 'Memo', '{ type: text, multiline: true }'),
+        field('A number with a unit', 'Weight', '{ type: number, unit: ${kg}, step: ${2.5} }'),
+        field('The day it is added', 'Date', '{ type: date, required: true, default: =today }'),
+        field('One of a few values', 'Slot', '[${morning, noon, evening}]'),
+        field('Any of a few values', 'Tags', '{ type: choices, options: [${home, work}] }'),
+        field('A row of another table', 'Food', '{ type: relation, to: ${food.csv} }'),
+        field('Yes or no', 'Done', 'checkbox'),
+        field('A note of its own', 'Note', 'note'),
+    ];
+}
+
+/// A table whole, as the `table` key of a note.
+export const TABLE_EXAMPLE: FrontmatterExample = {
+    title: 'A table',
+    body: 'table:\n\tfields:\n\t\tDate: { type: date, required: true, default: =today }\n\t\tName: text\n\t\tAmount: { type: number, unit: ${kg} }',
+};
+
 /// What may be said of an event once it is there: when it rings and, of one that repeats, that its
 /// next occurrence is off, or is called something else.
 export function occurrenceExamples(event: unknown, { today, zone }: Present): FrontmatterExample[] {

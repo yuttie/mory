@@ -31,11 +31,14 @@ export function useFrontmatterNote(path: () => string): ComputedRef<FrontmatterN
         return [...uses].sort(([, a], [, b]) => b - a).map(([tag]) => tag);
     });
 
+    const tables = computed(() => files.entries.map((entry) => entry.path).filter((file) => file.endsWith('.csv')).sort());
+
     return computed(() => ({
         path: path(),
         zone: zones.zone,
         tags: tags.value,
         categories: calendars.categoryMap,
         alarmDefaults: calendars.alarmDefaults,
+        tables: tables.value,
     }));
 }

@@ -7,7 +7,7 @@ import YAML from 'yaml';
 
 import { describeAlarmText } from '@/alarms';
 import { MORIED_SCALARS } from '@/frontmatter';
-import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrencesOf, ruleExamples } from '@/frontmatter-examples';
+import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, fieldExamples, occurrencesOf, ruleExamples } from '@/frontmatter-examples';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterPlace, frontmatterSpan, placeAt } from '@/frontmatter-place';
 import { type MetadataKey, type MetadataShape, isKeyed, isMapping, keysOf, shapesAt, valueAt } from '@/metadata-shape';
@@ -18,7 +18,7 @@ import TIME_ZONES from '@/time-zones.json';
 import { taskInstant, withOffset } from '@/urgency';
 
 /// What of the note and the repository the offers draw on.
-export type FrontmatterContext = Pick<FrontmatterNote, 'path' | 'tags' | 'categories'>;
+export type FrontmatterContext = Pick<FrontmatterNote, 'path' | 'tags' | 'categories' | 'tables'>;
 
 export interface FrontmatterOption {
     label: string;
@@ -96,9 +96,11 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
     const isWritable = !place.flow && !place.hasColon && place.quote === null;
     // A mapping under names the note gives: nothing to complete, but its reader may want a start.
     if (shapes.length > 0 && !shapes.some(isKeyed)) {
-        return asked && place.path.length === 1 && place.path[0] === 'events' && isWritable
-            ? eventExamples(present, eventNames(place.metadata)).map((example) => exampleOption(example.title, example, place))
-            : [];
+        const examples = !asked || !isWritable ? []
+            : place.path.join('/') === 'events' ? eventExamples(present, eventNames(place.metadata))
+                : place.path.join('/') === 'table/fields' ? fieldExamples(isMapping(value) ? Object.keys(value) : [])
+                    : [];
+        return examples.map((example) => exampleOption(example.title, example, place));
     }
     const keys = keysOf(shapes, value)
         .filter(({ key }) => !isMapping(value) || !Object.hasOwn(value, key))
@@ -189,6 +191,17 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
     if (kinds.includes('event-category')) {
         return [...context.categories ?? []].map(([value, { name, color }]) => ({ value, detail: name ?? color }));
     }
+    if (kinds.includes('table-file')) {
+        return tableFilesFor(context);
+    }
+    if (kinds.includes('table-key')) {
+        const fields = valueAt(['table', 'fields'], place.metadata);
+        return isMapping(fields) ? Object.keys(fields).map((value) => ({ value })) : [];
+    }
+    if (kinds.includes('table-default-choice')) {
+        const options = valueAt([...place.path.slice(0, -1), 'options'], place.metadata);
+        return Array.isArray(options) ? options.map((value) => ({ value })) : [];
+    }
     if (kinds.includes('event-weekday')) {
         return weekdaysAt(place);
     }
@@ -204,6 +217,13 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
     }
     const units = schema.pattern === undefined ? [] : ['d', 'w', 'h', 'm'].filter((unit) => new RegExp(schema.pattern!).test(`1${unit}`));
     return [...withUnits(typed, /^\d+$/, units), ...examples].map((value) => ({ value, info: description }));
+}
+
+// The tables a relation may name, each as a link in the note would: by its path from the note's own
+// directory where it is under it, and from the repository's root otherwise.
+function tableFilesFor({ path, tables }: FrontmatterContext): Value[] {
+    const directory = path.slice(0, path.lastIndexOf('/') + 1);
+    return tables.map((file) => ({ value: file.startsWith(directory) ? file.slice(directory.length) : `/${file}` }));
 }
 
 // An amount typed without its unit, in each unit it may be in.

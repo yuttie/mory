@@ -273,7 +273,7 @@ describe('writesOf', () => {
         ]);
         // Each value as moried takes it, and the note it would write as the schema does: one it
         // refused would refuse the whole outline.
-        const validate = new Ajv().compile(metadataSchema);
+        const validate = new Ajv({ allowUnionTypes: true }).compile(metadataSchema);
         for (const { title, task } of writes) {
             const { status, tags, importance, lead_time, estimate, available_from, due_by, deadline } = task as Required<TaskChange>;
             for (const date of [available_from, due_by, deadline, (status as { completed_at?: string }).completed_at]) {
