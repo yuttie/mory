@@ -75,6 +75,17 @@ impl Record {
             self.values.push(String::new());
         }
     }
+
+    /// Put an empty cell before the one at `column`.
+    fn insert(&mut self, column: usize) {
+        let start = self.spans[column].start;
+        self.raw.insert(start, ',');
+        for later in &mut self.spans[column..] {
+            *later = later.start + 1..later.end + 1;
+        }
+        self.spans.insert(column, start..start);
+        self.values.insert(column, String::new());
+    }
 }
 
 /// A cell as it is written: quoted where a reader would otherwise take it for something else.
@@ -217,12 +228,16 @@ impl Csv {
         self.header.values.iter().position(|value| value == name)
     }
 
-    /// Add a column after the others, empty in every record, and give its place.
+    /// Add a column after the others, empty in every record, and give its place. The cells a record
+    /// has beyond the header stay beyond it, or they would become the new column's.
     pub fn add_column(&mut self, name: &str) -> usize {
         let column = self.header.values.len();
         self.header.pad(column + 1);
         self.header.set(column, name);
         for record in &mut self.records {
+            if record.values.len() > column {
+                record.insert(column);
+            }
             record.pad(column + 1);
         }
         column
@@ -298,6 +313,14 @@ mod tests {
         let mut csv = Csv::parse("a,b\n1\n2,3\n").unwrap();
         assert_eq!(csv.add_column("c"), 2);
         assert_eq!(csv.render(), "a,b,c\n1,,\n2,3,\n");
+        // Text with a comma no quotes were put round, as a file written by hand has it.
+        let mut long = Csv::parse("a,b\n1,x, y,\"z\"\n2,3\n").unwrap();
+        let place = long.add_column("c");
+        long.records[1].set(place, "4");
+        assert_eq!(long.render(), "a,b,c\n1,x,, y,\"z\"\n2,3,4\n");
+        long.records[0].set(place, "5");
+        assert_eq!(long.render(), "a,b,c\n1,x,5, y,\"z\"\n2,3,4\n");
+        assert_eq!(Csv::parse(&long.render()).unwrap(), long);
     }
 
     #[test]

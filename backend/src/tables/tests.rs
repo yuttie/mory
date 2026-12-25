@@ -230,6 +230,13 @@ fn a_column_the_file_lacks_is_added_as_it_is_first_written() {
     crate::models::commit_save(&fixture.repo, "log/item.csv", b"name\npen\nglue\n", "By hand").unwrap();
     make(&fixture, "log/item.csv", &[update(1, &[("price", "90")])]);
     assert_eq!(text(&fixture, "log/item.csv"), "name,price\npen,\nglue,90\n");
+
+    // What a row has beyond the columns is no value of the new one, nor lost to it.
+    crate::models::commit_save(&fixture.repo, "log/item.csv", b"name\npaper, white\nglue\n", "By hand").unwrap();
+    make(&fixture, "log/item.csv", &[update(0, &[("price", "480")])]);
+    assert_eq!(text(&fixture, "log/item.csv"), "name,price\npaper,480, white\nglue,\n");
+    let view = read(&fixture.repo, "log/item.csv").unwrap().unwrap();
+    assert!(messages(&view).contains(&"The row has 3 cells for 2 columns.".to_owned()), "{:?}", messages(&view));
 }
 
 #[test]
