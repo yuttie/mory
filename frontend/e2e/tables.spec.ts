@@ -136,6 +136,24 @@ test('keeps a number the browser cannot read from being recorded as none', async
     await expect(rows(page).first()).toHaveText(/egg1\.5$/);
 });
 
+test('takes a datetime typed a digit at a time', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'run.md': '---\ntable:\n    fields:\n        at: datetime\n---\n\n# Runs\n',
+        'run.csv': 'at\n2026-12-20 09:15:30+09:00\n',
+    });
+    await page.goto('/note/run.md');
+    await rows(page).first().click();
+    const form = dialog(page, 'Change a row of Runs');
+    await expect(form.getByLabel('at')).toHaveValue(/^\d{4}-/);
+    // In the month, the first of its parts here.
+    await form.getByLabel('at').click({ position: { x: 24, y: 28 } });
+    await page.keyboard.type('03042025', { delay: 20 });
+    await expect(form.getByLabel('at')).toHaveValue(/^2025-03-04T/);
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+    expect(repository.tableChanges[0].changes).toMatchObject([{ kind: 'update', values: { at: expect.stringMatching(/^2025-03-04 \d\d:15:30[+-]\d\d:\d\d$/) } }]);
+});
+
 test('adds the row a relation names on the way', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/note/log/meals.md');
