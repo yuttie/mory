@@ -109,6 +109,34 @@ test('adds rows one after another without waiting for moried', async ({ context,
     expect(repository.tableChanges.map(({ changes }) => changes.map((change) => change.kind))).toEqual([['add'], ['add']]);
 });
 
+test('begins each row after another with the time it is by then, unless one was typed', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n---\n\n# Runs\n',
+    });
+    await page.clock.install({ time: new Date('2026-12-20T00:00:00Z') });
+    await page.goto('/note/run.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = dialog(page, 'Add to Runs');
+    const next = form.getByRole('button', { name: 'Add and next' });
+    for (const lap of ['1', '2']) {
+        await form.getByLabel('lap').fill(lap);
+        await page.clock.fastForward('10:00');
+        await next.click();
+        await expect(form.getByText(`${lap} added`)).toBeVisible();
+    }
+    await form.getByLabel('at').fill('2026-12-19T08:00:05');
+    await next.click();
+    await expect(form.getByText('3 added')).toBeVisible();
+    await page.clock.fastForward('10:00');
+    await next.click();
+    await expect(form.getByText('4 added')).toBeVisible();
+    await expect.poll(() => repository.tableChanges.length).toBe(4);
+    const times = repository.tableChanges.map(({ changes: [change] }) => Date.parse((change as { values: Record<string, string> }).values.at.replace(' ', 'T')));
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(600_000);
+    expect(times[2]).toBeLessThan(times[0]);
+    expect(times[3]).toBe(times[2]);
+});
+
 test('says why a row was not added, though the dialog is closed', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.route(`${API_URL}v2/table-changes`, (route) => route.fulfill({ status: 409, body: 'There is no such day.', contentType: 'text/plain' }));

@@ -290,6 +290,8 @@ const typedTimes: Record<string, { text: string; value: string }> = {};
 // read of the table meanwhile.
 const made = ref<Table | null>(null);
 const before = ref<RowValues>({});
+// The defaults the new row began with.
+let given: RowValues = {};
 const busy = ref(false);
 const failure = ref<string | null>(null);
 const confirming = ref(false);
@@ -324,7 +326,8 @@ function begin(): void {
     for (const name of Object.keys(unpicked)) {
         delete unpicked[name];
     }
-    fill(props.row === null ? { ...defaults(), ...props.initial } : rowOf(table, props.row));
+    given = defaults();
+    fill(props.row === null ? { ...given, ...props.initial } : rowOf(table, props.row));
     // The rows a relation names, which may never have been read, or have changed since.
     for (const to of new Set(columns.value.map((column) => column.to))) {
         if (to !== undefined && to !== props.csv) {
@@ -532,7 +535,14 @@ async function save(goOn: boolean): Promise<void> {
     }
     added.value += 1;
     // What was typed stays for the next, which is mostly the same but for a value or two, as the
-    // next set of an exercise is.
+    // next set of an exercise is. The time it was recorded at is not, unless it was typed.
+    const now = defaults();
+    for (const column of columns.value) {
+        if (column.default?.startsWith('=') && values[column.name] === given[column.name]) {
+            values[column.name] = now[column.name];
+        }
+    }
+    given = now;
     before.value = { ...values };
     form.value!.$el.querySelectorAll<HTMLInputElement>('input:not([type="checkbox"], [type="date"], [type="datetime-local"]), textarea')[0]?.focus();
 }
