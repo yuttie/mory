@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import { API_URL, mockBackend } from './backend';
+import { API_URL, mockBackend, type Repository } from './backend';
 
 const PURCHASES = `---
 table:
@@ -420,7 +420,7 @@ for (const { note, holds, said } of [
         const repository = await mockBackend(context, { ...NOTES, 'plain.md': note });
         await page.route(`${API_URL}v2/tables/plain.csv`, (route) => route.fulfill({
             json: {
-                note: null, csv: 'plain.csv', title: null, version: 'v', key: null, rows: [['1']], problems: [], problem_count: 0,
+                note: null, csv: 'plain.csv', title: null, version: 'v', key: null, rows: [['1']], problems: [], problem_count: 0, views: [], actions: [], row_actions: [],
                 columns: [{ name: 'a', type: 'text', required: false, declared: false }],
                 suggestion: '---\ntable:\n    fields:\n        a: integer\n---\n\n# plain\n',
             },
@@ -439,3 +439,122 @@ for (const { note, holds, said } of [
         await expect.poll(() => repository.writes).toMatchObject([{ path: 'plain.md', content: holds }]);
     });
 }
+
+const LOADS = `---
+table:
+    fields:
+        day: date
+        depot: [south, east]
+        trip: integer
+        weight: { type: number, unit: kg }
+        boxes: integer
+        gross: { formula: =weight * boxes, unit: kg }
+    views:
+        Daily: { group: day, sum: gross, sort: day, descending: true }
+        Southern: { where: { depot: south }, columns: [day, weight] }
+        Lately: { where: { day: last 2d } }
+    actions:
+        South: { set: { day: =today, depot: south, trip: 1 }, edit: [weight, boxes] }
+    row_actions:
+        Next trip: { set: { trip: =trip + 1 }, edit: [boxes] }
+        Same today: { set: { day: =today } }
+---
+
+# Loads
+`;
+const SHIPPING = {
+    'loads.md': LOADS,
+    'loads.csv': 'day,depot,trip,weight,boxes\n2026-12-20,south,1,40,10\n2026-12-21,east,1,30,10\n2026-12-21,east,2,30,8\n2026-12-22,south,1,42.5,10\n',
+};
+const lastAdded = (repository: Repository) => (repository.tableChanges.at(-1)?.changes[0] as { values?: Record<string, string> } | undefined)?.values;
+const headings = (page: Page) => page.locator('.table-view tbody tr.group');
+const view = (page: Page, name: string) => page.locator('.table-view .v-chip', { hasText: name });
+
+test('lists a table as its first view does, in groups with their sums, which fold', async ({ context, page }) => {
+    await page.clock.setFixedTime('2026-12-22T12:00:00+09:00');
+    await mockBackend(context, SHIPPING);
+    await page.goto('/note/loads.md');
+    await expect(headings(page)).toHaveText([/2026-12-22 \(1\).*425 kg/, /2026-12-21 \(2\).*540 kg/, /2026-12-20 \(1\).*400 kg/]);
+    await expect(page.locator('thead tr.total')).toHaveText(/Total.*1365 kg/);
+    await expect(rows(page)).toHaveCount(4);
+
+    await headings(page).nth(1).getByRole('button').click();
+    await expect(rows(page)).toHaveCount(2);
+    await page.getByRole('button', { name: 'Fold all' }).click();
+    await expect(rows(page)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Unfold all' }).click();
+    await expect(rows(page)).toHaveCount(4);
+
+    // Narrowed, the sums are of what is left.
+    await page.getByRole('textbox', { name: 'Narrow the rows' }).fill('east 8');
+    await expect(headings(page)).toHaveText([/2026-12-21 \(1\).*240 kg/]);
+    await page.getByRole('textbox', { name: 'Narrow the rows' }).fill('');
+
+    await view(page, 'Southern').click();
+    await expect(page.locator('.table-view thead th')).toHaveText(['day', 'weight']);
+    await expect(rows(page)).toHaveText([/2026-12-22.*42.5 kg/, /2026-12-20.*40 kg/]);
+    await expect(headings(page)).toHaveCount(0);
+    await view(page, 'Lately').click();
+    await expect(rows(page)).toHaveText([/2026-12-22/, /2026-12-21/, /2026-12-21/]);
+    await view(page, 'All rows').click();
+    await expect(rows(page)).toHaveCount(4);
+});
+
+test('begins a row with what an action gives it, and asks only for the rest', async ({ context, page }) => {
+    await page.clock.setFixedTime('2026-12-26T12:00:00+09:00');
+    const repository = await mockBackend(context, SHIPPING);
+    await page.goto('/note/loads.md');
+    await page.getByRole('button', { name: 'South', exact: true }).click();
+    const added = dialog(page, 'Add to Loads');
+    await expect(added.getByLabel('weight')).toBeFocused();
+    await expect(added.getByLabel('day')).toHaveCount(0);
+    await added.getByLabel('weight').fill('45');
+    await added.getByLabel('boxes').fill('8');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(() => lastAdded(repository)).toEqual({ day: '2026-12-26', depot: 'south', trip: '1', weight: '45', boxes: '8' });
+
+    // The next of the row before, whose number is worked out from it.
+    await rows(page).filter({ hasText: '42.5 kg' }).getByRole('button', { name: 'Actions of the row' }).click();
+    await page.locator('.v-menu .v-list-item', { hasText: 'Next trip' }).click();
+    await expect(added.getByLabel('boxes')).toHaveValue('10');
+    await expect(added.getByLabel('trip')).toHaveCount(0);
+    await expect(added.getByRole('button', { name: 'Add and next' })).toHaveCount(0);
+    await added.getByRole('button', { name: 'Show all fields' }).click();
+    await expect(added.getByLabel('trip')).toHaveValue('2');
+    // What is worked out is no field to fill in.
+    await expect(added.getByLabel('gross')).toHaveCount(0);
+    await added.getByLabel('boxes').fill('6');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(() => lastAdded(repository)).toEqual({ day: '2026-12-22', depot: 'south', trip: '2', weight: '42.5', boxes: '6' });
+});
+
+test('adds a row to another table from one that is to be named there, and says so', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        ...NOTES,
+        'log/item.md': ITEMS.replace('---\n\n# Items', '    row_actions:\n        Buy: { into: purchases.csv, set: { item: =name, shop: online }, edit: [amount] }\n---\n\n# Items'),
+    });
+    await page.goto('/note/log/item.md');
+    await rows(page).filter({ hasText: 'paper' }).getByRole('button', { name: 'Buy' }).click();
+    const added = dialog(page, 'Add to Purchases');
+    await added.getByLabel('amount').fill('3');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(() => lastAdded(repository)).toEqual({ day: '', shop: 'online', item: 'paper', amount: '3' });
+    await page.locator('.v-snackbar', { hasText: 'Added to Purchases' }).getByRole('button', { name: 'Open' }).click();
+    await expect(page).toHaveURL('/note/log/purchases.md');
+});
+
+test('shows a field an action passes over where what it holds is not taken', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'a.md': '---\ntable:\n    fields:\n        n: { type: number, required: true }\n        m: number\n    actions:\n        Go: { edit: [m] }\n---\n\n# A\n',
+        'a.csv': 'n,m\n1,2\n',
+    });
+    await page.goto('/note/a.md');
+    await page.getByRole('button', { name: 'Go', exact: true }).click();
+    const added = dialog(page, 'Add to A');
+    await added.getByLabel('m', { exact: true }).fill('5');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(added.getByText('Required')).toBeVisible();
+    await added.getByLabel('n *').fill('7');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(() => lastAdded(repository)).toEqual({ n: '7', m: '5' });
+});

@@ -1,6 +1,6 @@
-<!-- The rows of a table: the last recorded first, narrowed by what is typed and put in the order of a
-     column pressed. Only the rows in sight are drawn, so a table of thousands is as quick as one of
-     ten. -->
+<!-- The rows of a table: as the view chosen says, or the last recorded first, narrowed by what is typed
+     and put in the order of a column pressed. Only the rows in sight are drawn, so a table of thousands
+     is as quick as one of ten. -->
 <template>
     <section
         class="table-view"
@@ -15,6 +15,15 @@
                 v-on:click="edit(null)"
             >
                 Add
+            </v-btn>
+            <v-btn
+                v-for="action of held.table?.actions ?? []"
+                v-bind:key="action.name"
+                variant="tonal"
+                v-bind:prepend-icon="mdiPlus"
+                v-on:click="take(action, null)"
+            >
+                {{ action.name }}
             </v-btn>
             <v-text-field
                 v-model="query"
@@ -32,6 +41,37 @@
                 class="text-caption text-medium-emphasis"
                 role="status"
             >{{ countText }}</span>
+        </div>
+        <div
+            v-if="held.table !== null && held.table.views.length > 0"
+            class="views"
+        >
+            <v-chip-group
+                v-model="viewName"
+                mandatory
+                aria-label="Views"
+            >
+                <v-chip
+                    v-for="name of [...held.table.views.map((one) => one.name), ALL_ROWS]"
+                    v-bind:key="name"
+                    v-bind:value="name"
+                    v-bind:aria-pressed="name === viewName"
+                    v-bind:color="name === viewName ? 'primary' : undefined"
+                    v-bind:variant="name === viewName ? 'flat' : 'outlined'"
+                    size="small"
+                >
+                    {{ name === ALL_ROWS ? 'All rows' : name }}
+                </v-chip>
+            </v-chip-group>
+            <v-btn
+                v-if="groups.length > 1"
+                variant="text"
+                size="small"
+                v-bind:prepend-icon="isAllFolded ? mdiUnfoldMoreHorizontal : mdiUnfoldLessHorizontal"
+                v-on:click="folded = new Set(isAllFolded ? [] : groups.map((group) => group.value))"
+            >
+                {{ isAllFolded ? 'Unfold all' : 'Fold all' }}
+            </v-btn>
         </div>
         <v-alert
             v-if="held.error !== null"
@@ -116,9 +156,13 @@
         >
             <table
                 v-bind:style="{ width: `${tableWidth}px` }"
-                v-bind:aria-rowcount="places.length + held.adding.length + 1"
+                v-bind:aria-rowcount="items.length + held.adding.length + headerRows"
             >
                 <colgroup>
+                    <col
+                        v-if="hasRowActions"
+                        v-bind:style="{ width: `${ACTIONS_WIDTH}px` }"
+                    >
                     <col
                         v-for="(width, index) of widths"
                         v-bind:key="index"
@@ -127,11 +171,15 @@
                 </colgroup>
                 <thead>
                     <tr>
+                        <td
+                            v-if="hasRowActions"
+                            class="actions"
+                        />
                         <th
-                            v-for="(column, index) of held.table.columns"
+                            v-for="{ column, at: index } of visible"
                             v-bind:key="column.name"
-                            v-bind:aria-sort="ordering?.column !== index ? undefined : ordering.descending ? 'descending' : 'ascending'"
-                            v-bind:class="{ number: isNumber(column) }"
+                            v-bind:aria-sort="shownOrdering?.column !== index ? undefined : shownOrdering.descending ? 'descending' : 'ascending'"
+                            v-bind:class="{ number: isNumeric(column) }"
                         >
                             <button
                                 type="button"
@@ -139,13 +187,31 @@
                                 v-on:click="orderBy(index)"
                             >
                                 {{ column.name }}<v-icon
-                                    v-if="ordering?.column === index"
+                                    v-if="shownOrdering?.column === index"
                                     size="small"
                                 >
-                                    {{ ordering.descending ? mdiArrowDown : mdiArrowUp }}
+                                    {{ shownOrdering.descending ? mdiArrowDown : mdiArrowUp }}
                                 </v-icon>
                             </button>
                         </th>
+                    </tr>
+                    <tr
+                        v-if="hasTotals"
+                        class="total"
+                    >
+                        <td
+                            v-if="hasRowActions"
+                            class="actions"
+                        />
+                        <td
+                            v-for="cell of summaryCells('Total', totals)"
+                            v-bind:key="cell.at"
+                            v-bind:colspan="cell.span"
+                            v-bind:class="{ number: cell.isSum }"
+                            v-bind:title="cell.text"
+                        >
+                            <span v-bind:class="{ held: !cell.isSum }">{{ cell.text }}</span>
+                        </td>
                     </tr>
                 </thead>
                 <tbody>
@@ -156,9 +222,13 @@
                         class="adding"
                     >
                         <td
-                            v-for="column of held.table.columns"
+                            v-if="hasRowActions"
+                            class="actions"
+                        />
+                        <td
+                            v-for="{ column } of visible"
                             v-bind:key="column.name"
-                            v-bind:class="{ number: isNumber(column) }"
+                            v-bind:class="{ number: isNumeric(column) }"
                         >
                             {{ cellText(column, row[column.name] ?? '') }}
                         </td>
@@ -168,57 +238,106 @@
                         aria-hidden="true"
                         v-bind:style="{ height: `${first * ROW_HEIGHT}px` }"
                     />
-                    <tr
-                        v-for="(place, index) of places.slice(first, last)"
-                        v-bind:key="place"
-                        v-bind:aria-rowindex="held.adding.length + first + index + 2"
-                        class="row"
-                        tabindex="0"
-                        v-on:click="onRowClick($event, place)"
-                        v-on:keydown.enter.self="edit(place)"
+                    <template
+                        v-for="({ place, group }, index) of items.slice(first, last)"
+                        v-bind:key="place ?? `group-${group!.value}`"
                     >
-                        <td
-                            v-for="(column, at) of held.table.columns"
-                            v-bind:key="column.name"
-                            v-bind:class="{ number: isNumber(column), faulty: faults.has(`${place} ${column.name}`) }"
-                            v-bind:title="faults.get(`${place} ${column.name}`)"
+                        <tr
+                            v-if="place === undefined"
+                            v-bind:aria-rowindex="held.adding.length + first + index + headerRows + 1"
+                            class="group"
                         >
-                            <template v-if="held.table.rows[place][at] === ''" />
-                            <v-icon
-                                v-else-if="column.type === 'checkbox' && held.table.rows[place][at] === 'true'"
-                                size="small"
-                                aria-label="Yes"
+                            <td
+                                v-if="hasRowActions"
+                                class="actions"
+                            />
+                            <td
+                                v-for="cell of summaryCells(groupText(group!), group!.sums)"
+                                v-bind:key="cell.at"
+                                v-bind:colspan="cell.span"
+                                v-bind:class="{ number: cell.isSum }"
+                                v-bind:title="cell.text"
                             >
-                                {{ mdiCheck }}
-                            </v-icon>
-                            <a
-                                v-else-if="column.type === 'url' && /^https?:/i.test(held.table.rows[place][at])"
-                                v-bind:href="held.table.rows[place][at]"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                            >{{ held.table.rows[place][at] }}</a>
-                            <router-link
-                                v-else-if="column.type === 'note' && noteAt(held.table.rows[place][at]) !== null"
-                                v-bind:to="noteAt(held.table.rows[place][at])!"
+                                <button
+                                    v-if="!cell.isSum && cell.at === 0"
+                                    type="button"
+                                    class="fold held"
+                                    v-bind:aria-expanded="!folded.has(group!.value)"
+                                    v-on:click="fold(group!.value)"
+                                >
+                                    <v-icon size="small">
+                                        {{ folded.has(group!.value) ? mdiChevronRight : mdiChevronDown }}
+                                    </v-icon>{{ cell.text }}
+                                </button>
+                                <template v-else>
+                                    {{ cell.text }}
+                                </template>
+                            </td>
+                        </tr>
+                        <tr
+                            v-else
+                            v-bind:aria-rowindex="held.adding.length + first + index + headerRows + 1"
+                            class="row"
+                            tabindex="0"
+                            v-on:click="onRowClick($event, place)"
+                            v-on:keydown.enter.self="edit(place)"
+                        >
+                            <td
+                                v-if="hasRowActions"
+                                class="actions"
                             >
-                                {{ held.table.rows[place][at].replace(/^.*\//, '').replace(/\.md$/, '') }}
-                            </router-link>
-                            <template v-else-if="column.type === 'choice' || column.type === 'choices'">
-                                <span
-                                    v-for="choice of column.type === 'choice' ? [held.table.rows[place][at]] : choicesOf(held.table.rows[place][at])"
-                                    v-bind:key="choice"
-                                    class="choice"
-                                >{{ choice }}</span>
-                            </template>
-                            <template v-else>
-                                {{ cellText(column, held.table.rows[place][at]) }}
-                            </template>
-                        </td>
-                    </tr>
+                                <v-btn
+                                    v-bind:icon="held.table.row_actions.length === 1 ? mdiPlus : mdiDotsVertical"
+                                    v-bind:aria-label="held.table.row_actions.length === 1 ? held.table.row_actions[0].name : 'Actions of the row'"
+                                    v-bind:title="held.table.row_actions.length === 1 ? held.table.row_actions[0].name : undefined"
+                                    variant="text"
+                                    size="x-small"
+                                    v-on:click.stop="onRowActions($event, place)"
+                                />
+                            </td>
+                            <td
+                                v-for="{ column, at } of visible"
+                                v-bind:key="column.name"
+                                v-bind:class="{ number: isNumeric(column), faulty: faults.has(`${place} ${column.name}`) }"
+                                v-bind:title="faults.get(`${place} ${column.name}`)"
+                            >
+                                <template v-if="held.table.rows[place][at] === ''" />
+                                <v-icon
+                                    v-else-if="column.type === 'checkbox' && held.table.rows[place][at] === 'true'"
+                                    size="small"
+                                    aria-label="Yes"
+                                >
+                                    {{ mdiCheck }}
+                                </v-icon>
+                                <a
+                                    v-else-if="column.type === 'url' && /^https?:/i.test(held.table.rows[place][at])"
+                                    v-bind:href="held.table.rows[place][at]"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >{{ held.table.rows[place][at] }}</a>
+                                <router-link
+                                    v-else-if="column.type === 'note' && noteAt(held.table.rows[place][at]) !== null"
+                                    v-bind:to="noteAt(held.table.rows[place][at])!"
+                                >
+                                    {{ held.table.rows[place][at].replace(/^.*\//, '').replace(/\.md$/, '') }}
+                                </router-link>
+                                <template v-else-if="column.type === 'choice' || column.type === 'choices'">
+                                    <span
+                                        v-for="choice of column.type === 'choice' ? [held.table.rows[place][at]] : choicesOf(held.table.rows[place][at])"
+                                        v-bind:key="choice"
+                                        class="choice"
+                                    >{{ choice }}</span>
+                                </template>
+                                <template v-else>
+                                    {{ cellText(column, held.table.rows[place][at]) }}
+                                </template>
+                            </td>
+                        </tr>
+                    </template>
                     <tr
-                        v-if="last < places.length"
+                        v-if="last < items.length"
                         aria-hidden="true"
-                        v-bind:style="{ height: `${(places.length - last) * ROW_HEIGHT}px` }"
+                        v-bind:style="{ height: `${(items.length - last) * ROW_HEIGHT}px` }"
                     />
                 </tbody>
             </table>
@@ -226,15 +345,46 @@
                 v-if="places.length === 0 && held.adding.length === 0"
                 class="text-medium-emphasis pa-4"
             >
-                {{ held.table.rows.length === 0 ? 'No rows yet.' : 'No row holds that.' }}
+                {{ held.table.rows.length === 0 ? 'No rows yet.' : (query ?? '') === '' ? 'No row is of this view.' : 'No row holds that.' }}
             </p>
         </div>
+        <!-- One for all the rows, beside the button pressed. -->
+        <v-menu
+            v-model="menuIsOpen"
+            v-bind:target="menuTarget ?? undefined"
+        >
+            <v-list density="compact">
+                <v-list-item
+                    v-for="action of held.table?.row_actions ?? []"
+                    v-bind:key="action.name"
+                    v-bind:title="action.name"
+                    v-on:click="take(action, menuPlace)"
+                />
+            </v-list>
+        </v-menu>
         <TableRowDialog
             v-model="dialogIsOpen"
-            v-bind:csv="csv"
+            v-bind:csv="into"
             v-bind:row="editing"
+            v-bind:begun="begun ?? undefined"
             v-on:note="openNote"
+            v-on:added="onAdded"
         />
+        <!-- A row added to this table is seen in it; one added to another is not. -->
+        <v-snackbar
+            v-model="addedElsewhere.isShown"
+            timeout="5000"
+        >
+            Added to {{ addedElsewhere.title }}
+            <template #actions>
+                <v-btn
+                    variant="text"
+                    v-on:click="openTable(addedElsewhere.csv)"
+                >
+                    Open
+                </v-btn>
+            </template>
+        </v-snackbar>
     </section>
 </template>
 
@@ -242,14 +392,22 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter, type RouteLocationRaw } from 'vue-router';
 
-import { mdiArrowDown, mdiArrowUp, mdiCheck, mdiMagnify, mdiPlus } from '@mdi/js';
+import {
+    mdiArrowDown, mdiArrowUp, mdiCheck, mdiChevronDown, mdiChevronRight, mdiDotsVertical, mdiMagnify, mdiPlus,
+    mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal,
+} from '@mdi/js';
 
 import TableRowDialog from '@/components/TableRowDialog.vue';
 import { routeForMime } from '@/file-route';
 import { linkedFile } from '@/note-links';
+import { presentIn } from '@/present';
+import { useAppStore } from '@/stores/app';
 import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
-import { type Ordering, type TableColumn, choicesOf, csvPathOf, datetimeText, placesOf, widthsOf } from '@/tables';
+import {
+    type BegunRow, type Ordering, type TableAction, type TableColumn, type TableGroup,
+    begunBy, choicesOf, csvPathOf, datetimeText, groupsOf, isNumeric, matching, placesOf, shownText, sumsOf, widthsOf,
+} from '@/tables';
 
 const props = defineProps<{
     /// The table's note or its CSV file.
@@ -259,11 +417,15 @@ const props = defineProps<{
 const router = useRouter();
 const tables = useTablesStore();
 const zones = useZoneStore();
+const appStore = useAppStore();
 
 // Each row is as tall as this, which is what says where the ones not drawn would be.
 const ROW_HEIGHT = 34;
 // Drawn above and below those in sight, for a scroll to find them there.
 const MARGIN = 12;
+const ACTIONS_WIDTH = 36;
+// No view is named so, as a name of white space alone is refused.
+const ALL_ROWS = ' ';
 
 const csv = computed(() => csvPathOf(props.path));
 const held = computed(() => tables.of(csv.value));
@@ -274,12 +436,86 @@ const scrollTop = ref(0);
 const height = ref(600);
 const dialogIsOpen = ref(false);
 const editing = ref<number | null>(null);
+// What the dialog's row was begun with by an action, and the table it goes to.
+const begun = ref<BegunRow | null>(null);
+const into = ref('');
+const menuIsOpen = ref(false);
+const menuTarget = ref<HTMLElement | null>(null);
+const menuPlace = ref(0);
+const addedElsewhere = ref({ isShown: false, title: '', csv: '' });
 
-const places = computed(() => (held.value.table === null ? [] : placesOf(held.value.table, query.value ?? '', ordering.value)));
-const widths = computed(() => (held.value.table === null ? [] : widthsOf(held.value.table)));
-const tableWidth = computed(() => widths.value.reduce((sum, width) => sum + width, 0));
-const first = computed(() => Math.max(0, Math.min(places.value.length, Math.floor(scrollTop.value / ROW_HEIGHT)) - MARGIN));
-const last = computed(() => Math.min(places.value.length, Math.ceil((scrollTop.value + height.value) / ROW_HEIGHT) + MARGIN));
+// The view chosen, or `null` until one is: the first the table lists is then the one shown.
+const chosen = ref<string | null>(null);
+const viewName = computed({
+    get: () => {
+        const views = held.value.table?.views ?? [];
+        return chosen.value === ALL_ROWS || views.some((one) => one.name === chosen.value) ? chosen.value! : views[0]?.name ?? ALL_ROWS;
+    },
+    set: (name) => {
+        chosen.value = name;
+    },
+});
+const view = computed(() => held.value.table?.views.find((one) => one.name === viewName.value) ?? null);
+// The day a view's `last 10d` ends with, looked at again whenever the table is.
+const today = ref(presentIn(zones.zone).today);
+const folded = ref<ReadonlySet<string>>(new Set());
+
+const hasRowActions = computed(() => (held.value.table?.row_actions.length ?? 0) > 0);
+const heldAt = computed(() => `${hasRowActions.value ? ACTIONS_WIDTH + 8 : 8}px`);
+// The columns drawn, each with its place in a row.
+const visible = computed(() => {
+    const columns = (held.value.table?.columns ?? []).map((column, at) => ({ column, at }));
+    const names = view.value?.columns ?? [];
+    return names.length === 0 ? columns : names.flatMap((name) => columns.filter(({ column }) => column.name === name));
+});
+// As a column pressed says, or else as the view does.
+const shownOrdering = computed<Ordering | null>(() => {
+    const { sort, descending = false } = view.value ?? {};
+    const column = held.value.table?.columns.findIndex((one) => one.name === sort) ?? -1;
+    return ordering.value ?? (column < 0 ? null : { column, descending });
+});
+const among = computed(() => (held.value.table === null || view.value === null || view.value.where.length === 0
+    ? undefined
+    : matching(held.value.table, view.value.where, today.value)));
+const places = computed(() => (held.value.table === null ? [] : placesOf(held.value.table, query.value ?? '', shownOrdering.value, among.value)));
+
+interface SummedGroup extends TableGroup {
+    sums: Record<string, string>;
+}
+const groups = computed<SummedGroup[]>(() => {
+    const { group, sum = [] } = view.value ?? {};
+    const { table } = held.value;
+    return table === null || group === undefined
+        ? []
+        : groupsOf(table, places.value, group).map((one) => ({ ...one, sums: sumsOf(table, one.places, sum) }));
+});
+const isAllFolded = computed(() => groups.value.every(({ value }) => folded.value.has(value)));
+const totals = computed(() => (held.value.table === null ? {} : sumsOf(held.value.table, places.value, view.value?.sum ?? [])));
+const hasTotals = computed(() => Object.keys(totals.value).length > 0);
+const headerRows = computed(() => (hasTotals.value ? 2 : 1));
+
+// What is listed, from the top: rows, each of a group under its heading.
+type Item = { place: number; group?: undefined } | { place?: undefined; group: SummedGroup };
+const items = computed<Item[]>(() => (view.value?.group === undefined
+    ? places.value.map((place) => ({ place }))
+    : groups.value.flatMap((group): Item[] => [{ group }, ...(folded.value.has(group.value) ? [] : group.places.map((place) => ({ place })))])));
+
+const widths = computed(() => {
+    if (held.value.table === null) {
+        return [];
+    }
+    const all = widthsOf(held.value.table, totals.value);
+    const shown = visible.value.map(({ at }) => all[at]);
+    // The heading of a group is over the columns before the first added up, which may be narrow.
+    if (groups.value.length > 0 && shown.length > 0) {
+        const { span } = summaryCells('', totals.value)[0];
+        shown[0] += Math.max(0, 180 - shown.slice(0, span).reduce((sum, width) => sum + width, 0));
+    }
+    return shown;
+});
+const tableWidth = computed(() => widths.value.reduce((sum, width) => sum + width, hasRowActions.value ? ACTIONS_WIDTH : 0));
+const first = computed(() => Math.max(0, Math.min(items.value.length, Math.floor(scrollTop.value / ROW_HEIGHT)) - MARGIN));
+const last = computed(() => Math.min(items.value.length, Math.ceil((scrollTop.value + height.value) / ROW_HEIGHT) + MARGIN));
 
 const problems = computed(() => held.value.table?.problems ?? []);
 const problemsText = computed(() => {
@@ -312,7 +548,10 @@ watch(scroller, (element, _before, onCleanup) => {
 watch(csv, (path) => {
     query.value = '';
     ordering.value = null;
+    chosen.value = null;
+    folded.value = new Set();
     dialogIsOpen.value = false;
+    menuIsOpen.value = false;
     scroller.value?.scrollTo({ top: 0 });
     void tables.load(path);
 }, { immediate: true });
@@ -330,13 +569,25 @@ watch([first, last], () => {
 });
 
 // What was narrowed or put in another order is looked at from its start.
-watch([query, ordering], () => {
+watch([query, ordering, viewName], () => {
     scroller.value?.scrollTo({ top: 0 });
 });
+watch(viewName, () => {
+    ordering.value = null;
+    folded.value = new Set();
+});
+
+// The tables its rows are added to, whose columns the dialog asks for.
+watch(() => [...new Set((held.value.table?.row_actions ?? []).flatMap((action) => action.into ?? []))].join('\n'), (others) => {
+    for (const other of others.split('\n').filter((path) => path !== '' && path !== csv.value)) {
+        void tables.load(other);
+    }
+}, { immediate: true });
 
 // Changed on another device meanwhile, as a phone is recorded on and a PC looked at. moried answers
 // an unchanged table in a few bytes.
 function reload(): void {
+    today.value = presentIn(zones.zone).today;
     void tables.load(csv.value);
 }
 onMounted(() => window.addEventListener('focus', reload));
@@ -354,8 +605,35 @@ function orderBy(column: number): void {
     ordering.value = current !== column ? { column, descending: false } : descending ? null : { column, descending: true };
 }
 
-function isNumber(column: TableColumn): boolean {
-    return column.type === 'integer' || column.type === 'number';
+// The cells of a heading over the rows: `label` over the columns before the first added up, and the
+// sums each under its own. Where the first column is added up itself, its sum follows the label.
+function summaryCells(label: string, sums: Record<string, string>): { at: number; span: number; text: string; isSum: boolean }[] {
+    const textAt = (at: number) => {
+        const { column } = visible.value[at];
+        // Of numbers recorded, as many digits as they come to; of those worked out, as the column shows.
+        return sums[column.name] === undefined ? '' : shownText(column, sums[column.name]);
+    };
+    const all = visible.value.map((_column, at) => at);
+    const next = all.find((at) => at > 0 && textAt(at) !== '') ?? all.length;
+    const own = all.length === 0 ? '' : textAt(0);
+    return [
+        { at: 0, span: Math.max(1, next), text: own === '' ? label : `${label}: ${own}`, isSum: false },
+        ...all.slice(next).map((at) => ({ at, span: 1, text: textAt(at), isSum: true })),
+    ];
+}
+
+function groupText({ value, places: { length } }: TableGroup): string {
+    const column = held.value.table!.columns.find((one) => one.name === view.value!.group)!;
+    const text = column.type === 'checkbox' ? (value === 'true' ? 'Yes' : value === 'false' || value === '' ? 'No' : value) : shownText(column, value);
+    return `${text === '' ? `No ${column.name}` : text} (${length.toLocaleString()})`;
+}
+
+function fold(value: string): void {
+    const next = new Set(folded.value);
+    if (!next.delete(value)) {
+        next.add(value);
+    }
+    folded.value = next;
 }
 
 function cellText(column: TableColumn, value: string): string {
@@ -365,7 +643,7 @@ function cellText(column: TableColumn, value: string): string {
     if (column.type === 'datetime') {
         return datetimeText(value, zones.zone);
     }
-    return value !== '' && column.unit !== undefined ? `${value} ${column.unit}` : value;
+    return shownText(column, value);
 }
 
 function noteAt(link: string): RouteLocationRaw | null {
@@ -382,8 +660,65 @@ function onRowClick(event: MouseEvent, place: number): void {
 }
 
 function edit(place: number | null): void {
+    begun.value = null;
+    into.value = csv.value;
     editing.value = place;
     dialogIsOpen.value = true;
+}
+
+function onRowActions(event: MouseEvent, place: number): void {
+    const { row_actions: actions } = held.value.table!;
+    menuTarget.value = event.currentTarget as HTMLElement;
+    menuPlace.value = place;
+    if (actions.length === 1) {
+        void take(actions[0], place);
+        return;
+    }
+    menuIsOpen.value = true;
+}
+
+/// Opens the dialog on the row an action begins, of the row at `place` where it is taken of one.
+async function take(action: TableAction, place: number | null): Promise<void> {
+    const { table } = held.value;
+    if (table === null) {
+        return;
+    }
+    menuIsOpen.value = false;
+    // Of the row as it is now: the table may be read again while the other one is.
+    const row = begunBy(table, action, place);
+    const other = action.into ?? csv.value;
+    if (tables.of(other).table === null) {
+        await tables.load(other);
+        if (tables.of(other).table === null) {
+            appStore.tellLate(`${action.name}: ${other} could not be read${tables.of(other).error === null ? '' : `: ${tables.of(other).error}`}`);
+            return;
+        }
+        if (table.csv !== csv.value) {
+            return;
+        }
+    }
+    if (place !== null) {
+        // Where the dialog gives the focus back to; the menu's item is gone by then.
+        menuTarget.value?.focus({ preventScroll: true });
+    }
+    begun.value = row;
+    into.value = other;
+    editing.value = null;
+    dialogIsOpen.value = true;
+}
+
+function onAdded(_row: unknown, other: string): void {
+    if (other === csv.value) {
+        return;
+    }
+    addedElsewhere.value = { isShown: true, title: tables.of(other).table?.title ?? other, csv: other };
+    // Its rows may name this table's, and count in what is worked out here.
+    reload();
+}
+
+function openTable(path: string): void {
+    addedElsewhere.value.isShown = false;
+    openNote(tables.of(path).table?.note ?? path);
 }
 
 function openNote(path: string): void {
@@ -429,12 +764,15 @@ table {
     font-size: 0.875rem;
 }
 
-th {
+thead {
     position: sticky;
     top: 0;
-    z-index: 1;
-    padding: 0;
+    z-index: 2;
     background: rgb(var(--v-theme-surface));
+}
+
+th {
+    padding: 0;
     border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
     text-align: start;
 
@@ -462,6 +800,60 @@ td {
     text-overflow: ellipsis;
     white-space: nowrap;
     border-bottom: thin solid rgba(var(--v-border-color), calc(var(--v-border-opacity) / 2));
+}
+
+.views {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    margin-bottom: 4px;
+}
+
+// What a sum is of stays in sight as the columns are scrolled: held within its cell, which must then
+// be no scroller of its own.
+.total td,
+.group td {
+    overflow: clip;
+}
+
+.held {
+    position: sticky;
+    left: v-bind(heldAt);
+}
+
+thead td.actions {
+    border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+.total td {
+    border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+    font-weight: 600;
+}
+
+.group td {
+    // Over whatever is behind, as the cell held at the side must be.
+    background: linear-gradient(rgba(var(--v-theme-on-surface), 0.05) 0 0) rgb(var(--v-theme-surface));
+    font-weight: 600;
+}
+
+.fold {
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+// Held at the side: on a phone, the row it is of is mostly scrolled away under it.
+td.actions {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    padding: 0;
+    text-align: center;
+    background-color: rgb(var(--v-theme-surface));
 }
 
 .number {
