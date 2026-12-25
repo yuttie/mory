@@ -1,0 +1,196 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+import { API_URL, mockBackend } from './backend';
+
+const MEALS = `---
+table:
+    fields:
+        day: date
+        slot: [lunch, dinner]
+        food: { type: relation, to: food.csv, required: true }
+        amount: number
+---
+
+# Meals
+
+Everything eaten.
+`;
+const FOOD = `---
+table:
+    key: name
+    fields:
+        name: text
+        kcal: { type: number, unit: kcal }
+---
+
+# Foods
+`;
+
+const NOTES = {
+    'log/meals.md': MEALS,
+    'log/meals.csv': 'day,slot,food,amount\n2026-12-20,lunch,egg,1\n2026-12-21,dinner,rice,2\n',
+    'log/food.md': FOOD,
+    'log/food.csv': 'name,kcal\negg,142\nrice,234\n',
+    'plain.csv': 'a,b\n1,2\n',
+};
+
+const rows = (page: Page) => page.locator('.table-view tbody tr.row');
+const dialog = (page: Page, title: string) => page.getByRole('dialog').filter({ hasText: title });
+
+// The first field takes the focus only once the dialog is drawn, which closes a list opened before.
+async function openAdd(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(dialog(page, 'Add to Meals').getByLabel('day')).toBeFocused();
+}
+
+async function pickFood(page: Page, name: string): Promise<void> {
+    await page.getByRole('combobox', { name: 'food' }).fill(name);
+    await page.getByRole('option', { name, exact: true }).click();
+}
+
+test('shows a table under the text of its note, whichever of the two files is opened, the last row first', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.csv');
+    await expect(rows(page)).toHaveText([/2026-12-21.*rice/, /2026-12-20.*egg/]);
+    await expect(page).toHaveURL('/note/log/meals.md');
+    await expect(page.getByRole('paragraph').filter({ hasText: 'Everything eaten.' })).toBeVisible();
+
+    await page.getByRole('textbox', { name: 'Narrow the rows' }).fill('EGG');
+    await expect(rows(page)).toHaveText([/egg/]);
+    await expect(page.getByRole('status').filter({ hasText: 'rows' })).toHaveText('1 of 2 rows');
+});
+
+test('shows a table right after the text, whatever room a custom note CSS leaves there', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, '.mory/custom-note.css': '.rendered-content::after { content: ""; display: block; height: 100vh; }' });
+    await page.goto('/note/log/meals.md');
+    await expect(rows(page).first()).toBeInViewport();
+    // The room is left under a note without a table.
+    await page.goto('/note/log/none.md?mode=create');
+    const after = () => page.locator('.rendered-content').evaluate((element) => getComputedStyle(element, '::after').display);
+    await expect.poll(after).toBe('block');
+});
+
+test('shows a CSV file no note declares as text, and gives it as text when asked', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/plain.csv');
+    await expect(rows(page)).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'Give them types' })).toBeVisible();
+    await page.goto('/note/plain.csv?view=text');
+    await expect(page.getByRole('button', { name: 'Save' }).first()).toBeAttached();
+    await expect(page.locator('.table-view')).toHaveCount(0);
+});
+
+test('adds rows one after another without waiting for moried', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    // Held until both rows are on the screen.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/table-changes`, async (route) => {
+        await held;
+        await route.fallback();
+    });
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    const form = dialog(page, 'Add to Meals');
+    await pickFood(page, 'egg');
+    await form.getByRole('button', { name: 'Add and next' }).click();
+    await expect(form.getByText('1 added')).toBeVisible();
+    await pickFood(page, 'rice');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form).toBeHidden();
+    await expect(page.locator('tr.adding')).toHaveText([/rice/, /egg/]);
+
+    release();
+    await expect(rows(page)).toHaveText([/rice/, /egg/, /2026-12-21/, /2026-12-20/]);
+    await expect(page.locator('tr.adding')).toHaveCount(0);
+    expect(repository.tableChanges.map(({ changes }) => changes.map((change) => change.kind))).toEqual([['add'], ['add']]);
+});
+
+test('says why a row was not added, though the dialog is closed', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/table-changes`, (route) => route.fulfill({ status: 409, body: 'There is no such day.', contentType: 'text/plain' }));
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await pickFood(page, 'egg');
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('There is no such day.')).toBeVisible();
+    await expect(rows(page)).toHaveCount(2);
+    await expect(page.locator('tr.adding')).toHaveCount(0);
+});
+
+test('adds the row a relation names on the way', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await page.getByRole('combobox', { name: 'food' }).fill('tofu');
+    await page.getByText(/Add “tofu” to/).click();
+    const nested = dialog(page, 'Add to Foods').last();
+    await expect(nested.getByLabel('name')).toHaveValue('tofu');
+    await nested.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('Add to Foods')).toBeHidden();
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page).first()).toHaveText(/tofu/);
+    expect(repository.tableChanges.map(({ path }) => path)).toEqual(['log/food.csv', 'log/meals.csv']);
+});
+
+test('changes and deletes a row', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.md');
+    await rows(page).first().click();
+    const form = dialog(page, 'Change a row of Meals');
+    await form.getByLabel('amount').fill('3');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(rows(page).first()).toHaveText(/3/);
+    expect(repository.tableChanges[0].changes).toEqual([{ kind: 'update', row: 1, values: { amount: '3' } }]);
+
+    await rows(page).first().click();
+    await form.getByRole('button', { name: 'Delete' }).click();
+    await form.getByRole('button', { name: 'Delete' }).click();
+    await expect(rows(page)).toHaveText([/egg/]);
+});
+
+test('makes a table from its name and what its note says of the columns', async ({ context, page }) => {
+    const repository = await mockBackend(context, NOTES);
+    await page.goto('/tables');
+    await expect(page.getByRole('link', { name: /Meals/ })).toBeVisible();
+    await page.getByRole('button', { name: 'New table' }).click();
+    await page.getByLabel('Name').fill('log/sets');
+    await page.getByRole('button', { name: 'Say its columns' }).click();
+    await expect(page.locator('.cm-content')).toContainText('table:');
+    await page.locator('.cm-content').press('Control+s');
+    await expect.poll(() => repository.writes.map(({ path }) => path)).toEqual(['log/sets.md']);
+    await expect(page.getByText('No rows yet.')).toBeVisible();
+});
+
+test('shows ten thousand rows again within 0.3 s, drawing those in sight', async ({ context, page }) => {
+    const many = Array.from({ length: 10_000 }, (_, i) => `2026-01-01,lunch,egg,${i}`);
+    await mockBackend(context, { ...NOTES, 'log/meals.csv': `day,slot,food,amount\n${many.join('\n')}\n` });
+    await page.goto('/note/log/meals.md');
+    await expect(rows(page).first()).toHaveText(/9999/);
+    expect(await rows(page).count()).toBeLessThan(80);
+
+    // From the browser's own copy: moried is not answering.
+    await page.goto('/tables');
+    await page.route(`${API_URL}v2/tables/**`, () => undefined);
+    const link = page.getByRole('link', { name: /Meals/ });
+    await expect(link).toBeVisible();
+    const took = await page.evaluate(() => new Promise<number>((resolve) => {
+        const pressed = performance.now();
+        new MutationObserver((_, observer) => {
+            if (document.querySelector('.table-view tbody tr.row') !== null) {
+                observer.disconnect();
+                requestAnimationFrame(() => resolve(performance.now() - pressed));
+            }
+        }).observe(document.body, { childList: true, subtree: true });
+        [...document.querySelectorAll<HTMLElement>('main a')].find((a) => a.textContent?.includes('Meals'))!.click();
+    }));
+    test.info().annotations.push({ type: 'took', description: `${Math.round(took)} ms` });
+    expect(took).toBeLessThan(300);
+
+    // Scrolled to the end, the first recorded is there.
+    await page.locator('.table-view .scroller').evaluate((scroller) => scroller.scrollTo(0, scroller.scrollHeight));
+    await expect(rows(page).last()).toHaveText(/lunchegg0$/);
+});

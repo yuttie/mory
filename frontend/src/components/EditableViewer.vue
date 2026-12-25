@@ -72,8 +72,15 @@
                 v-on:scroll="handleDocumentScroll"
                 v-on:transitionend="onViewerPaneResize"
             >
-                <div ref="shadowDomRootElement" style="user-select: text">
+                <div
+                    v-show="renders"
+                    ref="shadowDomRootElement"
+                    v-bind:class="{ followed: $slots.after }"
+                    style="user-select: text"
+                >
                 </div>
+                <!-- What its owner shows of the note besides its text, and scrolls with it. -->
+                <slot name="after" />
             </div>
         </div>
         <AiActionAdHocDialog
@@ -149,7 +156,10 @@ const props = withDefaults(defineProps<{
     lockScroll?: boolean;
     // For a text that is a whole note, what helping to write its frontmatter takes.
     frontmatter?: FrontmatterNote;
+    // Whether the text is one to render, rather than one its owner shows in its own way.
+    renders?: boolean;
 }>(), {
+    renders: true,
     textId: undefined,
     beingReplaced: false,
     path: undefined,
@@ -263,6 +273,12 @@ onMounted(async () => {
     renderedContent.addEventListener('click', followLink);
     renderedContentDiv.value = renderedContent;
     shadowRoot.value.appendChild(renderedContentDiv.value);
+
+    // The room a custom note CSS leaves after the text, for its end to be scrolled up to the top, would
+    // push what follows the text out of sight.
+    const followedStyle = document.createElement('style');
+    followedStyle.textContent = ':host(.followed) .rendered-content::after { display: none !important; }';
+    renderedContent.before(followedStyle);
 
     updateRendered();
     reloadAiActions();
@@ -643,7 +659,7 @@ async function updateRenderedChunked() {
     chunkRenderController = controller;
 
     // Split markdown into chunks by headings
-    const { frontmatter, chunks: newMarkdownChunks } = chunkMarkdownByHeadings(props.modelValue);
+    const { frontmatter, chunks: newMarkdownChunks } = chunkMarkdownByHeadings(props.renders ? props.modelValue : '');
 
     let metadata: any = null;
     let parseError: any = null;

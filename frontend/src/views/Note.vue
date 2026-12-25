@@ -246,11 +246,22 @@
                 v-bind:viewer-visible="viewerIsVisible"
                 v-bind:lock-scroll="lockScroll"
                 v-bind:frontmatter="frontmatter"
+                v-bind:renders="!isCsv || !showsTable"
                 v-on:rendered="onRendered"
                 v-on:viewer-scroll="highlightVisibleTOCItems"
                 v-on:cursor="cursor = $event"
                 ref="editableViewer"
-            ></EditableViewer>
+            >
+                <template
+                    v-if="showsTable"
+                    #after
+                >
+                    <TableView
+                        ref="tableView"
+                        v-bind:path="notePath"
+                    />
+                </template>
+            </EditableViewer>
             <!-- Ordered after the app bar, so the bar spans the whole width above it: layout
                  items of equal order are stacked by their place in the component tree, and
                  this one is inside `v-main`, ahead of the bar. -->
@@ -431,7 +442,7 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, computed, defineAsyncComponent, watch, onMounted, onUnmounted, nextTick } from 'vue';
 
 import {
     mdiAlert,
@@ -459,6 +470,7 @@ import AppBarContent from '@/components/AppBarContent.vue';
 import EditableViewer from '@/components/EditableViewer.vue';
 import FrontmatterSyntax from '@/components/FrontmatterSyntax.vue';
 import NoteParentDialog from '@/components/NoteParentDialog.vue';
+import type TableViewComponent from '@/components/TableView.vue';
 import { ReadWithoutVersion, refusalOf, renameNote } from '@/api';
 import { withoutCreationTime } from '@/note-copy';
 import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboard';
@@ -470,7 +482,12 @@ import { takesFrontmatter } from '@/frontmatter-note';
 import { frontmatterProblems } from '@/frontmatter-problems';
 import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
 import { useAppStore } from '@/stores/app';
+import { useTablesStore } from '@/stores/tables';
+import { isTableNote, newTableNote } from '@/tables';
 import { presentIn } from '@/present';
+
+// Most notes are no table.
+const TableView = defineAsyncComponent(() => import('@/components/TableView.vue'));
 
 // Emits
 const emit = defineEmits<{
@@ -482,6 +499,7 @@ const router = useRouter();
 const route = useRoute();
 const appStore = useAppStore();
 const files = useFilesStore();
+const tables = useTablesStore();
 
 // The repeatable :path* route parameter is an array of path segments in Vue Router 4
 function notePathOf(location: RouteLocationNormalized): string {
@@ -577,6 +595,7 @@ let unmounted = false;
 
 // Template Refs
 const editableViewer = ref<InstanceType<typeof EditableViewer> | null>(null);
+const tableView = ref<InstanceType<typeof TableViewComponent> | null>(null);
 const newNameField = ref<{ focus: () => void } | null>(null);
 const stayButton = ref<{ $el: HTMLElement } | null>(null);
 const tocEl = ref<HTMLElement | null>(null);
@@ -606,6 +625,30 @@ const editorMode = computed(() => {
         return 'markdown';
     }
 });
+
+const isCsv = computed(() => /\.csv$/i.test(notePath.value));
+
+// Whether the listing, or the text as it stands, says the note declares a table. The listing says it
+// before the note is read, so the table is on its way at once.
+const showsTable = computed((): boolean => {
+    if (isCsv.value) {
+        return route.query.view !== 'text';
+    }
+    const listed = files.entries.find((entry) => entry.path === notePath.value);
+    const metadata = isOfNoteBefore.value ? listed?.metadata : rendered.value.metadata?.value ?? listed?.metadata;
+    return route.query.mode !== 'create' && !notFound.value && isTableNote({ path: notePath.value, metadata });
+});
+
+// A table is one screen, whichever of its two files is asked for: its note's, which says what it is.
+const declaringNote = computed(() => {
+    const path = notePath.value.replace(/\.csv$/, '.md');
+    return isCsv.value && files.entries.some((entry) => entry.path === path && isTableNote(entry)) ? path : null;
+});
+watch(declaringNote, (path) => {
+    if (path !== null && route.query.view !== 'text') {
+        void router.replace({ name: 'Note', params: { path: path.split('/') }, hash: route.hash });
+    }
+}, { immediate: true });
 
 // The text as it was when the typing last paused, so that a word is not called a mistake before it is
 // finished, as the editor's own marks wait.
@@ -813,6 +856,9 @@ async function loadNoteFromRoute() {
         if (route.query.template) {
             await loadTemplate(route.query.template as string);
         }
+        else if (typeof route.query.table === 'string') {
+            await beginTable(route.query.table);
+        }
         else {
             showText(`---
 tags:
@@ -827,7 +873,7 @@ events:
         }
     }
     else {
-        if (/\.(md|markdown)$/i.test(notePath.value)) {
+        if (/\.(md|markdown)$/i.test(notePath.value) || showsTable.value) {
             // Show only viewer for files with rendering support
             editorIsVisible.value = false;
             viewerIsVisible.value = true;
@@ -1074,6 +1120,24 @@ function showNoText() {
     rendered.value = { metadata: null, content: '' };
     noteHasUpstream.value = false;
     updatePageTitle();
+}
+
+// Begins the note that declares a table, whose columns are worked out from the CSV file at `csv` where
+// there is one.
+async function beginTable(csv: string) {
+    const read = ++latestRead;
+    const path = notePath.value;
+    if (csv !== '') {
+        isLoading.value = true;
+        await tables.load(csv);
+        if (read !== latestRead) {
+            return;
+        }
+    }
+    const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '');
+    showText((csv === '' ? undefined : tables.of(csv).table?.suggestion) ?? newTableNote(name), path);
+    isLoading.value = false;
+    editableViewer.value?.focus();
 }
 
 async function loadTemplate(path: string) {
@@ -1392,10 +1456,13 @@ function save(expected: string | undefined): void {
         // checked against, and compares the note first.
         baseVersion = written.version;
         noteHasUpstream.value = true;
+        // Its columns may be others now.
+        tableView.value?.reload();
         if (Object.hasOwn(route.query, 'mode')) {
             const newQuery = { ...route.query };
             delete newQuery.mode;
             delete newQuery.template;
+            delete newQuery.table;
             // Let through even while the reader is asked about leaving, as they are if they moved
             // while this save was under way: refused, the address would go on saying the note is
             // still to be made, and a reload would start it afresh.
@@ -1548,7 +1615,9 @@ async function relocate(from: string, asked: 'renamed' | 'moved', run: () => Pro
         if (to !== null && notePath.value === from) {
             // Unless there is no text of it to take along: read again meanwhile, by a reader who left
             // and came back, it may have been gone from here already.
-            skipNextPathWatch = !isLoading.value && !notFound.value && !loadFailed.value;
+            // A table moved may have had the files its columns name spelt anew, so it is read again,
+            // unless there is an edit to take along.
+            skipNextPathWatch = !isLoading.value && !notFound.value && !loadFailed.value && (isModified.value || !showsTable.value);
             textPath.value = to;
             ownNavigation = true;
             // Segments rather than a `/note/...` string, which would end the path at a `#` or a `?`.
