@@ -465,8 +465,7 @@
                 "default": {
                     "description": "What a new row holds unless it says otherwise.",
                     "type": ["string", "number", "boolean"],
-                    "pattern": "^(?!=)",
-                    "examples": ["unknown"]
+                    "pattern": "^(?!=)"
                 },
                 "multiline": { "description": "Whether it may hold several lines.", "type": "boolean" }
             },
@@ -488,7 +487,7 @@
                 "unit": {
                     "description": "What it counts, shown beside it: kg, kcal, min.",
                     "type": ["string", "number", "boolean"],
-                    "examples": ["kg", "kcal"]
+                    "examples": ["kg", "cm"]
                 },
                 "step": {
                     "description": "What the arrows of its field add and take away.",
@@ -510,18 +509,18 @@
                     "description": "What a new row holds unless it says otherwise.",
                     "type": ["number", "string"],
                     "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
-                    "examples": [1, 1.5]
+                    "examples": [1, 10]
                 },
                 "unit": {
                     "description": "What it counts, shown beside it: kg, kcal, min.",
                     "type": ["string", "number", "boolean"],
-                    "examples": ["kg", "kcal"]
+                    "examples": ["kg", "cm"]
                 },
                 "step": {
                     "description": "What the arrows of its field add and take away.",
                     "type": "number",
                     "exclusiveMinimum": 0,
-                    "examples": [1, 1.5]
+                    "examples": [1, 5]
                 }
             },
             "required": ["type"],

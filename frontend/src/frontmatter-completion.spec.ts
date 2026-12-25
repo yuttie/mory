@@ -401,13 +401,27 @@ describe('completionsAt, a table', () => {
         expect(labels(table('    slot: { type: choices, default: | }\n'))).toEqual(['a;b']);
     });
 
-    // Enter takes the first offer there is, so one that a whole value begins would be written in its place.
-    it('offers nothing longer than a value that is whole as it stands', () => {
-        for (const field of ['[am, 10|]', '{ type: choices, options: [10|] }', '{ type: text, default: 5| }', '{ type: text, default: no| }',
-            '{ type: choice, options: [am, pm], default: 5| }', '{ type: choices, default: 5| }', '{ type: relation, to: food.csv, default: 5| }',
-            '{ type: number, default: 2| }', '{ type: number, step: 2| }', '{ type: number, default: 0| }', '{ type: integer, default: 2| }',
-            '{ type: integer, step: 2| }', '{ type: number, unit: m| }']) {
-            expect(labels(table(`    size: ${field}\n`)).filter((label) => label.startsWith(/(\w+)\|/.exec(field)![1])), field).toEqual([]);
+    // Enter takes the first offer the editor finds the typed letters in, in their order, so one that holds
+    // a whole value would be written in its place. A letter alone is looked for at the start.
+    it('offers nothing in place of a value that is whole as it stands', () => {
+        for (const [field, ...typed] of [
+            ['[am, ', '10'],
+            ['{ type: choices, options: [', '10'],
+            ['{ type: text, default: ', '5', 'no'],
+            ['{ type: choice, options: [am, pm], default: ', '5'],
+            ['{ type: choices, default: ', '5'],
+            ['{ type: relation, to: food.csv, default: ', '5'],
+            ['{ type: number, default: ', '0', '2', '15', '25'],
+            ['{ type: number, step: ', '2', '15', '25'],
+            ['{ type: number, unit: ', 'g', 'm', 'in', 'cal'],
+            ['{ type: integer, default: ', '0', '2'],
+            ['{ type: integer, step: ', '2', '25'],
+        ]) {
+            for (const value of typed) {
+                const found = new RegExp(value.length === 1 ? `^${value}` : [...value].join('.*'));
+                expect(labels(table(`    size: ${field}${value}| ${field.startsWith('[') ? ']' : field.endsWith('[') ? '] }' : '}'}\n`))
+                    .filter((label) => label !== value && found.test(label)), field + value).toEqual([]);
+            }
         }
     });
 
