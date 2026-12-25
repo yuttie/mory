@@ -1064,13 +1064,19 @@ impl Work<'_> {
             .collect()
     }
 
-    /// Rename a key wherever another row names it.
+    /// Rename a key wherever another row names it. The column naming it may be the key of its own
+    /// table, whose rows are then named by the new one too.
     fn rename(&mut self, csv: &str, from: &str, to: &str) {
         for (path, place) in self.naming(csv) {
             let table = self.tables.get_mut(&path).expect("a table naming another is held");
+            let mut named = false;
             for record in table.data.records.iter_mut().filter(|record| record.get(place) == from) {
                 record.set(place, to);
-                table.changed = true;
+                named = true;
+            }
+            table.changed |= named;
+            if named && table.key_place() == Some(place) {
+                self.rename(&path, from, to);
             }
         }
     }
