@@ -1,0 +1,52 @@
+# Notes declaring a table, as their frontmatter reads: those moried takes whole, and those it
+# leaves something of. `frontend/src/metadata-schema.json` must take and refuse the same.
+read:
+    - table: { fields: { day: date } }
+    - table: { fields: { slot: [breakfast, lunch], size: [1, 2.5] } }
+    - table:
+          key: name
+          fields:
+              name: { type: text, required: true }
+              notes: { type: text, multiline: true }
+              weight: { type: number, step: 2.5, unit: kg, default: 40 }
+              reps: { type: integer, default: 10 }
+              day: { type: date, default: =today }
+              at: { type: datetime, default: =now }
+              done: { type: checkbox, default: false }
+              slot: { type: choice, options: [am, pm], default: am }
+              tags: { type: choices, options: [a, b] }
+              any: choices
+              food: { type: relation, to: food.csv }
+              link: url
+              memo: note
+refused:
+    - table:
+    - table: text
+    - table: {}
+    - table: { fields: {} }
+    - table: { fields: [day] }
+    - table: { fields: { day: } }
+    - table: { fields: { day: dates } }
+    - table: { fields: { day: { required: true } } }
+    - table: { fields: { day: { type: date, required: 'yes' } } }
+    - table: { fields: { slot: choice } }
+    - table: { fields: { slot: { type: choice, options: [] } } }
+    - table: { fields: { slot: [] } }
+    - table: { fields: { slot: [a, a] } }
+    - table: { fields: { slot: [a, ''] } }
+    - table: { fields: { slot: [a, ' b'] } }
+    - table: { fields: { tags: { type: choices, options: ['a;b'] } } }
+    - table: { fields: { food: relation } }
+    - table: { fields: { food: { type: relation, to: food.md } } }
+    - table: { fields: { weight: { type: number, step: 0 } } }
+    - table: { fields: { weight: { type: number, step: a } } }
+    - table: { fields: { day: { type: date, default: =now } } }
+    - table: { fields: { day: { type: date, default: today } } }
+    - table: { fields: { reps: { type: integer, default: 1.5 } } }
+    - table: { fields: { name: { type: text, default: =today } } }
+    - table: { fields: { day: { type: date, default: 2026-02-30 } } }
+    - table: { fields: { slot: { type: choice, options: [am], default: pm } } }
+    - table: { fields: { weight: { type: number, units: kg } } }
+    - table: { fields: { day: { type: date, unit: d } } }
+    - table: { key: name, fields: { day: date } }
+    - table: { fields: { day: date }, name: Days }
