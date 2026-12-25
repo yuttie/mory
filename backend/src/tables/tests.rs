@@ -169,6 +169,15 @@ fn what_a_column_does_not_take_is_refused() {
 }
 
 #[test]
+fn a_list_is_joined_only_where_it_reads_back_the_same() {
+    let cell = |json: serde_json::Value| serde_json::from_value::<Cell>(json).map_err(|error| error.to_string());
+    assert_eq!(cell(serde_json::json!(["a", 1, "b c"])), Ok(Cell("a;1;b c".to_owned())));
+    assert_eq!(cell(serde_json::json!("a;b")), Ok(Cell("a;b".to_owned())));
+    let said = cell(serde_json::json!(["salt; pepper", "b"])).unwrap_err();
+    assert!(said.contains("which parts the values"), "{said}");
+}
+
+#[test]
 fn a_change_finds_its_row_where_others_moved_it() {
     let fixture = fixture();
     let read = version(&fixture, "log/food.csv");
