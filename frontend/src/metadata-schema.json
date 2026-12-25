@@ -762,7 +762,7 @@
                     ]
                 },
                 "row_actions": {
-                    "description": "What begins a new row from one that is there, each under its name: the next load for a depot, or a purchase made again.",
+                    "description": "What begins a new row from one that is there, or from the one just filled in, each under its name: the next load for a depot, or a purchase made again.",
                     "oneOf": [
                         { "type": "null" },
                         {
