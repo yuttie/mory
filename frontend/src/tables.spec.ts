@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type ColumnType, type TableColumn, faultOf, isTableNote, newTableNote, placesOf, widthsOf } from '@/tables';
+import { type ColumnType, type TableColumn, datetimeText, faultOf, isTableNote, newTableNote, placesOf, widthsOf } from '@/tables';
 import { metadataProblems } from '@/metadata-problems';
 import { metadataOf } from '@/frontmatter-help';
 
@@ -53,6 +53,24 @@ describe('faultOf', () => {
         expect(faultOf(column('a', 'text'), '', false)).toBeNull();
         expect(faultOf(column('a', 'text', { required: true }), '', false)).toBe('Required');
         expect(faultOf(column('a', 'text'), '', true)).toBe('Required');
+    });
+});
+
+describe('datetimeText', () => {
+    it.each([
+        ['2026-12-20 09:00:00+09:00', '2026-12-20 09:00'],
+        ['2026-12-20 09:00:30+09:00', '2026-12-20 09:00:30'],
+        // moried takes one without its seconds as well.
+        ['2026-12-20 09:00+09:00', '2026-12-20 09:00'],
+        ['2026-12-20 09:00:00+02:00', '2026-12-20 09:00:00+02:00'],
+        ['2026-12-20 09:00:00Z', '2026-12-20 09:00:00Z'],
+        ['2026-12-20T09:00:00+09:00', '2026-12-20T09:00:00+09:00'],
+        ['2026-02-30 09:00:00+09:00', '2026-02-30 09:00:00+09:00'],
+        ['2026-12-20 29:00:00+09:00', '2026-12-20 29:00:00+09:00'],
+        ['yesterday, or the day before that', 'yesterday, or the day before that'],
+        ['', ''],
+    ])('lists %j as %j', (value, text) => {
+        expect(datetimeText(value, 'Asia/Tokyo')).toBe(text);
     });
 });
 
