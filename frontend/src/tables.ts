@@ -2,6 +2,8 @@
 // does are moried's to say (`backend/src/tables.rs`); here a table is only put in order, narrowed and
 // drawn, and a row checked for what would certainly be refused before it is sent.
 
+import { taskInstant, withOffset } from '@/urgency';
+
 export type ColumnType = 'text' | 'integer' | 'number' | 'date' | 'datetime' | 'checkbox' | 'choice' | 'choices' | 'relation' | 'url' | 'note';
 
 export interface TableColumn {
@@ -151,6 +153,17 @@ export function faultOf(column: TableColumn, value: string, isKey: boolean): str
         default:
             return null;
     }
+}
+
+/// A datetime as it is listed. Its offset is what nearly every one has, and is said only of another;
+/// the seconds where there are any. One written another way is given as it stands, since a cell may
+/// hold anything and none may keep the table from being drawn.
+export function datetimeText(value: string, zone: string): string {
+    const [, wall, seconds = ''] = /^(\d{4}-\d\d-\d\d \d\d:\d\d)(:\d\d)?[+-]\d\d:\d\d$/.exec(value) ?? [];
+    if (wall === undefined || taskInstant(value, zone) === undefined || withOffset(wall + seconds, zone) !== value) {
+        return value;
+    }
+    return seconds === ':00' ? wall : wall + seconds;
 }
 
 /// How wide each column is drawn, in pixels: as its longest text among the first rows, within reason.

@@ -242,8 +242,7 @@ import { routeForMime } from '@/file-route';
 import { linkedFile } from '@/note-links';
 import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
-import { type Ordering, type TableColumn, choicesOf, csvPathOf, placesOf, widthsOf } from '@/tables';
-import { taskInstant, withOffset } from '@/urgency';
+import { type Ordering, type TableColumn, choicesOf, csvPathOf, datetimeText, placesOf, widthsOf } from '@/tables';
 
 const props = defineProps<{
     /// The table's note or its CSV file.
@@ -341,10 +340,8 @@ function cellText(column: TableColumn, value: string): string {
     if (value !== '' && column.type === 'checkbox') {
         return value === 'true' ? '✓' : value === 'false' ? '' : value;
     }
-    // Its offset is what nearly every one has, and is said only of another; the seconds where there are any.
-    const wall = value.slice(0, 19);
-    if (column.type === 'datetime' && value.length > 19 && taskInstant(value, zones.zone) !== undefined && withOffset(wall, zones.zone) === value) {
-        return wall.replace(/:00$/, '');
+    if (column.type === 'datetime') {
+        return datetimeText(value, zones.zone);
     }
     return value !== '' && column.unit !== undefined ? `${value} ${column.unit}` : value;
 }
