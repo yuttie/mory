@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use super::{json_result, tool_error};
+use super::{json_result, tool_error, tools::safe_path};
 use crate::models::AppState;
 use crate::tables::{Change, Changed, Column, Problem, Refused, Values, View};
 
@@ -84,10 +84,12 @@ pub struct ReadArgs {
 }
 
 pub async fn read_table(state: &AppState, args: ReadArgs) -> Result<CallToolResult, ErrorData> {
-    let table = match state.table(&args.path) {
+    // As read_note takes one: a link names a file from the root by a leading slash.
+    let path = args.path.trim().trim_start_matches('/');
+    let table = match state.table(path) {
         Ok(Some(table)) => table,
-        Ok(None) => return Ok(no_table(&args.path)),
-        Err(e) => return Ok(failed(&format!("read {}", args.path), e)),
+        Ok(None) => return Ok(no_table(path)),
+        Err(e) => return Ok(failed(&format!("read {path}"), e)),
     };
     match rows_asked_for(&table, &args) {
         Ok(rows) => json_result(&rows),
@@ -253,9 +255,13 @@ async fn change(state: &AppState, path: &str, version: &str, changes: &[Change],
     if changes.is_empty() {
         return Ok(tool_error("Name at least one row."));
     }
-    match state.change_table(path, version, changes, message).await {
+    let path = match safe_path(path) {
+        Ok(path) => path,
+        Err(message) => return Ok(tool_error(message)),
+    };
+    match state.change_table(&path, version, changes, message).await {
         Ok(Some(changed)) => json_result(&answer(&changed)),
-        Ok(None) => Ok(no_table(path)),
+        Ok(None) => Ok(no_table(&path)),
         Err(e) => Ok(failed(&format!("change {path}"), e)),
     }
 }
