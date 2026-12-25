@@ -20,7 +20,7 @@
                     v-bind:id="formId"
                     v-bind:key="round"
                     ref="form"
-                    v-on:submit.prevent="save(false)"
+                    v-on:submit.prevent="save"
                     v-on:focusin="onFocus"
                 >
                     <div
@@ -248,13 +248,6 @@
                     {{ added > 0 && !isTouched ? 'Close' : 'Cancel' }}
                 </v-btn>
                 <v-btn
-                    v-if="row === null && !once"
-                    v-bind:disabled="busy"
-                    v-on:click="save(true)"
-                >
-                    Add and next
-                </v-btn>
-                <v-btn
                     type="submit"
                     v-bind:form="formId"
                     color="primary"
@@ -337,8 +330,6 @@ const typedTimes: Record<string, { text: string; value: string }> = {};
 // read of the table meanwhile.
 const made = ref<Table | null>(null);
 const before = ref<RowValues>({});
-// The defaults the new row began with.
-let given: RowValues = {};
 let opener: HTMLElement | null = null;
 const busy = ref(false);
 const failure = ref<string | null>(null);
@@ -398,8 +389,7 @@ function begin(): void {
     for (const name of Object.keys(unpicked)) {
         delete unpicked[name];
     }
-    given = defaults();
-    fill(props.row === null ? { ...given, ...props.begun?.values, ...props.initial } : table === null ? {} : rowAt(table, props.row));
+    fill(props.row === null ? { ...defaults(), ...props.begun?.values, ...props.initial } : table === null ? {} : rowAt(table, props.row));
     // The rows a relation names, which may never have been read, or have changed since.
     for (const to of new Set(columns.value.map((column) => column.to))) {
         if (to !== undefined && to !== props.csv) {
@@ -435,7 +425,7 @@ function fill(row: RowValues): void {
 function defaults(): RowValues {
     const { today, now, zone } = presentIn(zones.zone);
     return Object.fromEntries(columns.value.map((column) => {
-        const written = writtenDefault(column);
+        const written = props.begun?.clock[column.name] ?? column.default;
         return [
             column.name,
             written === '=today' ? today
@@ -443,10 +433,6 @@ function defaults(): RowValues {
                 : written ?? (column.type === 'checkbox' && column.required ? 'false' : ''),
         ];
     }));
-}
-
-function writtenDefault(column: TableColumn): string | undefined {
-    return props.begun?.clock[column.name] ?? column.default;
 }
 
 function labelOf(column: TableColumn): string {
@@ -723,7 +709,7 @@ function addBehind(written: RowValues): void {
     });
 }
 
-async function save(goOn: boolean): Promise<void> {
+async function save(): Promise<void> {
     if (busy.value || confirming.value) {
         return;
     }
@@ -762,22 +748,7 @@ async function save(goOn: boolean): Promise<void> {
     }
     failure.value = null;
     addBehind(written);
-    if (!goOn) {
-        open.value = false;
-        return;
-    }
-    added.value += 1;
-    // What was typed stays for the next, which is mostly the same but for a value or two, as the
-    // next set of an exercise is. The time it was recorded at is not, unless it was typed.
-    const now = defaults();
-    for (const column of columns.value) {
-        if (writtenDefault(column)?.startsWith('=') && values[column.name] === given[column.name]) {
-            values[column.name] = now[column.name];
-        }
-    }
-    given = now;
-    before.value = { ...values };
-    form.value!.$el.querySelectorAll<HTMLInputElement>('input:not([type="checkbox"], [type="date"], [type="datetime-local"]), textarea')[0]?.focus();
+    open.value = false;
 }
 
 function remove(): void {

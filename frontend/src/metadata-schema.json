@@ -762,7 +762,7 @@
                     ]
                 },
                 "row_actions": {
-                    "description": "What begins a new row from one that is there, each under its name: the next set of an exercise, or a meal eaten again.",
+                    "description": "What begins a new row from one that is there, or from the one just filled in, each under its name: the next set of an exercise, or a meal eaten again.",
                     "oneOf": [
                         { "type": "null" },
                         {

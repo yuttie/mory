@@ -146,6 +146,7 @@ export function tableExamplesAt(key: string, taken: readonly string[]): Frontmat
             return [example('A row with some of it filled in', 'Breakfast', '{ set: { ${Date}: =today, ${Slot}: ${morning} }, edit: [${Food, Amount}] }')];
         case 'row_actions':
             return [
+                example('One more like it', 'Another', '{}'),
                 example('The next one of a kind', 'Next', '{ set: { ${Set}: =${Set} + 1 }, edit: [${Weight, Reps}] }'),
                 example('The row again, today', 'Again today', '{ set: { ${Date}: =today } }'),
                 example('A row of another table that names it', 'Add to meals', '{ into: ${meals.csv}, set: { ${Date}: =today, ${Food}: =${Name} }, edit: [${Amount}] }'),
