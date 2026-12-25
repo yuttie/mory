@@ -672,6 +672,10 @@ impl<'de> Deserialize<'de> for Cell {
             }
         }
         let value = serde_json::Value::deserialize(deserializer)?;
+        // Joined with the rest, it would be read back as two values.
+        if value.as_array().into_iter().flatten().any(|item| item.as_str().is_some_and(|text| text.contains(SEPARATOR))) {
+            return Err(serde::de::Error::custom(format!("a value of a list holds a \"{SEPARATOR}\", which parts the values of a cell")));
+        }
         let text = match &value {
             serde_json::Value::Array(items) => items
                 .iter()
