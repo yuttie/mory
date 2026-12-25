@@ -319,6 +319,30 @@ test('goes on scrolling with the keys once the row they began at is out of sight
     await expect(scroller).toBeFocused();
 });
 
+test('shows the rows of a table come to from another scrolled down', async ({ context, page }) => {
+    const many = (what: string, count: number) => Array.from({ length: count }, (_, i) => `2026-01-01,online,${what},${i}`).join('\n');
+    await mockBackend(context, {
+        ...NOTES,
+        'log/purchases.md': `${PURCHASES}\n[Rentals](/log/rentals.md)\n`,
+        'log/purchases.csv': `day,shop,item,amount\n${many('pen', 1000)}\n`,
+        'log/rentals.md': PURCHASES.replace('# Purchases', '# Rentals'),
+        'log/rentals.csv': `day,shop,item,amount\n${many('paper', 40)}\n`,
+    });
+    await page.goto('/note/log/purchases.md');
+    const scroller = page.locator('.table-view .scroller');
+    for (const coming of ['for the first time', 'again']) {
+        await test.step(coming, async () => {
+            await expect(rows(page).first()).toHaveText(/pen999$/);
+            await scroller.evaluate((element) => element.scrollTo(0, 20_000));
+            await expect(rows(page).first()).not.toHaveText(/pen999$/);
+            await page.getByRole('link', { name: 'Rentals' }).first().click();
+            await expect(rows(page).first()).toHaveText(/paper39$/);
+            await expect(rows(page).first()).toBeInViewport();
+            await page.goBack();
+        });
+    }
+});
+
 test('shows ten thousand rows again within 0.3 s, drawing those in sight', async ({ context, page }) => {
     const many = Array.from({ length: 10_000 }, (_, i) => `2026-01-01,online,pen,${i}`);
     await mockBackend(context, { ...NOTES, 'log/purchases.csv': `day,shop,item,amount\n${many.join('\n')}\n` });

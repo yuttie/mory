@@ -295,6 +295,8 @@ const observer = new ResizeObserver(([entry]) => {
     height.value = entry.contentRect.height;
 });
 watch(scroller, (element, _before, onCleanup) => {
+    // Another element than the one scrolled until now, as each table read for the first time is drawn in.
+    scrollTop.value = element?.scrollTop ?? 0;
     if (element !== null) {
         observer.observe(element);
         onCleanup(() => observer.unobserve(element));
@@ -305,6 +307,7 @@ watch(csv, (path) => {
     query.value = '';
     ordering.value = null;
     dialogIsOpen.value = false;
+    scroller.value?.scrollTo({ top: 0 });
     void tables.load(path);
 }, { immediate: true });
 
