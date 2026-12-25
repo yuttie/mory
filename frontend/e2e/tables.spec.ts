@@ -185,6 +185,17 @@ test('changes and deletes a row', async ({ context, page }) => {
     await expect(rows(page)).toHaveText([/pen/]);
 });
 
+test('sends of a changed row only what was changed, whatever white space the rest has', async ({ context, page }) => {
+    const repository = await mockBackend(context, { ...NOTES, 'log/purchases.csv': 'day,shop,item,amount\n2026-12-20, bazaar ,pen, 1\n' });
+    await page.goto('/note/log/purchases.md');
+    await rows(page).first().click();
+    const form = dialog(page, 'Change a row of Purchases');
+    await form.getByLabel('day').fill('2026-12-21');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+    expect(repository.tableChanges[0].changes).toEqual([{ kind: 'update', row: 0, values: { day: '2026-12-21' } }]);
+});
+
 test('makes a table from its name and what its note says of the columns', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/tables');
