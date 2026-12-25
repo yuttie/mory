@@ -398,7 +398,7 @@ describe('completionsAt, a table', () => {
         expect(labels(table('  key: |\n'))).toEqual(['name']);
         expect(labels(table('    slot: { type: choice, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
         expect(labels(table('    slot: { type: choices, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
-        expect(labels(table('    slot: { type: choices, default: | }\n'))).toEqual(['a;b']);
+        expect(labels(table('    slot: { type: choices, default: | }\n'))).toEqual([]);
     });
 
     // Enter takes the first offer the editor finds the typed letters in, in their order, so one that holds

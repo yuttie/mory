@@ -451,10 +451,9 @@
             "pattern": "^(?!=)"
         },
         "table-default-choices": {
-            "description": "What a new row holds unless it says otherwise: any of the options.",
+            "description": "What a new row holds unless it says otherwise: any of the options, with a \";\" between them.",
             "type": ["string", "number", "boolean"],
-            "pattern": "^(?!=)",
-            "examples": ["a;b"]
+            "pattern": "^(?!=)"
         },
         "table-text": {
             "description": "Any text.",
@@ -597,7 +596,7 @@
                 },
                 "required": { "description": "Whether each row must hold one.", "type": "boolean" },
                 "default": {
-                    "description": "What a new row holds unless it says otherwise.",
+                    "description": "What a new row holds unless it says otherwise: any of the options, with a \";\" between them.",
                     "$ref": "#/definitions/table-default-choices"
                 },
                 "options": {
