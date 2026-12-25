@@ -496,7 +496,7 @@ function unknownKeys(metadata: unknown, notePath: string): { path: string[]; mes
             for (const key of strangers) {
                 // One the mapping holds already is not what was meant.
                 const meant = nearestOf(key, missing);
-                if (path.length > 0 || (!KEYS_OF_OTHERS.has(key) && nearestOf(key, new Set(offered)) !== undefined)) {
+                if (path.length > 0 || (!KEYS_OF_OTHERS.has(key.toLowerCase()) && nearestOf(key, new Set(offered)) !== undefined)) {
                     unknown.push({
                         path: [...path, key].map(String),
                         message: `${key} is no key mory reads here.${meant === undefined ? '' : ` Did you mean ${meant}?`}`,
