@@ -8,6 +8,7 @@
         v-bind:persistent="busy || isTouched"
         max-width="560"
         scrollable
+        v-on:after-leave="returnFocus"
     >
         <v-card v-bind:title="`${row === null ? 'Add to' : 'Change a row of'} ${name}`">
             <v-card-text>
@@ -292,6 +293,7 @@ const made = ref<Table | null>(null);
 const before = ref<RowValues>({});
 // The defaults the new row began with.
 let given: RowValues = {};
+let opener: HTMLElement | null = null;
 const busy = ref(false);
 const failure = ref<string | null>(null);
 const confirming = ref(false);
@@ -317,6 +319,7 @@ watch(open, (isOpen) => {
 }, { immediate: true });
 
 function begin(): void {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const { table } = tables.of(props.csv);
     made.value = table;
     failure.value = null;
@@ -333,6 +336,14 @@ function begin(): void {
         if (to !== undefined && to !== props.csv) {
             void tables.load(to);
         }
+    }
+}
+
+// To the row or the button it was opened from, for the keys to go on from there: Vuetify gives the focus
+// back only to a dialog's activator.
+function returnFocus(): void {
+    if (opener?.isConnected && (document.activeElement === null || document.activeElement === document.body)) {
+        opener.focus({ preventScroll: true });
     }
 }
 
