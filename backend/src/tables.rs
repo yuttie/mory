@@ -811,9 +811,7 @@ pub(crate) fn commit(
         models::check_path(path.as_bytes())?;
         let blob = repo.blob(table.data.render().as_bytes()).context("failed to write the blob")?;
         if !table.made {
-            if let Some(taken) = models::path_taken(&index, path.as_bytes()) {
-                return Err(models::conflict(path.as_bytes(), &taken).into());
-            }
+            making(&index, path)?;
         }
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
         if *path != own {
@@ -821,10 +819,7 @@ pub(crate) fn commit(
         }
     }
     for (path, content) in &notes {
-        // As every write looks: staging it would take away a file named as the directory it goes in.
-        if let Some(taken) = models::path_taken(&index, path.as_bytes()) {
-            return Err(models::conflict(path.as_bytes(), &taken).into());
-        }
+        making(&index, path)?;
         let content = crate::creation::held(path, content.as_bytes(), None)?;
         let blob = repo.blob(&content).context("failed to write the blob")?;
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
@@ -844,6 +839,18 @@ pub(crate) fn commit(
         others,
         notes: notes.into_iter().map(|(path, _)| path).collect(),
     }))
+}
+
+/// Whether a change may make the file at `path`, as every other write asks: staging it would take
+/// away a file named as the directory it goes in, and one in the task tree is read as a task.
+fn making(index: &Index, path: &str) -> Result<()> {
+    if crate::task_moves::saving(path).is_err() {
+        return Err(Refused(format!("{path} was not made: a file there is read as a task. Declare the table in a note outside {}.", crate::tasks::TASKS_DIR)).into());
+    }
+    match models::path_taken(index, path.as_bytes()) {
+        Some(taken) => Err(models::conflict(path.as_bytes(), &taken).into()),
+        None => Ok(()),
+    }
 }
 
 fn message_for(csv: &str, changes: &[Change]) -> String {
