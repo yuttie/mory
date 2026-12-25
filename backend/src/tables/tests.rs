@@ -461,6 +461,22 @@ fn a_file_that_does_not_read_is_refused_whole() {
     assert!(meals[0].contains("two columns are named"), "{meals:?}");
 }
 
+#[test]
+fn a_table_whose_note_does_not_read_is_neither_changed_nor_left_behind() {
+    let fixture = fixture();
+    let broken = FOOD_NOTE.replace("name: text", "name: text: x");
+    crate::models::commit_save(&fixture.repo, "log/food.md", broken.as_bytes(), "By hand").unwrap();
+    let view = read(&fixture.repo, "log/food.csv").unwrap().unwrap();
+    assert_eq!((view.note.as_deref(), view.suggestion, view.rows.len()), (Some("log/food.md"), None, 3));
+    assert_eq!(view.problem_count, 1);
+    assert!(view.problems[0].message.contains("does not read"), "{:?}", view.problems);
+    // Its key is not known, so neither is what names the row.
+    let said = refused(&fixture, "log/food.csv", &view.version, &[Change::Delete { row: 0 }]);
+    assert!(said.ends_with("Mend it first."), "{said}");
+    commit_rename_in_place(&fixture.repo, "log/food.md", "foods.md", None, false).unwrap().unwrap();
+    assert_eq!(text(&fixture, "log/foods.csv"), FOOD);
+}
+
 /// The fixture both halves read: what moried says of a schema, the web app's validator of the same
 /// note must say alike.
 #[test]

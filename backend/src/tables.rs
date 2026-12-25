@@ -187,6 +187,8 @@ pub struct Schema {
     pub key: Option<String>,
     /// What of it is not read, one sentence each.
     pub problems: Vec<String>,
+    /// Whether the frontmatter it is in does not read, so that nothing is known of it.
+    pub unread: bool,
 }
 
 fn scalar(value: &Value) -> Option<String> {
@@ -392,6 +394,20 @@ impl<'a> Files<'a> {
         (metadata, title)
     }
 
+    /// The schema and the title of the note at `path`. Frontmatter that does not read declares a
+    /// table all the same where it has a line for one: its rows are not to be taken for a file's no
+    /// note says anything of, and changed as text.
+    fn schema(&self, path: &str) -> (Option<Schema>, Option<String>) {
+        let (metadata, title) = self.note(path);
+        let schema = schema_of(path, metadata.as_ref()).or_else(|| {
+            let why = metadata.as_ref()?.as_mapping().filter(|keys| keys.len() == 1)?.get("error")?.as_str()?;
+            let declared = self.text(path)?.ok()?.lines().any(|line| line.starts_with("table:"));
+            let problem = format!("The frontmatter of {path} does not read, so nothing is known of its columns: {why}.");
+            declared.then(|| Schema { problems: vec![problem], unread: true, ..Schema::default() })
+        });
+        (schema, title)
+    }
+
     /// Every note that declares a table whose CSV file is there.
     fn tables(&self) -> Vec<String> {
         let mut notes: Vec<String> = self.blobs
@@ -435,8 +451,7 @@ impl Table {
         let Some((note, csv)) = paths_of(path) else {
             return Ok(None);
         };
-        let (metadata, title) = files.note(&note);
-        let schema = schema_of(&note, metadata.as_ref());
+        let (schema, title) = files.schema(&note);
         let data = match files.text(&csv) {
             Some(text) => text
                 .and_then(|text| Csv::parse(&text))
@@ -551,7 +566,7 @@ fn view(files: &Files, table: &Table) -> View {
     }
     for (column, place) in &columns {
         let name = Some(column.name.as_str());
-        if table.schema.is_some() && !column.declared {
+        if table.schema.as_ref().is_some_and(|schema| !schema.unread) && !column.declared {
             found(None, name, format!("The schema has no field {}, so it is read as text.", column.name));
         }
         let named = match (column.kind, &column.to) {
@@ -805,6 +820,9 @@ pub(crate) fn commit(
     let Some(table) = Table::read(&files, path)? else {
         return Ok(None);
     };
+    if let Some(schema) = table.schema.as_ref().filter(|schema| schema.unread) {
+        return Err(Refused(format!("{} Mend it first.", schema.problems.join(" "))).into());
+    }
     let own = table.csv.clone();
     let held = files.blobs.get(&own).map(|oid| format!("\"{oid}\""));
     let current = held.as_deref().is_some_and(|held| models::same_version(version, held)) || (held.is_none() && version == "absent");
@@ -1257,8 +1275,7 @@ pub(crate) fn carried(repo: &Repository, index: &Index, renames: &mut Vec<(Strin
         return Ok(());
     };
     let files = Files::new(repo, index);
-    let declares = files.note(&note).0.is_some_and(|metadata| metadata.get("table").is_some());
-    if !declares || !files.blobs.contains_key(&csv) {
+    if !files.blobs.contains_key(&csv) || files.schema(&note).0.is_none() {
         return Ok(());
     }
     if from == csv {
