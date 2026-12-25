@@ -391,6 +391,27 @@ fn a_table_moves_with_its_note_and_is_still_named() {
 }
 
 #[test]
+fn a_table_named_with_quotes_is_followed_again() {
+    let fixture = fixture();
+    let schema = |to: &str| MEALS_NOTE.replace("to: food.csv", &format!("to: {to}"));
+    let mut from = "food.md";
+    for (name, to) in [
+        ("the \"best\".md", r#""the \"best\".csv""#),
+        ("Tom's.md", r#""Tom's.csv""#),
+        ("food.md", "food.csv"),
+    ] {
+        commit_rename_in_place(&fixture.repo, &format!("log/{from}"), name, None, false).unwrap().unwrap();
+        assert_eq!(text(&fixture, "log/meals.md"), schema(to));
+        from = name;
+    }
+    // As YAML spells one in single quotes, by hand.
+    commit_rename_in_place(&fixture.repo, "log/food.md", "Tom's.md", None, false).unwrap().unwrap();
+    crate::models::commit_save(&fixture.repo, "log/meals.md", schema("'Tom''s.csv'").as_bytes(), "By hand").unwrap();
+    commit_rename_in_place(&fixture.repo, "log/Tom's.md", "food.md", None, false).unwrap().unwrap();
+    assert!(text(&fixture, "log/meals.md").contains("to: food.csv,"));
+}
+
+#[test]
 fn a_cell_that_names_no_note_is_left_as_its_table_moves() {
     let fixture = fixture();
     let rows = b"name,kcal,memo\negg,142,with soy sauce\nmilk,61,../note.md\n";
