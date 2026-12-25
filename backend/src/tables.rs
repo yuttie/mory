@@ -835,7 +835,10 @@ pub(crate) fn commit(
     else {
         let named = models::content_named(repo, version)
             .and_then(|content| String::from_utf8(content).ok())
-            .and_then(|text| Csv::parse(&text).ok());
+            .and_then(|text| Csv::parse(&text).ok())
+            // The version of the note, or of another table, is one too, but of other columns: rows
+            // read there would all be new here, and one to add would be taken for one added since.
+            .filter(|named| named.header.values().iter().all(|name| table.data.column(name).is_some()));
         Some(named.ok_or_else(|| Refused(format!("{version} is no version of {own}: read the table again.")))?)
     };
     let places = Places::new(then.as_ref(), &table.data);
