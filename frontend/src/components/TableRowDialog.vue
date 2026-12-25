@@ -335,12 +335,15 @@ function rowOf(table: Table | null, row: number): RowValues {
     return Object.fromEntries((table?.columns ?? []).map((column, index) => [column.name, table!.rows[row]?.[index] ?? '']));
 }
 
-// As moried works them out for a row added without them, so that its reader sees them first.
+// As moried works them out for a row added without them, so that its reader sees them first. A
+// checkbox shows no difference between unticked and not said, so one that must say is `false`.
 function defaults(): RowValues {
     const { today, now, zone } = presentIn(zones.zone);
     return Object.fromEntries(columns.value.map((column) => [
         column.name,
-        column.default === '=today' ? today : column.default === '=now' ? withOffset(now, zone) : column.default ?? '',
+        column.default === '=today' ? today
+            : column.default === '=now' ? withOffset(now, zone)
+            : column.default ?? (column.type === 'checkbox' && column.required ? 'false' : ''),
     ]));
 }
 

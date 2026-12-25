@@ -154,6 +154,20 @@ test('takes a datetime typed a digit at a time', async ({ context, page }) => {
     expect(repository.tableChanges[0].changes).toMatchObject([{ kind: 'update', values: { at: expect.stringMatching(/^2025-03-04 \d\d:15:30[+-]\d\d:\d\d$/) } }]);
 });
 
+test('records a checkbox that must say as unticked where it is left so', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'pay.md': '---\ntable:\n    fields:\n        what: text\n        paid: { type: checkbox, required: true }\n        home: checkbox\n---\n\n# Payments\n',
+    });
+    await page.goto('/note/pay.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = dialog(page, 'Add to Payments');
+    await expect(form.getByLabel('what')).toBeFocused();
+    await form.getByLabel('what').fill('rent');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page)).toHaveCount(1);
+    expect(repository.tableChanges[0].changes).toEqual([{ kind: 'add', values: { what: 'rent', paid: 'false', home: '' } }]);
+});
+
 test('adds the row a relation names on the way', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/note/log/meals.md');
