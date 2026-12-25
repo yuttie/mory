@@ -41,6 +41,7 @@ describe('frontmatterProblems', () => {
         expect(frontmatterProblems('---\ntags: [a]\n\n# A\n', note, present)).toEqual([
             { from: 0, to: 3, line: 1, severity: 'error', message: 'The frontmatter has no --- line to end it, so nothing reads it.' },
         ]);
+        expect(frontmatterProblems('---\ntable:\n  fields:\n    day: date\n\n# A\n', note, present)).toHaveLength(1);
         expect(frontmatterProblems('---\nWords.\n\n# A\n', note, present)).toEqual([]);
     });
 
