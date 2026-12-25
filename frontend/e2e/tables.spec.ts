@@ -81,6 +81,12 @@ test('shows a CSV file no note declares as text, and gives it as text when asked
     await expect(page.locator('.table-view')).toHaveCount(0);
 });
 
+test('opens as text a file named in capitals, which no table is read from', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'log/OLD.CSV': 'name,kcal\negg,151\n' });
+    await page.goto('/note/log/OLD.CSV');
+    await expect(page.locator('.cm-content').getByText('egg,151')).toBeVisible();
+});
+
 test('adds rows one after another without waiting for moried', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     // Held until both rows are on the screen.

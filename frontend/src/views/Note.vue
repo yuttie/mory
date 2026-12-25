@@ -626,7 +626,8 @@ const editorMode = computed(() => {
     }
 });
 
-const isCsv = computed(() => /\.csv$/i.test(notePath.value));
+// As moried takes one, and the listing: `X.CSV` is a text like any other.
+const isCsv = computed(() => notePath.value.endsWith('.csv'));
 
 // Whether the listing, or the text as it stands, says the note declares a table. The listing says it
 // before the note is read, so the table is on its way at once.
