@@ -135,9 +135,26 @@ export const useTablesStore = defineStore('tables', () => {
         return of(csv).adding.filter((row) => before?.rows.includes(row) !== true);
     }
 
+    // A row is shown as soon as it is added, and the dialog that held it is closed or holds the next: the
+    // page is all there is of it until moried has it.
+    let underWay = 0;
+    function askToStay(event: BeforeUnloadEvent): void {
+        event.preventDefault();
+        event.returnValue = '';
+    }
+
     // One change of a table after another, since each is made of the rows as the one before left them.
     function inTurn<T>(csv: string, make: () => Promise<T>): Promise<T> {
-        const made = (queues.get(csv) ?? Promise.resolve()).then(make);
+        if (underWay === 0) {
+            window.addEventListener('beforeunload', askToStay);
+        }
+        underWay += 1;
+        const made = (queues.get(csv) ?? Promise.resolve()).then(make).finally(() => {
+            underWay -= 1;
+            if (underWay === 0) {
+                window.removeEventListener('beforeunload', askToStay);
+            }
+        });
         queues.set(csv, made.catch(() => undefined));
         return made;
     }

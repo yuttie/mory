@@ -39,6 +39,7 @@ const answered = (version: string, rows: string[][]) => ({ table: table(version,
 const changed: TableChanged = { commit: 'c', version: 'v2', others: [], notes: [] };
 
 beforeEach(() => {
+    vi.stubGlobal('window', new EventTarget());
     setActivePinia(createPinia());
     mocks.kept.clear();
     mocks.api.getTable.mockReset();
@@ -136,5 +137,25 @@ describe('adding', () => {
         expect(store.of('a.csv')).toMatchObject({ table: { version: 'v5' }, adding: [] });
         await store.add('a.csv', { x: '11' });
         expect(mocks.files.changeTable.mock.calls.map(([, version]) => version)).toEqual(['v1', 'v2', 'v1', 'v4', 'v5']);
+    });
+
+    it('asks before the page is left for as long as a change is on its way', async () => {
+        const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+        const store = useTablesStore();
+        mocks.api.getTable.mockResolvedValue(answered('v1', []));
+        await store.load('a.csv');
+        let answer!: (value: TableChanged) => void;
+        mocks.files.changeTable.mockReturnValueOnce(new Promise<TableChanged>((resolve) => {
+            answer = resolve;
+        })).mockRejectedValueOnce(refusal(409, 'x is required.'));
+        expect(asks()).toBe(false);
+        const one = store.add('a.csv', { x: '1' });
+        const two = store.add('a.csv', { x: '' });
+        expect(asks()).toBe(true);
+        answer(changed);
+        await one;
+        expect(asks()).toBe(true);
+        await expect(two).rejects.toThrow('x is required.');
+        expect(asks()).toBe(false);
     });
 });
