@@ -397,6 +397,8 @@ describe('completionsAt, a table', () => {
     it('offers the columns for the key, and the options for a default', () => {
         expect(labels(table('  key: |\n'))).toEqual(['name']);
         expect(labels(table('    slot: { type: choice, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
+        expect(labels(table('    slot: { type: choices, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
+        expect(labels(table('    slot: { type: choices, default: | }\n'))).toEqual(['a;b']);
     });
 
     // Enter takes the first offer there is, so one that a whole value begins would be written in its place.

@@ -198,9 +198,11 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
         const fields = valueAt(['table', 'fields'], place.metadata);
         return isMapping(fields) ? Object.keys(fields).map((value) => ({ value })) : [];
     }
-    if (kinds.includes('table-default-choice')) {
+    if (kinds.includes('table-default-choice') || kinds.includes('table-default-choices')) {
         const options = valueAt([...place.path.slice(0, -1), 'options'], place.metadata);
-        return Array.isArray(options) ? options.map((value) => ({ value })) : [];
+        if (Array.isArray(options)) {
+            return options.map((value) => ({ value }));
+        }
     }
     if (kinds.includes('event-weekday')) {
         return weekdaysAt(place);
