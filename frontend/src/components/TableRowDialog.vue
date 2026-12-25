@@ -15,10 +15,13 @@
             v-bind:subtitle="begun === undefined ? undefined : `Add to ${name}`"
         >
             <v-card-text>
+                <!-- Drawn anew for each row an action goes on to, for the focus to begin in it. -->
                 <v-form
                     v-bind:id="formId"
+                    v-bind:key="round"
                     ref="form"
                     v-on:submit.prevent="save(false)"
+                    v-on:focusin="onFocus"
                 >
                     <div
                         v-for="(column, index) of shown"
@@ -185,6 +188,28 @@
                     Delete this row?
                 </v-alert>
             </v-card-text>
+            <!-- Below what scrolls, so that they are there however many fields the row has. -->
+            <div
+                v-if="rowActions.length > 0 && !confirming"
+                class="row-actions"
+                role="group"
+                v-bind:aria-labelledby="`${formId}-then`"
+            >
+                <span
+                    v-bind:id="`${formId}-then`"
+                    class="then text-caption text-medium-emphasis"
+                >{{ row === null ? 'Add, then' : isTouched ? 'Save, then' : 'From this row' }}</span>
+                <v-btn
+                    v-for="action of rowActions"
+                    v-bind:key="action.name"
+                    variant="tonal"
+                    size="small"
+                    v-bind:disabled="busy"
+                    v-on:click="goOnWith(action)"
+                >
+                    {{ action.name }}
+                </v-btn>
+            </div>
             <v-card-actions v-if="confirming">
                 <v-spacer />
                 <v-btn
@@ -223,7 +248,7 @@
                     {{ added > 0 && !isTouched ? 'Close' : 'Cancel' }}
                 </v-btn>
                 <v-btn
-                    v-if="row === null && !once && begun?.isOfRow !== true"
+                    v-if="row === null && !once"
                     v-bind:disabled="busy"
                     v-on:click="save(true)"
                 >
@@ -263,7 +288,10 @@ import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
 import { isPlanDate } from '@/plans';
 import { presentIn } from '@/present';
-import { type BegunRow, type ColumnType, type RowValues, type Table, type TableChange, type TableColumn, choicesOf, faultOf, SEPARATOR } from '@/tables';
+import {
+    type BegunRow, type ColumnType, type RowValues, type Table, type TableAction, type TableChange, type TableColumn,
+    begunBy, begunFrom, choicesOf, faultOf, isWorkedOut, placeOf, rowAt, SEPARATOR,
+} from '@/tables';
 import { taskInstant, withOffset } from '@/urgency';
 
 const props = defineProps<{
@@ -282,6 +310,8 @@ const emit = defineEmits<{
     /// Once moried has it, with the table it was added to.
     (e: 'added', values: RowValues, csv: string): void;
     (e: 'note', path: string): void;
+    /// To go on to a row begun from the one held here, to be added to the table at `csv`.
+    (e: 'next', row: BegunRow, csv: string): void;
 }>();
 
 const open = defineModel<boolean>({ required: true });
@@ -318,49 +348,73 @@ const making = ref<{ open: boolean; csv: string; column: string; initial: RowVal
 
 // Whether the fields an action has nobody go over are shown all the same.
 const isWhole = ref(false);
+// How many rows the dialog has held.
+const round = ref(0);
+// Whether the first field is still to take the focus with what an action put in it.
+let isToSelect = false;
 
 const columns = computed(() => (made.value?.columns ?? []).filter((column) => column.formula === undefined));
 const shown = computed(() => {
     const edit = props.begun?.edit ?? [];
     return isWhole.value || edit.length === 0 ? columns.value : columns.value.filter((column) => edit.includes(column.name));
 });
+const rowActions = computed(() => (props.once ? [] : made.value?.row_actions ?? []));
 const name = computed(() => made.value?.title ?? nameOf(props.csv));
 const isTouched = computed(() => columns.value.some((column) => values[column.name] !== before.value[column.name]));
-// The first field a new row is typed in: past a date, which its default mostly has right.
-const firstTyped = computed(() => (props.row === null
-    ? shown.value.findIndex((column) => column.unread !== true && before.value[column.name] === '' && chipsOf(column) === null && column.type !== 'checkbox')
-    : -1));
+// The first field a new row is typed in: past a date, which its default mostly has right, and any other
+// that is filled in, unless an action filled in them all.
+const firstTyped = computed(() => {
+    if (props.row !== null) {
+        return -1;
+    }
+    const isTyped = (column: TableColumn) => column.unread !== true && chipsOf(column) === null && column.type !== 'checkbox';
+    const first = shown.value.findIndex((column) => isTyped(column) && before.value[column.name] === '');
+    return first >= 0 || props.begun === undefined ? first : shown.value.findIndex((column) => isTyped(column) && column.type !== 'date' && column.type !== 'datetime');
+});
 
 function nameOf(csv: string): string {
     return tables.of(csv).table?.title ?? csv.slice(csv.lastIndexOf('/') + 1).replace(/\.csv$/, '');
 }
 
-watch(open, (isOpen) => {
-    if (isOpen) {
+watch([open, () => props.begun], ([isOpen, begun], [wasOpen, before]) => {
+    if (isOpen && wasOpen !== true) {
+        opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        added.value = 0;
+        begin();
+    }
+    else if (isOpen && begun !== before) {
         begin();
     }
 }, { immediate: true });
 
 function begin(): void {
-    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    round.value += 1;
     const { table } = tables.of(props.csv);
     made.value = table;
     failure.value = null;
     confirming.value = false;
-    added.value = 0;
     isWhole.value = false;
     making.value = null;
     for (const name of Object.keys(unpicked)) {
         delete unpicked[name];
     }
     given = defaults();
-    fill(props.row === null ? { ...given, ...props.begun?.values, ...props.initial } : rowOf(table, props.row));
+    fill(props.row === null ? { ...given, ...props.begun?.values, ...props.initial } : table === null ? {} : rowAt(table, props.row));
     // The rows a relation names, which may never have been read, or have changed since.
     for (const to of new Set(columns.value.map((column) => column.to))) {
         if (to !== undefined && to !== props.csv) {
             void tables.load(to);
         }
     }
+    isToSelect = props.begun !== undefined && firstTyped.value >= 0;
+}
+
+// What an action put in the first field is mostly typed over, as the weight of the set before is.
+function onFocus({ target }: FocusEvent): void {
+    if (isToSelect && target instanceof HTMLInputElement) {
+        target.select();
+    }
+    isToSelect = false;
 }
 
 // To the row or the button it was opened from, for the keys to go on from there: Vuetify gives the focus
@@ -374,10 +428,6 @@ function returnFocus(): void {
 function fill(row: RowValues): void {
     before.value = Object.fromEntries(columns.value.map((column) => [column.name, row[column.name] ?? '']));
     Object.assign(values, before.value);
-}
-
-function rowOf(table: Table | null, row: number): RowValues {
-    return Object.fromEntries((table?.columns ?? []).map((column, index) => [column.name, table!.rows[row]?.[index] ?? '']));
 }
 
 // As moried works them out for a row added without them, so that its reader sees them first. A
@@ -532,10 +582,8 @@ function named(row: RowValues): void {
     }
 }
 
-async function save(goOn: boolean): Promise<void> {
-    if (busy.value || confirming.value) {
-        return;
-    }
+/// The row as it is to be sent, or `null` where something in it is not taken, which is then shown.
+async function checked(): Promise<RowValues | null> {
     // A combobox keeps what was typed in it only as the focus leaves it.
     (document.activeElement as HTMLElement | null)?.blur();
     await nextTick();
@@ -545,17 +593,146 @@ async function save(goOn: boolean): Promise<void> {
         await nextTick();
     }
     if (!(await form.value!.validate()).valid) {
-        return;
+        return null;
     }
     // The key too: a relation is read without white space around it, so could not name one that has any,
     // as a phone's keyboard leaves after a word it completes.
-    const written = Object.fromEntries(columns.value
+    return Object.fromEntries(columns.value
         .filter((column) => column.unread !== true)
         .map((column) => [column.name, column.type === 'text' && !isKey(column) ? values[column.name] : values[column.name].trim()]));
+}
+
+// What was typed over, and nothing for having been trimmed here: moried would hold a cell nobody touched
+// to its type.
+function changedOf(written: RowValues): RowValues {
+    return Object.fromEntries(Object.entries(written).filter(([column]) => values[column] !== before.value[column]));
+}
+
+/// Writes the row held, if it is new or was changed, and goes on to the one `action` begins from it.
+async function goOnWith(action: TableAction): Promise<void> {
+    if (busy.value) {
+        return;
+    }
+    const { csv, row } = props;
+    const written = row === null || isTouched.value ? await checked() : null;
+    if (row === null || isTouched.value) {
+        if (written === null || busy.value) {
+            return;
+        }
+        if (row === null && isBlank(written)) {
+            failure.value = BLANK;
+            return;
+        }
+    }
+    const into = action.into ?? csv;
+    busy.value = true;
+    failure.value = null;
+    try {
+        // Before anything is written: with nowhere to go on to, the row would stay here, to be added twice.
+        if (await tables.ready(into) === null) {
+            failure.value = `${into} could not be read${tables.of(into).error === null ? '' : `: ${tables.of(into).error}`}.`;
+            return;
+        }
+        if (row === null && !isWorkedOut(action)) {
+            addBehind(written!);
+            added.value += 1;
+            emit('next', begunFrom(action, written!), into);
+            return;
+        }
+        const place = written === null ? row : await writtenAt(written);
+        if (place !== null && open.value) {
+            emit('next', begunBy(made.value!, action, place), into);
+        }
+    }
+    finally {
+        busy.value = false;
+    }
+}
+
+/// Writes the row held and waits for moried to have it, since what an action sets by a formula is worked
+/// out there. Returns its place in the table as it then is, which `made` becomes, or `null` where the
+/// row was not written, which is said.
+async function writtenAt(written: RowValues): Promise<number | null> {
+    const { csv, row } = props;
+    const changed = row === null ? written : changedOf(written);
+    const expected = row === null ? written : { ...before.value, ...changed };
+    let left: string;
+    try {
+        const answer = row === null ? await tables.add(csv, written) : await tables.change(made.value!, [{ kind: 'update', row, values: changed }]);
+        if (row === null && answer.commit === null) {
+            failure.value = `The row was not added: ${ALIKE}`;
+            return null;
+        }
+        left = answer.version;
+    }
+    catch (error) {
+        failure.value = row === null && isUnanswered(error) ? `No answer came (${messageOf(error)}). ${LOOK}` : messageOf(error);
+        return null;
+    }
+    if (row === null) {
+        added.value += 1;
+        emit('added', written, csv);
+    }
+    const { table } = tables.of(csv);
+    const place = table === null ? null : placeOf(table, expected, row, left);
+    if (place === null) {
+        // Written, though the table shown is not read since: left here, it would be added again.
+        appStore.tellLate(`The row of ${name.value} was saved, but the table could not be read again to go on from it.`);
+        open.value = false;
+        return null;
+    }
+    made.value = table;
+    return place;
+}
+
+function isBlank(row: RowValues): boolean {
+    return Object.values(row).every((value) => value === '');
+}
+
+const BLANK = 'Fill in something first.';
+const LOOK = 'Look whether it is there before adding it again.';
+// moried cannot tell a second row alike from the one before sent again, and so passes it over.
+const ALIKE = 'one that reads the same was added since the table was read. Add it again if it is another.';
+
+// Without an answer it may have been written all the same, and one sent again would be a second.
+function isUnanswered(error: unknown): boolean {
+    return error instanceof Error && error.cause === undefined && statusOf(error) === undefined;
+}
+
+/// Adds a row without waiting for it. What goes wrong is told over whatever is shown by then, with the
+/// row to copy: the dialog may hold the next.
+function addBehind(written: RowValues): void {
+    const { csv } = props;
+    const table = name.value;
+    const tell = (why: string, what = 'was not added') => {
+        const lost = Object.entries(written).filter(([, value]) => value !== '').map(([column, value]) => `${column}: ${value}`).join('\n');
+        appStore.tellLate(`A row ${what} to ${table}: ${why}`, lost);
+    };
+    tables.add(csv, written).then((changed) => {
+        if (changed.commit === null) {
+            tell(ALIKE);
+            return;
+        }
+        emit('added', written, csv);
+    }, (error: unknown) => {
+        if (isUnanswered(error)) {
+            tell(`no answer came (${messageOf(error)}). ${LOOK}`, 'may not have been added');
+            return;
+        }
+        tell(messageOf(error));
+    });
+}
+
+async function save(goOn: boolean): Promise<void> {
+    if (busy.value || confirming.value) {
+        return;
+    }
+    const written = await checked();
+    if (written === null) {
+        return;
+    }
     if (props.row !== null) {
-        // What was typed over, and nothing for having been trimmed here: moried would hold a cell nobody
-        // touched to its type.
-        const changed = Object.fromEntries(Object.entries(written).filter(([column]) => values[column] !== before.value[column]));
+        const changed = changedOf(written);
         if (Object.keys(changed).length === 0) {
             open.value = false;
             return;
@@ -579,33 +756,12 @@ async function save(goOn: boolean): Promise<void> {
         }
         return;
     }
-    if (Object.values(written).every((value) => value === '')) {
-        failure.value = 'Fill in something first.';
+    if (isBlank(written)) {
+        failure.value = BLANK;
         return;
     }
     failure.value = null;
-    const table = name.value;
-    const { csv } = props;
-    // Told over whatever is shown by then, with the row to copy: the dialog may hold the next.
-    const tell = (why: string, what = 'was not added') => {
-        const lost = Object.entries(written).filter(([, value]) => value !== '').map(([column, value]) => `${column}: ${value}`).join('\n');
-        appStore.tellLate(`A row ${what} to ${table}: ${why}`, lost);
-    };
-    tables.add(props.csv, written).then((changed) => {
-        // moried cannot tell a second row alike from this one sent again, and so passed it over.
-        if (changed.commit === null) {
-            tell('one that reads the same was added since the table was read. Add it again if it is another.');
-            return;
-        }
-        emit('added', written, csv);
-    }, (error: unknown) => {
-        // Without an answer it may have been written all the same, and one typed again would be a second.
-        if (error instanceof Error && error.cause === undefined && statusOf(error) === undefined) {
-            tell(`no answer came (${error.message}). Look whether it is there before adding it again.`, 'may not have been added');
-            return;
-        }
-        tell(messageOf(error));
-    });
+    addBehind(written);
     if (!goOn) {
         open.value = false;
         return;
@@ -661,5 +817,19 @@ function messageOf(error: unknown): string {
 <style scoped>
 .field {
     margin-bottom: 12px;
+}
+
+.row-actions {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 24px 0;
+}
+
+/* As wide whichever it says, for the buttons to stay where they are as the row is changed. */
+.then {
+    min-width: 6.5em;
 }
 </style>

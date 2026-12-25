@@ -78,6 +78,14 @@ export const useTablesStore = defineStore('tables', () => {
         return state.promise;
     }
 
+    /// The table at `path`, read first where it has not been, or `null` where it cannot be.
+    async function ready(path: string): Promise<Table | null> {
+        if (of(path).table === null) {
+            await load(path);
+        }
+        return of(path).table;
+    }
+
     async function read(csv: string): Promise<void> {
         const began = session;
         const before = left.get(csv);
@@ -218,5 +226,5 @@ export const useTablesStore = defineStore('tables', () => {
         }
     }, { flush: 'sync' });
 
-    return { of, load, change, add };
+    return { of, load, ready, change, add };
 });

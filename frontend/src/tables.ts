@@ -255,8 +255,6 @@ export function isNumeric(column: TableColumn): boolean {
 /// row to have its own.
 export interface BegunRow {
     title: string;
-    /// Whether it is begun from a row, so that another begun the same way would be the same.
-    isOfRow: boolean;
     values: RowValues;
     clock: Record<string, '=today' | '=now'>;
     edit: string[];
@@ -265,23 +263,47 @@ export interface BegunRow {
 /// The row `action` begins, of the row at `row` where it is taken of one, as `act` in
 /// `backend/src/tables.rs` adds it.
 export function begunBy(table: Table, action: TableAction, row: number | null): BegunRow {
-    const values: RowValues = {};
+    return row === null
+        ? begunFrom(action, null)
+        : begunFrom(action, rowAt(table, row), (derived) => table.derived?.[derived]?.[row] ?? '');
+}
+
+/// The row `action` begins from what a row holds, or from none. What a formula sets is moried's to work
+/// out, so `derivedAt` is asked for it: an action that `isWorkedOut` is taken only of a row moried has.
+export function begunFrom(action: TableAction, row: RowValues | null, derivedAt: (derived: number) => string = () => ''): BegunRow {
+    const values: RowValues = row === null ? {} : Object.fromEntries(action.copy.map((name) => [name, row[name] ?? '']));
     const clock: BegunRow['clock'] = {};
-    if (row !== null) {
-        for (const name of action.copy) {
-            values[name] = table.rows[row][table.columns.findIndex((column) => column.name === name)] ?? '';
-        }
-    }
     for (const { column, text = '', derived } of action.set) {
         delete values[column];
         if (derived === undefined && (text === '=today' || text === '=now')) {
             clock[column] = text;
         }
         else {
-            values[column] = derived !== undefined && row !== null ? table.derived?.[derived]?.[row] ?? '' : text;
+            values[column] = derived === undefined ? text : derivedAt(derived);
         }
     }
-    return { title: action.name, isOfRow: row !== null, values, clock, edit: action.edit };
+    return { title: action.name, values, clock, edit: action.edit };
+}
+
+export function isWorkedOut(action: TableAction): boolean {
+    return action.set.some(({ derived }) => derived !== undefined);
+}
+
+/// A row by its columns, those worked out included.
+export function rowAt(table: Pick<Table, 'columns' | 'rows'>, row: number): RowValues {
+    return Object.fromEntries(table.columns.map((column, at) => [column.name, table.rows[row]?.[at] ?? '']));
+}
+
+/// Where the row now is that was just written as `expected`, or `null` where it is not found. Written
+/// at the version `left`, it is where it was put: at `row`, or last where it was added. Another change
+/// may have come since, and it is then the last row that reads so.
+export function placeOf(table: Pick<Table, 'columns' | 'rows' | 'version'>, expected: RowValues, row: number | null, left: string): number | null {
+    if (table.version === left) {
+        return row ?? table.rows.length - 1;
+    }
+    const cells = Object.entries(expected).map(([name, value]) => [table.columns.findIndex((column) => column.name === name), value] as const);
+    const found = table.rows.findLastIndex((held) => cells.every(([at, value]) => held[at] === value));
+    return found < 0 ? null : found;
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true });

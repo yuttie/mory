@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     type ColumnType, type Table, type TableArrangement, type TableColumn,
-    begunBy, datetimeText, faultOf, groupsOf, isTableNote, matching, newTableNote, numberText, placesOf, shownText, sumsOf, widthsOf,
+    begunBy, begunFrom, datetimeText, faultOf, groupsOf, isTableNote, matching, newTableNote, numberText, placeOf, placesOf, shownText, sumsOf, widthsOf,
 } from '@/tables';
 
 import viewCases from '../../fixtures/tables/views.json';
@@ -146,6 +146,30 @@ describe('begunBy', () => {
 
     it('copies what the action copies, and sets over it', () => {
         const action = { name: 'Next', copy: ['day', 'set', 'weight'], set: [{ column: 'set', derived: 0 }, { column: 'day', text: '=today' }, { column: 'memo', text: 'x' }], edit: ['weight'] };
-        expect(begunBy(table, action, 0)).toEqual({ title: 'Next', isOfRow: true, values: { set: '2', weight: '45', memo: 'x' }, clock: { day: '=today' }, edit: ['weight'] });
+        expect(begunBy(table, action, 0)).toEqual({ title: 'Next', values: { set: '2', weight: '45', memo: 'x' }, clock: { day: '=today' }, edit: ['weight'] });
+    });
+
+    it('takes an action of what is typed, or of no row', () => {
+        const action = { name: 'Another', copy: ['day', 'memo'], set: [{ column: 'set', text: '1' }, { column: 'at', text: '=now' }], edit: [] };
+        expect(begunFrom(action, { day: '2026-12-26', set: '4', weight: '45' })).toEqual({ title: 'Another', values: { day: '2026-12-26', memo: '', set: '1' }, clock: { at: '=now' }, edit: [] });
+        expect(begunBy(table, { ...action, copy: [] }, null).values).toEqual({ set: '1' });
+    });
+});
+
+describe('placeOf', () => {
+    const table = {
+        version: 'v2',
+        columns: ['day', 'set'].map((name) => ({ name, type: 'text' as const, required: false, declared: true })),
+        rows: [['1', 'a'], ['2', 'b'], ['1', 'a'], ['3', 'c']],
+    };
+
+    it('is where the row was put, while nothing else changed', () => {
+        expect(placeOf(table, { day: 'x', set: 'x' }, null, 'v2')).toBe(3);
+        expect(placeOf(table, { day: 'x', set: 'x' }, 1, 'v2')).toBe(1);
+    });
+
+    it('is the last that reads so once something did', () => {
+        expect(placeOf(table, { day: '1', set: 'a' }, null, 'v1')).toBe(2);
+        expect(placeOf(table, { day: '9', set: 'a' }, 0, 'v1')).toBeNull();
     });
 });
