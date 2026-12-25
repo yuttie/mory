@@ -275,10 +275,10 @@ onMounted(async () => {
     shadowRoot.value.appendChild(renderedContentDiv.value);
 
     // The room a custom note CSS leaves after the text, for its end to be scrolled up to the top, would
-    // push what follows the text out of sight.
+    // push what follows the text out of sight. Last, over any rule of that CSS alike.
     const followedStyle = document.createElement('style');
     followedStyle.textContent = ':host(.followed) .rendered-content::after { display: none !important; }';
-    renderedContent.before(followedStyle);
+    renderedContent.after(followedStyle);
 
     updateRendered();
     reloadAiActions();
