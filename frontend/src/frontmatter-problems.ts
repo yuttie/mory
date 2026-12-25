@@ -467,6 +467,10 @@ class Places {
 // What is said of a rule is a sentence, and about the whole of it rather than a value it holds.
 const A_RULE = 'repeat';
 
+// Keys other apps give a note at its top, which are nearly mory's by their letters alone: `title` is two
+// from `table`.
+const KEYS_OF_OTHERS = new Set(['title']);
+
 // The keys of mappings the schema describes that it does not know, and leaves be: `categori`. At the
 // top a note may hold keys of its reader's own, so only one that is nearly a key of mory's is told.
 // What it is nearly is one the editor would offer there: `created_at` is moried's to write, and `task`
@@ -492,7 +496,7 @@ function unknownKeys(metadata: unknown, notePath: string): { path: string[]; mes
             for (const key of strangers) {
                 // One the mapping holds already is not what was meant.
                 const meant = nearestOf(key, missing);
-                if (path.length > 0 || nearestOf(key, new Set(offered)) !== undefined) {
+                if (path.length > 0 || (!KEYS_OF_OTHERS.has(key) && nearestOf(key, new Set(offered)) !== undefined)) {
                     unknown.push({
                         path: [...path, key].map(String),
                         message: `${key} is no key mory reads here.${meant === undefined ? '' : ` Did you mean ${meant}?`}`,
