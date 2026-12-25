@@ -57,7 +57,7 @@ function problemsWithout(text: string, span: FrontmatterSpan | null, note: Note)
         return finished(text, [{ ...unread, severity: 'error' }]);
     }
     // A rule drawn across the top of a note is no frontmatter, so only what looks like it is.
-    if (span !== null && /^(?:tags|events|task):/m.test(text.slice(span.from, span.to))) {
+    if (span !== null && /^(?:tags|events|task|table):/m.test(text.slice(span.from, span.to))) {
         return finished(text, [{ from: 0, to: 3, severity: 'error', message: 'The frontmatter has no --- line to end it, so nothing reads it.' }]);
     }
     // There is no other place for it. A note with nothing in it has none, and may be one still loading.
