@@ -299,6 +299,26 @@ test('makes a table from its name and what its note says of the columns', async 
     await expect(page.getByText('No rows yet.')).toBeVisible();
 });
 
+test('goes on scrolling with the keys once the row they began at is out of sight', async ({ context, page }) => {
+    const many = Array.from({ length: 500 }, (_, i) => `2026-01-01,lunch,egg,${i}`);
+    await mockBackend(context, { ...NOTES, 'log/meals.csv': `day,slot,food,amount\n${many.join('\n')}\n` });
+    await page.goto('/note/log/meals.md');
+    const scroller = page.locator('.table-view .scroller');
+    await rows(page).first().focus();
+    let before = -1;
+    for (let pages = 0; pages < 5; pages += 1) {
+        await page.keyboard.press('PageDown');
+        await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(before);
+        // Settled, for the next to be measured from there.
+        await expect.poll(async () => {
+            const last = before;
+            before = await scroller.evaluate((element) => element.scrollTop);
+            return before === last;
+        }).toBe(true);
+    }
+    await expect(scroller).toBeFocused();
+});
+
 test('shows ten thousand rows again within 0.3 s, drawing those in sight', async ({ context, page }) => {
     const many = Array.from({ length: 10_000 }, (_, i) => `2026-01-01,lunch,egg,${i}`);
     await mockBackend(context, { ...NOTES, 'log/meals.csv': `day,slot,food,amount\n${many.join('\n')}\n` });
