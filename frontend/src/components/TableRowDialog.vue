@@ -10,7 +10,10 @@
         scrollable
         v-on:after-leave="returnFocus"
     >
-        <v-card v-bind:title="`${row === null ? 'Add to' : 'Change a row of'} ${name}`">
+        <v-card
+            v-bind:title="begun?.title ?? `${row === null ? 'Add to' : 'Change a row of'} ${name}`"
+            v-bind:subtitle="begun === undefined ? undefined : `Add to ${name}`"
+        >
             <v-card-text>
                 <v-form
                     v-bind:id="formId"
@@ -18,7 +21,7 @@
                     v-on:submit.prevent="save(false)"
                 >
                     <div
-                        v-for="(column, index) of columns"
+                        v-for="(column, index) of shown"
                         v-bind:key="column.name"
                         class="field"
                     >
@@ -156,6 +159,14 @@
                             </template>
                         </v-text-field>
                     </div>
+                    <v-btn
+                        v-if="shown.length < columns.length"
+                        variant="text"
+                        size="small"
+                        v-on:click="isWhole = true"
+                    >
+                        Show all fields
+                    </v-btn>
                 </v-form>
                 <v-alert
                     v-if="failure !== null"
@@ -212,7 +223,7 @@
                     {{ added > 0 && !isTouched ? 'Close' : 'Cancel' }}
                 </v-btn>
                 <v-btn
-                    v-if="row === null && !once"
+                    v-if="row === null && !once && begun?.isOfRow !== true"
                     v-bind:disabled="busy"
                     v-on:click="save(true)"
                 >
@@ -252,7 +263,7 @@ import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
 import { isPlanDate } from '@/plans';
 import { presentIn } from '@/present';
-import { type ColumnType, type RowValues, type Table, type TableChange, type TableColumn, choicesOf, faultOf, SEPARATOR } from '@/tables';
+import { type BegunRow, type ColumnType, type RowValues, type Table, type TableChange, type TableColumn, choicesOf, faultOf, SEPARATOR } from '@/tables';
 import { taskInstant, withOffset } from '@/urgency';
 
 const props = defineProps<{
@@ -261,12 +272,15 @@ const props = defineProps<{
     row: number | null;
     /// What a new row starts with besides its defaults.
     initial?: RowValues;
+    /// What an action began it with, and which fields are to be gone over.
+    begun?: BegunRow;
     /// Whether to add a single row and wait for it, as one that is then to be named needs.
     once?: boolean;
 }>();
 
 const emit = defineEmits<{
-    (e: 'added', values: RowValues): void;
+    /// Once moried has it, with the table it was added to.
+    (e: 'added', values: RowValues, csv: string): void;
     (e: 'note', path: string): void;
 }>();
 
@@ -302,12 +316,19 @@ const confirming = ref(false);
 const added = ref(0);
 const making = ref<{ open: boolean; csv: string; column: string; initial: RowValues } | null>(null);
 
-const columns = computed(() => made.value?.columns ?? []);
+// Whether the fields an action has nobody go over are shown all the same.
+const isWhole = ref(false);
+
+const columns = computed(() => (made.value?.columns ?? []).filter((column) => column.formula === undefined));
+const shown = computed(() => {
+    const edit = props.begun?.edit ?? [];
+    return isWhole.value || edit.length === 0 ? columns.value : columns.value.filter((column) => edit.includes(column.name));
+});
 const name = computed(() => made.value?.title ?? nameOf(props.csv));
 const isTouched = computed(() => columns.value.some((column) => values[column.name] !== before.value[column.name]));
 // The first field a new row is typed in: past a date, which its default mostly has right.
 const firstTyped = computed(() => (props.row === null
-    ? columns.value.findIndex((column) => column.unread !== true && before.value[column.name] === '' && chipsOf(column) === null && column.type !== 'checkbox')
+    ? shown.value.findIndex((column) => column.unread !== true && before.value[column.name] === '' && chipsOf(column) === null && column.type !== 'checkbox')
     : -1));
 
 function nameOf(csv: string): string {
@@ -327,12 +348,13 @@ function begin(): void {
     failure.value = null;
     confirming.value = false;
     added.value = 0;
+    isWhole.value = false;
     making.value = null;
     for (const name of Object.keys(unpicked)) {
         delete unpicked[name];
     }
     given = defaults();
-    fill(props.row === null ? { ...given, ...props.initial } : rowOf(table, props.row));
+    fill(props.row === null ? { ...given, ...props.begun?.values, ...props.initial } : rowOf(table, props.row));
     // The rows a relation names, which may never have been read, or have changed since.
     for (const to of new Set(columns.value.map((column) => column.to))) {
         if (to !== undefined && to !== props.csv) {
@@ -362,12 +384,19 @@ function rowOf(table: Table | null, row: number): RowValues {
 // checkbox shows no difference between unticked and not said, so one that must say is `false`.
 function defaults(): RowValues {
     const { today, now, zone } = presentIn(zones.zone);
-    return Object.fromEntries(columns.value.map((column) => [
-        column.name,
-        column.default === '=today' ? today
-            : column.default === '=now' ? withOffset(now, zone)
-            : column.default ?? (column.type === 'checkbox' && column.required ? 'false' : ''),
-    ]));
+    return Object.fromEntries(columns.value.map((column) => {
+        const written = writtenDefault(column);
+        return [
+            column.name,
+            written === '=today' ? today
+                : written === '=now' ? withOffset(now, zone)
+                : written ?? (column.type === 'checkbox' && column.required ? 'false' : ''),
+        ];
+    }));
+}
+
+function writtenDefault(column: TableColumn): string | undefined {
+    return props.begun?.clock[column.name] ?? column.default;
 }
 
 function labelOf(column: TableColumn): string {
@@ -393,7 +422,7 @@ function itemsOf(column: TableColumn): string[] {
         return column.options;
     }
     const table = made.value;
-    const index = columns.value.indexOf(column);
+    const index = table?.columns.findIndex((one) => one.name === column.name) ?? -1;
     return [...new Set((table?.rows ?? []).flatMap((row) => choicesOf(row[index])))].sort();
 }
 
@@ -418,7 +447,7 @@ function rulesOf(column: TableColumn): (() => true | string)[] {
 // Whether the browser shows what was typed and gives it as nothing, as Firefox does `1,5` in a number:
 // saved, the cell would be empty, and nobody told.
 function isUnreadable(column: TableColumn): boolean {
-    const field = document.getElementById(`${formId}-${columns.value.indexOf(column)}`);
+    const field = document.getElementById(`${formId}-${shown.value.indexOf(column)}`);
     return field instanceof HTMLInputElement && field.validity.badInput;
 }
 
@@ -510,6 +539,11 @@ async function save(goOn: boolean): Promise<void> {
     // A combobox keeps what was typed in it only as the focus leaves it.
     (document.activeElement as HTMLElement | null)?.blur();
     await nextTick();
+    // One that is wrong is no use to be told of where it cannot be seen.
+    if (columns.value.some((column) => !shown.value.includes(column) && rulesOf(column).some((rule) => rule() !== true))) {
+        isWhole.value = true;
+        await nextTick();
+    }
     if (!(await form.value!.validate()).valid) {
         return;
     }
@@ -534,7 +568,7 @@ async function save(goOn: boolean): Promise<void> {
         failure.value = null;
         try {
             await tables.add(props.csv, written);
-            emit('added', written);
+            emit('added', written, props.csv);
             open.value = false;
         }
         catch (error) {
@@ -551,6 +585,7 @@ async function save(goOn: boolean): Promise<void> {
     }
     failure.value = null;
     const table = name.value;
+    const { csv } = props;
     // Told over whatever is shown by then, with the row to copy: the dialog may hold the next.
     const tell = (why: string, what = 'was not added') => {
         const lost = Object.entries(written).filter(([, value]) => value !== '').map(([column, value]) => `${column}: ${value}`).join('\n');
@@ -560,7 +595,9 @@ async function save(goOn: boolean): Promise<void> {
         // moried cannot tell a second row alike from this one sent again, and so passed it over.
         if (changed.commit === null) {
             tell('one that reads the same was added since the table was read. Add it again if it is another.');
+            return;
         }
+        emit('added', written, csv);
     }, (error: unknown) => {
         // Without an answer it may have been written all the same, and one typed again would be a second.
         if (error instanceof Error && error.cause === undefined && statusOf(error) === undefined) {
@@ -578,7 +615,7 @@ async function save(goOn: boolean): Promise<void> {
     // next set of an exercise is. The time it was recorded at is not, unless it was typed.
     const now = defaults();
     for (const column of columns.value) {
-        if (column.default?.startsWith('=') && values[column.name] === given[column.name]) {
+        if (writtenDefault(column)?.startsWith('=') && values[column.name] === given[column.name]) {
             values[column.name] = now[column.name];
         }
     }
