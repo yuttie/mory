@@ -382,6 +382,21 @@ fn a_table_moves_with_its_note_and_is_still_named() {
 }
 
 #[test]
+fn a_table_without_a_row_yet_follows_and_is_followed() {
+    let fixture = fixture();
+    let relation = |to: &str| format!("---\ntable:\n    fields:\n        2026: {{type: relation, to: {to}}}\n---\n");
+    crate::models::commit_save(&fixture.repo, "log/plan.md", relation("food.csv").as_bytes(), "Declare").unwrap();
+    crate::models::commit_save(&fixture.repo, "uses.md", relation("new.csv").as_bytes(), "Declare").unwrap();
+    // The one named moves, then the one naming it, and then one that has no row itself.
+    commit_rename_in_place(&fixture.repo, "log/food.md", "foods.md", None, false).unwrap().unwrap();
+    assert!(text(&fixture, "log/plan.md").contains("to: foods.csv"), "{}", text(&fixture, "log/plan.md"));
+    commit_note_move(&fixture.repo, "log/plan.md", Destination::Into(""), None, false).unwrap().unwrap();
+    assert!(text(&fixture, "plan.md").contains("to: log/foods.csv"), "{}", text(&fixture, "plan.md"));
+    commit_note_move(&fixture.repo, "new.md", Destination::Into("log"), None, false).unwrap().unwrap();
+    assert!(text(&fixture, "uses.md").contains("to: log/new.csv"), "{}", text(&fixture, "uses.md"));
+}
+
+#[test]
 fn a_file_without_a_schema_is_given_one_to_start_from() {
     let fixture = fixture();
     let mut rows = "day,count,weight,done,kind,\"a: b\",link\n".to_owned();
