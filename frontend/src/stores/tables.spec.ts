@@ -114,4 +114,27 @@ describe('adding', () => {
         await two;
         expect(store.of('a.csv').adding).toEqual([]);
     });
+
+    it('names the version the change before left where the read after it failed, and shows its row', async () => {
+        const store = useTablesStore();
+        mocks.api.getTable.mockResolvedValueOnce(answered('v1', [['5']]));
+        await store.load('a.csv');
+        mocks.api.getTable.mockRejectedValue(new Error('Network Error'));
+        mocks.files.changeTable.mockResolvedValueOnce(changed)
+            .mockResolvedValueOnce({ ...changed, version: 'v3' })
+            .mockResolvedValueOnce({ ...changed, version: 'v4' });
+        const made = store.of('a.csv').table!;
+        await store.add('a.csv', { x: '10' });
+        await store.add('a.csv', { x: '10' });
+        expect(store.of('a.csv')).toMatchObject({ table: { version: 'v1' }, adding: [{ x: '10' }, { x: '10' }] });
+        // Its places are of the version it was read as, which another would name other rows by.
+        await store.change(made, [{ kind: 'update', row: 0, values: { x: '6' } }]);
+        mocks.api.getTable.mockReset();
+        mocks.api.getTable.mockResolvedValue(answered('v5', [['6'], ['10'], ['10'], ['10']]));
+        mocks.files.changeTable.mockResolvedValue({ ...changed, version: 'v5' });
+        await store.add('a.csv', { x: '10' });
+        expect(store.of('a.csv')).toMatchObject({ table: { version: 'v5' }, adding: [] });
+        await store.add('a.csv', { x: '11' });
+        expect(mocks.files.changeTable.mock.calls.map(([, version]) => version)).toEqual(['v1', 'v2', 'v1', 'v4', 'v5']);
+    });
 });

@@ -15,8 +15,9 @@ export interface HeldTable {
     /// Why it could not be read, or `null`.
     error: string | null;
     missing: boolean;
-    /// The rows added that moried has not written yet, the oldest first. They are shown at once, so
-    /// that recording several never waits for the network.
+    /// The rows added that `table` was read without, the oldest first: on their way, or written with the
+    /// read after it failed. They are shown at once, so that recording several never waits for the
+    /// network.
     adding: RowValues[];
 }
 
@@ -38,6 +39,9 @@ export const useTablesStore = defineStore('tables', () => {
     // been answered before the change that asked.
     const reading = new Map<string, { promise: Promise<void>; again: boolean }>();
     const queues = new Map<string, Promise<unknown>>();
+    // How the last change left each table, until a read begun after it is answered: its version, and
+    // the rows added by then.
+    const left = new Map<string, { version: string; rows: readonly RowValues[] }>();
     // Raised as the session ends, for a read begun in it to leave nothing behind.
     let session = 0;
 
@@ -76,6 +80,7 @@ export const useTablesStore = defineStore('tables', () => {
 
     async function read(csv: string): Promise<void> {
         const began = session;
+        const before = left.get(csv);
         if (of(csv).table === null) {
             const kept = await readRecord<Kept>(TABLE_KEY_PREFIX + csv);
             if (kept && began === session && of(csv).table === null) {
@@ -88,11 +93,12 @@ export const useTablesStore = defineStore('tables', () => {
             if (began !== session) {
                 return;
             }
+            const adding = caughtUp(csv, before);
             if (answer.table === null) {
-                put(csv, { error: null, missing: false });
+                put(csv, { error: null, missing: false, adding });
                 return;
             }
-            put(csv, { table: answer.table, error: null, missing: false });
+            put(csv, { table: answer.table, error: null, missing: false, adding });
             if (answer.etag === undefined) {
                 etags.delete(csv);
             }
@@ -113,11 +119,20 @@ export const useTablesStore = defineStore('tables', () => {
                 etags.delete(csv);
             }
             put(csv, {
-                ...(gone ? { table: null } : {}),
+                ...(gone ? { table: null, adding: caughtUp(csv, before) } : {}),
                 missing: status === 404,
                 error: status === 404 ? null : api.refusalOf(error) ?? String(error),
             });
         }
+    }
+
+    /// Forgets how the last change left a table, now that a read begun after it is answered, and returns
+    /// the rows still to be shown beside what was read.
+    function caughtUp(csv: string, before: { rows: readonly RowValues[] } | undefined): RowValues[] {
+        if (before !== undefined && left.get(csv) === before) {
+            left.delete(csv);
+        }
+        return of(csv).adding.filter((row) => before?.rows.includes(row) !== true);
     }
 
     // One change of a table after another, since each is made of the rows as the one before left them.
@@ -127,7 +142,8 @@ export const useTablesStore = defineStore('tables', () => {
         return made;
     }
 
-    async function send(csv: string, version: string, changes: readonly TableChange[]): Promise<TableChanged> {
+    async function send(csv: string, version: string, changes: readonly TableChange[], added: readonly RowValues[] = []): Promise<TableChanged> {
+        const began = session;
         let changed: TableChanged;
         try {
             changed = await files.changeTable(csv, version, changes);
@@ -138,26 +154,35 @@ export const useTablesStore = defineStore('tables', () => {
             void load(csv);
             throw why === undefined ? error : new Error(why, { cause: error });
         }
+        if (began === session) {
+            left.set(csv, { version: changed.version, rows: [...left.get(csv)?.rows ?? [], ...added] });
+        }
         await Promise.all([csv, ...changed.others.filter((other) => held.has(other))].map(load));
         return changed;
     }
 
     /// Changes rows of the table `made` was read as, whose places the changes name, and resolves once
-    /// the table shown holds them.
+    /// the table shown holds them. The places are those of that version, whatever was changed since.
     function change(made: Table, changes: readonly TableChange[]): Promise<TableChanged> {
         return inTurn(made.csv, () => send(made.csv, made.version, changes));
     }
 
     /// Adds a row, which is shown before moried has written it. Rejects where it was not added, and
     /// the row is then shown no longer.
+    ///
+    /// It names the version the change before it left, though the read after that failed: moried takes
+    /// a row that reads as one made since the version named for the same one, sent again after its
+    /// answer was lost, and would write only the first of two sets alike.
     function add(csv: string, values: RowValues): Promise<TableChanged> {
         put(csv, { adding: [...of(csv).adding, values] });
         return inTurn(csv, async () => {
             try {
-                return await send(csv, of(csv).table?.version ?? 'absent', [{ kind: 'add', values }]);
+                return await send(csv, left.get(csv)?.version ?? of(csv).table?.version ?? 'absent', [{ kind: 'add', values }], [values]);
             }
             finally {
-                put(csv, { adding: of(csv).adding.filter((adding) => adding !== values) });
+                if (left.get(csv)?.rows.includes(values) !== true) {
+                    put(csv, { adding: of(csv).adding.filter((adding) => adding !== values) });
+                }
             }
         });
     }
@@ -170,6 +195,7 @@ export const useTablesStore = defineStore('tables', () => {
             session += 1;
             held.clear();
             etags.clear();
+            left.clear();
         }
     }, { flush: 'sync' });
 
