@@ -382,6 +382,15 @@ fn a_table_moves_with_its_note_and_is_still_named() {
 }
 
 #[test]
+fn a_cell_that_names_no_note_is_left_as_its_table_moves() {
+    let fixture = fixture();
+    let rows = b"name,price,memo\npen,120,in a box of ten\nglue,90,../note.md\n";
+    crate::models::commit_save(&fixture.repo, "log/item.csv", rows, "By hand").unwrap();
+    commit_note_move(&fixture.repo, "log/item.md", Destination::Into("base/of"), None, false).unwrap().unwrap();
+    assert_eq!(text(&fixture, "base/of/item.csv"), "name,price,memo\npen,120,in a box of ten\nglue,90,/note.md\n");
+}
+
+#[test]
 fn a_table_without_a_row_yet_follows_and_is_followed() {
     let fixture = fixture();
     let relation = |to: &str| format!("---\ntable:\n    fields:\n        2026: {{type: relation, to: {to}}}\n---\n");
