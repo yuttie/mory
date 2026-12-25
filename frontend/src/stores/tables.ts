@@ -2,7 +2,7 @@ import { defineStore } from 'pinia';
 import { shallowReactive, watch } from 'vue';
 
 import * as api from '@/api';
-import { readRecord, TABLE_KEY_PREFIX, writeRecord } from '@/idb';
+import { deleteRecord, readRecord, TABLE_KEY_PREFIX, writeRecord } from '@/idb';
 import { whileSignedIn } from '@/signed-in';
 import { useAppStore } from '@/stores/app';
 import { useFilesStore } from '@/stores/files';
@@ -117,6 +117,7 @@ export const useTablesStore = defineStore('tables', () => {
             const gone = status === 404 || status === 409;
             if (gone) {
                 etags.delete(csv);
+                void deleteRecord(TABLE_KEY_PREFIX + csv);
             }
             put(csv, {
                 ...(gone ? { table: null, adding: caughtUp(csv, before) } : {}),

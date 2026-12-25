@@ -20,6 +20,7 @@ vi.mock('@/idb', () => ({
     TABLE_KEY_PREFIX: 'table:',
     readRecord: async (key: string) => mocks.kept.get(key) ?? null,
     writeRecord: async (key: string, value: unknown) => void mocks.kept.set(key, value),
+    deleteRecord: async (key: string) => void mocks.kept.delete(key),
 }));
 
 import { useTablesStore } from '@/stores/tables';
@@ -76,6 +77,17 @@ describe('reading', () => {
         mocks.api.getTable.mockRejectedValueOnce(refusal(404));
         await store.load('a.csv');
         expect(store.of('a.csv')).toMatchObject({ table: null, error: null, missing: true });
+    });
+
+    it('shows a table that is gone no more from what the browser kept of it', async () => {
+        const store = useTablesStore();
+        mocks.api.getTable.mockResolvedValueOnce(answered('v1', [['1']]));
+        await store.load('a.csv');
+        mocks.api.getTable.mockRejectedValueOnce(refusal(404));
+        await store.load('a.csv');
+        mocks.api.getTable.mockRejectedValueOnce(new Error('Network Error'));
+        await store.load('a.csv');
+        expect(store.of('a.csv').table).toBeNull();
     });
 
     it('drops what is held as the session ends', async () => {
