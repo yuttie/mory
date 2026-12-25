@@ -85,7 +85,8 @@ export const useTablesStore = defineStore('tables', () => {
             const kept = await readRecord<Kept>(TABLE_KEY_PREFIX + csv);
             if (kept && began === session && of(csv).table === null) {
                 etags.set(csv, kept.etag);
-                put(csv, { table: kept.table });
+                // One kept by a mory that knew no views holds none.
+                put(csv, { table: { ...kept.table, views: kept.table.views ?? [], actions: kept.table.actions ?? [], row_actions: kept.table.row_actions ?? [] } });
             }
         }
         try {
