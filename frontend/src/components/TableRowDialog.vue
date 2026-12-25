@@ -462,9 +462,11 @@ async function save(goOn: boolean): Promise<void> {
     if (!(await form.value!.validate()).valid) {
         return;
     }
+    // The key too: a relation is read without white space around it, so could not name one that has any,
+    // as a phone's keyboard leaves after a word it completes.
     const written = Object.fromEntries(columns.value
         .filter((column) => column.unread !== true)
-        .map((column) => [column.name, column.type === 'text' ? values[column.name] : values[column.name].trim()]));
+        .map((column) => [column.name, column.type === 'text' && !isKey(column) ? values[column.name] : values[column.name].trim()]));
     if (props.row !== null) {
         // What was typed over, and nothing for having been trimmed here: moried would hold a cell nobody
         // touched to its type.

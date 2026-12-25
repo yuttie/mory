@@ -162,11 +162,18 @@ test('adds the row a relation names on the way', async ({ context, page }) => {
     await page.getByText(/Add “tofu” to/).click();
     const nested = dialog(page, 'Add to Foods').last();
     await expect(nested.getByLabel('name')).toHaveValue('tofu');
+    // As a phone's keyboard leaves it, which no relation could name. The next field takes the focus only
+    // once the dialog is drawn.
+    await expect(nested.getByLabel('kcal')).toBeFocused();
+    await nested.getByLabel('name').fill('tofu ');
     await nested.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(page.getByText('Add to Foods')).toBeHidden();
     await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
     await expect(rows(page).first()).toHaveText(/tofu/);
-    expect(repository.tableChanges.map(({ path }) => path)).toEqual(['log/food.csv', 'log/meals.csv']);
+    expect(repository.tableChanges).toMatchObject([
+        { path: 'log/food.csv', changes: [{ kind: 'add', values: { name: 'tofu' } }] },
+        { path: 'log/meals.csv', changes: [{ kind: 'add', values: { food: 'tofu' } }] },
+    ]);
 });
 
 test('changes and deletes a row', async ({ context, page }) => {
