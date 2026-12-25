@@ -251,6 +251,7 @@ describe('frontmatterProblems', () => {
 
     it('lets a note hold keys of its own at the top, short of one that is nearly mory\'s', () => {
         expect(marked('title: A\nauthor: me\naliases: [b]')).toEqual([]);
+        expect(marked('Title: A')).toEqual([]);
         expect(marked('event: {}\ntag: [a]')).toEqual([
             '2 ? [event] event is no key mory reads here. Did you mean events?',
             '3 ? [tag] tag is no key mory reads here. Did you mean tags?',
