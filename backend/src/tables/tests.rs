@@ -205,6 +205,30 @@ fn a_key_renamed_is_renamed_where_it_is_named() {
 }
 
 #[test]
+fn a_key_is_not_renamed_to_one_named_that_another_row_is_yet_to_leave() {
+    let fixture = fixture();
+    let at = version(&fixture, "log/item.csv");
+    let (pen, paper) = (update(0, &[("name", "paper, white")]), update(1, &[("name", "paper")]));
+    // The purchases of pen and of paper would both read "paper, white" after the first of these.
+    let said = refused(&fixture, "log/item.csv", &at, &[pen.clone(), paper.clone()]);
+    assert_eq!(said, "\"paper, white\" is in log/item.csv already, and a key names one row.");
+    make(&fixture, "log/item.csv", &[paper, pen]);
+    assert_eq!(text(&fixture, "log/item.csv"), "name,price,memo\n\"paper, white\",120,\npaper,480,\nglue,90,\n");
+    assert_eq!(
+        text(&fixture, "log/purchases.csv"),
+        "day,shop,item,amount\n2026-12-20,online,\"paper, white\",2\n2026-12-20,online,\"paper, white\",2\n2026-12-21,,paper,1.5\n",
+    );
+    // The same where the row itself goes on to another key, by one no purchase names.
+    let through = [update(1, &[("name", "glue")]), update(1, &[("name", "blue paper")])];
+    let said = refused(&fixture, "log/item.csv", &version(&fixture, "log/item.csv"), &through);
+    assert_eq!(said, "\"glue\" is in log/item.csv already, and a key names one row.");
+    // Where no row names either, there is nothing to confuse.
+    make(&fixture, "log/item.csv", &[add(&[("name", "ruler")])]);
+    make(&fixture, "log/item.csv", &[update(2, &[("name", "ruler")]), update(3, &[("name", "glue")])]);
+    assert!(text(&fixture, "log/item.csv").ends_with("paper,480,\nruler,90,\nglue,,\n"));
+}
+
+#[test]
 fn a_key_renamed_is_renamed_through_a_table_it_is_the_key_of() {
     let fixture = fixture();
     let relation = |to: &str, key: &str| format!("---\ntable:\n    {key}fields:\n        item: {{type: relation, to: {to}}}\n---\n");

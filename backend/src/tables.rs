@@ -867,6 +867,10 @@ fn message_for(csv: &str, changes: &[Change]) -> String {
     }
 }
 
+fn taken(csv: &str, key: &str) -> Refused {
+    Refused(format!("\"{key}\" is in {csv} already, and a key names one row."))
+}
+
 /// The tables some changes are being made to.
 struct Work<'a> {
     files: &'a Files<'a>,
@@ -995,6 +999,11 @@ impl Work<'_> {
             self.check(column, value)?;
             let own = self.own.clone();
             if !held.is_empty() && self.table().key() == Some(name) && self.table().holds_key(&held) == 1 {
+                // Another row of this change may be about to leave the key, but which of the two
+                // each row naming it means would be lost by then.
+                if self.table().holds_key(value) > 0 && (self.names(&own, &held) || self.names(&own, value)) {
+                    return Err(taken(&own, value));
+                }
                 self.rename(&own, &held, value);
             }
             let table = self.table();
@@ -1062,6 +1071,11 @@ impl Work<'_> {
                     .filter_map(|(_, place)| Some((path.clone(), place?)))
             })
             .collect()
+    }
+
+    /// Whether a row names the one of the table at `csv` whose key is `key`.
+    fn names(&mut self, csv: &str, key: &str) -> bool {
+        self.naming(csv).iter().any(|(path, place)| self.tables[path].data.records.iter().any(|record| record.get(*place) == key))
     }
 
     /// Rename a key wherever another row names it. The column naming it may be the key of its own
@@ -1138,7 +1152,7 @@ impl Work<'_> {
             !key.is_empty() && **count > 1 && before.as_ref().is_none_or(|before| before.holds_key(key) < **count)
         });
         match shared {
-            Some((key, _)) => Err(Refused(format!("\"{key}\" is in {own} already, and a key names one row."))),
+            Some((key, _)) => Err(taken(&own, key)),
             None => Ok(()),
         }
     }
