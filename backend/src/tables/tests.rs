@@ -193,6 +193,23 @@ fn a_change_finds_its_row_where_others_moved_it() {
 }
 
 #[test]
+fn a_version_of_another_file_is_none_of_the_tables() {
+    let fixture = fixture();
+    // The row is there already, so over another file's version it would seem to be added since.
+    let set = [add(&[("day", "2026-12-20"), ("slot", "lunch"), ("food", "egg"), ("amount", "2")])];
+    let head = fixture.repo.head().unwrap().peel_to_tree().unwrap();
+    for other in ["log/meals.md", "log/food.csv", "note.md"] {
+        let version = head.get_path(std::path::Path::new(other)).unwrap().id().to_string();
+        let said = refused(&fixture, "log/meals.csv", &version, &set);
+        assert_eq!(said, format!("{version} is no version of log/meals.csv: read the table again."));
+    }
+    // One from before a column was added is.
+    let read = version(&fixture, "log/meals.csv");
+    crate::models::commit_save(&fixture.repo, "log/meals.csv", MEALS.replace("amount\n", "amount,extra\n").as_bytes(), "By hand").unwrap();
+    commit(&fixture.repo, "log/meals.csv", &read, &set, None).unwrap().unwrap().commit.expect("added");
+}
+
+#[test]
 fn one_of_two_rows_alike_is_changed_by_its_place_among_them() {
     let fixture = fixture();
     let read = version(&fixture, "log/meals.csv");
