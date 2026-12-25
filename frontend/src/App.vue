@@ -215,6 +215,12 @@
                     <v-list-item color="primary" to="/"           v-bind:prepend-icon="mdiHomeOutline"                   title="Home"    ></v-list-item>
                     <v-list-item color="primary" to="/calendar"   v-bind:prepend-icon="mdiCalendarOutline"               title="Calendar"></v-list-item>
                     <v-list-item color="primary" to="/tasks-next" v-bind:prepend-icon="mdiCheckboxMultipleMarkedOutline" title="Tasks"   ></v-list-item>
+                    <v-list-item
+                        color="primary"
+                        to="/tables"
+                        v-bind:prepend-icon="mdiTable"
+                        title="Tables"
+                    />
                     <v-list-item color="primary" to="/files"      v-bind:prepend-icon="mdiFolderOutline"                 title="Files"   ></v-list-item>
                     <v-list-item color="primary" to="/search"     v-bind:prepend-icon="mdiMagnify"                       title="Search"  ></v-list-item>
                 </v-list>
@@ -445,6 +451,12 @@
                     <v-list-item color="primary" to="/"           v-bind:prepend-icon="mdiHomeOutline"                   title="Home"    ></v-list-item>
                     <v-list-item color="primary" to="/calendar"   v-bind:prepend-icon="mdiCalendarOutline"               title="Calendar"></v-list-item>
                     <v-list-item color="primary" to="/tasks-next" v-bind:prepend-icon="mdiCheckboxMultipleMarkedOutline" title="Tasks"   ></v-list-item>
+                    <v-list-item
+                        color="primary"
+                        to="/tables"
+                        v-bind:prepend-icon="mdiTable"
+                        title="Tables"
+                    />
                     <v-list-item color="primary" to="/files"      v-bind:prepend-icon="mdiFolderOutline"                 title="Files"   ></v-list-item>
                     <v-list-item color="primary" to="/search"     v-bind:prepend-icon="mdiMagnify"                       title="Search"  ></v-list-item>
                 </v-list>
@@ -611,6 +623,7 @@ import {
     mdiMagnify,
     mdiPlus,
     mdiSubdirectoryArrowRight,
+    mdiTable,
     mdiUpload,
 } from '@mdi/js';
 import axios from 'axios';

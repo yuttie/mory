@@ -9,6 +9,7 @@ const Calendar  = () => import('../views/Calendar.vue');
 const Tasks     = () => import('../views/Tasks.vue');
 const TasksNext = () => import('../views/TasksNext.vue');
 const Files     = () => import('../views/Files.vue');
+const Tables    = () => import('../views/TableList.vue');
 const Search    = () => import('../views/Search.vue');
 const Note      = () => import('../views/Note.vue');
 const Media     = () => import('../views/Media.vue');
@@ -118,6 +119,11 @@ const routes: Array<RouteRecordRaw> = [
         path: '/files/:kind(notes|tasks|media|templates|events|system|others)?',
         name: 'Files',
         component: Files,
+    },
+    {
+        path: '/tables',
+        name: 'Tables',
+        component: Tables,
     },
     {
         path: '/search',
