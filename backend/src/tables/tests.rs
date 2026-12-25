@@ -279,6 +279,20 @@ fn a_key_names_one_row_and_one_named_is_not_deleted() {
 }
 
 #[test]
+fn a_key_is_kept_as_a_relation_can_name_it() {
+    let fixture = fixture();
+    // As the keyboard of a phone leaves a word it completed.
+    make(&fixture, "log/item.csv", &[add(&[("name", "tape "), ("memo", "")])]);
+    assert!(text(&fixture, "log/item.csv").ends_with("tape,,\n"));
+    make(&fixture, "log/purchases.csv", &[add(&[("day", "2026-12-22"), ("item", "tape ")])]);
+    assert!(text(&fixture, "log/purchases.csv").ends_with("2026-12-22,,tape,1\n"));
+
+    crate::models::commit_save(&fixture.repo, "log/item.csv", b"name,price\ntape ,\n", "By hand").unwrap();
+    let view = read(&fixture.repo, "log/item.csv").unwrap().unwrap();
+    assert_eq!(messages(&view), ["\"tape \" has white space around it, which no relation is written with."]);
+}
+
+#[test]
 fn a_change_that_says_what_is_there_writes_nothing() {
     let fixture = fixture();
     assert_eq!(make(&fixture, "log/item.csv", &[update(0, &[("price", "120")])]).commit, None);
