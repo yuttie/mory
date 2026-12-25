@@ -168,6 +168,22 @@ test('records a checkbox that must say as unticked where it is left so', async (
     expect(repository.tableChanges[0].changes).toEqual([{ kind: 'add', values: { what: 'rent', paid: 'false', home: '' } }]);
 });
 
+test('says what was typed to pick by and not picked, rather than add the row without it', async ({ context, page }) => {
+    const repository = await mockBackend(context, { ...NOTES, 'log/meals.md': MEALS.replace(', required: true', '') });
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    const form = dialog(page, 'Add to Meals');
+    const food = page.getByRole('combobox', { name: 'food' });
+    await food.fill('ri');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form.getByText('“ri” was typed here')).toBeVisible();
+    expect(repository.tableChanges).toEqual([]);
+    await pickFood(page, 'rice');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form).toBeHidden();
+    await expect(rows(page).first()).toHaveText(/rice/);
+});
+
 test('adds the row a relation names on the way', async ({ context, page }) => {
     const repository = await mockBackend(context, NOTES);
     await page.goto('/note/log/meals.md');
