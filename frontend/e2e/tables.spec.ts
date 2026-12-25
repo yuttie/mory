@@ -260,6 +260,21 @@ test('changes and deletes a row', async ({ context, page }) => {
     await expect(rows(page)).toHaveText([/egg/]);
 });
 
+test('gives the focus back to the row or the button a dialog was opened from', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.goto('/note/log/meals.md');
+    await rows(page).nth(1).focus();
+    await page.keyboard.press('Enter');
+    const form = dialog(page, 'Change a row of Meals');
+    await expect(form.getByLabel('amount')).toBeVisible();
+    await form.getByRole('button', { name: 'Cancel' }).click();
+    await expect(rows(page).nth(1)).toBeFocused();
+    await openAdd(page);
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog(page, 'Add to Meals')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeFocused();
+});
+
 test('sends of a changed row only what was changed, whatever white space the rest has', async ({ context, page }) => {
     const repository = await mockBackend(context, { ...NOTES, 'log/meals.csv': 'day,slot,food,amount\n2026-12-20, brunch ,egg, 1\n' });
     await page.goto('/note/log/meals.md');
