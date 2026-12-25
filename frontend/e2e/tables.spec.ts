@@ -391,3 +391,31 @@ test('shows ten thousand rows again within 0.3 s, drawing those in sight', async
     await page.locator('.table-view .scroller').evaluate((scroller) => scroller.scrollTo(0, scroller.scrollHeight));
     await expect(rows(page).last()).toHaveText(/lunchegg0$/);
 });
+
+for (const { note, holds, said } of [
+    { note: '---\ntags: [a]\n---\n\n# Plain\n\nBy hand.\n', holds: '---\ntags: [a]\ntable:\n    fields:\n        a: integer\n---\n\n# Plain\n\nBy hand.\n', said: null },
+    { note: '---\ntags: [a\n---\n\n# Plain\n\nBy hand.\n', holds: null, said: /The note could not be given the columns/ },
+]) {
+    test(`gives a CSV file's types to the note there is beside it, ${holds === null ? 'or says why not' : 'which keeps what it says'}`, async ({ context, page }) => {
+        const repository = await mockBackend(context, { ...NOTES, 'plain.md': note });
+        await page.route(`${API_URL}v2/tables/plain.csv`, (route) => route.fulfill({
+            json: {
+                note: null, csv: 'plain.csv', title: null, version: 'v', key: null, rows: [['1']], problems: [], problem_count: 0,
+                columns: [{ name: 'a', type: 'text', required: false, declared: false }],
+                suggestion: '---\ntable:\n    fields:\n        a: integer\n---\n\n# plain\n',
+            },
+        }));
+        await page.goto('/note/plain.csv');
+        await page.getByRole('link', { name: 'Give them types' }).click();
+        const code = page.locator('.cm-content');
+        await expect(code).toContainText('By hand.');
+        if (said !== null) {
+            await expect(page.getByText(said)).toBeVisible();
+            await expect(code).not.toContainText('fields:');
+            return;
+        }
+        await expect(code).toContainText('fields:');
+        await code.press('Control+s');
+        await expect.poll(() => repository.writes).toMatchObject([{ path: 'plain.md', content: holds }]);
+    });
+}
