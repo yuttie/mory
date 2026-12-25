@@ -11,6 +11,7 @@ import { eventsFromEntries, taskDatesFromEntries } from '@/events';
 import type { EventCategories, EventError, EventWindow } from '@/events';
 import { TAGS_IN_MORY, WITHOUT_STATUS, eventErrorMessage, isUnusableStart, legacyTaskKeys, metadataProblems, unreadTaskValues } from '@/metadata-problems';
 import { planMonthOf } from '@/plans';
+import type { TableProblem } from '@/tables';
 import { tagsOf } from '@/tags';
 import { isTaskPath, taskDirectoryOf, taskUuidOf } from '@/task-forest';
 import { readStatus } from '@/task';
@@ -100,7 +101,7 @@ export function frontmatterChecks(entries: readonly ListEntry2[]): HealthCheck[]
         {
             id: 'frontmatter-schema',
             title: 'Frontmatter follows metadata-schema.json',
-            description: 'created_at, tags, events and task have the shapes the schema gives them, as the note view checks for one note. tags is a list of text: the tag tree, the other views and moried\'s tools leave out any other value and any item that is not text, while search indexes a lone text whole.',
+            description: 'created_at, tags, events, task and table have the shapes the schema gives them, as the note view checks for one note. tags is a list of text: the tag tree, the other views and moried\'s tools leave out any other value and any item that is not text, while search indexes a lone text whole.',
             problems: invalid,
         },
         {
@@ -351,6 +352,29 @@ export function taskChecks(entries: readonly ListEntry2[]): HealthCheck[] {
         },
     ];
 }
+
+/// What moried says of the tables the notes declare, or why it could not be asked.
+export function tableChecks(reports: { tables: readonly { note: string; problems: readonly TableProblem[]; problem_count: number }[] } | { error: string }): HealthCheck[] {
+    const problems: HealthProblem[] = 'error' in reports
+        ? [{ severity: 'error', message: `The tables cannot be asked for: ${reports.error}` }]
+        : reports.tables.flatMap(({ note, problems: found, problem_count: count }) => [
+            ...found.slice(0, MAX_TABLE_PROBLEMS).map(({ row, column, message }): HealthProblem => ({
+                severity: 'warning',
+                message: row === undefined ? message : `Row ${row + 1}${column === undefined ? '' : `, ${column}`}: ${message}`,
+                path: note,
+            })),
+            ...(count > MAX_TABLE_PROBLEMS ? [{ severity: 'warning', message: `${(count - MAX_TABLE_PROBLEMS).toLocaleString()} more, which the table itself marks.`, path: note } as const] : []),
+        ]);
+    return [{
+        id: 'tables',
+        title: 'Every table holds what its columns take',
+        description: 'Each note with a table: block names its columns with their types, and each row of the CSV file beside it holds values of those types: a relation the key of a row that is there, a note one that is there, a key no other row has. A value that is not is shown as it is written, and kept, but it is not sorted or linked as its column says.',
+        problems,
+    }];
+}
+
+// Of each table: a column given another type may fault every row.
+const MAX_TABLE_PROBLEMS = 20;
 
 /// What the stores report of the files under `.mory/`, each file a check of its own.
 export function settingsChecks(reports: {

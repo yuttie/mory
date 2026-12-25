@@ -16,6 +16,8 @@ const LEGACY_LISTING_KEY = 'entries';
 const CACHE_COMMIT_KEY = 'entriesCommitId';
 // The `schema` of the full listing the rows began as, which moried must see again to serve a delta.
 const CACHE_SCHEMA_KEY = 'entriesSchema';
+// What `repository` holds of each table last read, after which comes its CSV file's path.
+export const TABLE_KEY_PREFIX = 'table:';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
@@ -353,11 +355,13 @@ export function readCacheBase(): Promise<{ commit: string | null | undefined; sc
     }).then((read) => read ?? { commit: null, schema: undefined });
 }
 
-// Wipe rows and commit ID together. Used on logout: the listing describes a private repository.
+// Wipe rows and commit ID together, and the tables read. Used on logout: they are of a private
+// repository.
 export function clearEntries(): Promise<void> {
     return runMultiTransaction([ENTRY_STORE, STORE_NAME], 'readwrite', (stores) => {
         stores[ENTRY_STORE].clear();
         stores[STORE_NAME].put(null, CACHE_COMMIT_KEY);
         stores[STORE_NAME].delete(CACHE_SCHEMA_KEY);
+        stores[STORE_NAME].delete(IDBKeyRange.bound(TABLE_KEY_PREFIX, `${TABLE_KEY_PREFIX}\uffff`));
     }).then(() => undefined);
 }

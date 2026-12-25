@@ -41,6 +41,7 @@ describe('frontmatterProblems', () => {
         expect(frontmatterProblems('---\ntags: [a]\n\n# A\n', note, present)).toEqual([
             { from: 0, to: 3, line: 1, severity: 'error', message: 'The frontmatter has no --- line to end it, so nothing reads it.' },
         ]);
+        expect(frontmatterProblems('---\ntable:\n  fields:\n    day: date\n\n# A\n', note, present)).toHaveLength(1);
         expect(frontmatterProblems('---\nWords.\n\n# A\n', note, present)).toEqual([]);
     });
 
@@ -251,6 +252,7 @@ describe('frontmatterProblems', () => {
 
     it('lets a note hold keys of its own at the top, short of one that is nearly mory\'s', () => {
         expect(marked('title: A\nauthor: me\naliases: [b]')).toEqual([]);
+        expect(marked('Title: A')).toEqual([]);
         expect(marked('event: {}\ntag: [a]')).toEqual([
             '2 ? [event] event is no key mory reads here. Did you mean events?',
             '3 ? [tag] tag is no key mory reads here. Did you mean tags?',

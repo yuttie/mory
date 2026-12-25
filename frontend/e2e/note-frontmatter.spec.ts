@@ -297,7 +297,7 @@ for (const [binding, keys] of [['default', ['Alt+/', 'Control+Space']], ['vim', 
         for (const key of keys) {
             await expect(async () => {
                 await page.keyboard.press(key);
-                await expect(offers(page)).toHaveText(['tags', 'events'], { timeout: 1000 });
+                await expect(offers(page)).toHaveText(['tags', 'events', 'table'], { timeout: 1000 });
             }).toPass();
             await page.keyboard.press('Escape');
             await expect(offers(page)).toHaveCount(0);
@@ -324,7 +324,7 @@ test('lists what can be written at Alt+/ in Vim\'s Replace mode, and writes no s
     await clickLine(page, 1);
     await page.keyboard.press('Shift+R');
     await page.keyboard.press('Alt+/');
-    await expect(offers(page)).toHaveText(['tags', 'events']);
+    await expect(offers(page)).toHaveText(['tags', 'events', 'table']);
     await page.keyboard.type('ta');
     await take(page, 'tags');
     await expect(page.locator('.cm-line').nth(1)).toHaveText(/^tags:/);
@@ -422,7 +422,7 @@ test('leaves Vim\'s insert mode at the first Escape, with something offered or n
     await expect(page.locator('.cm-scroller')).toHaveClass(/cm-vimMode/);
     await page.keyboard.press('i');
     await page.keyboard.type('ta');
-    await expect(offers(page)).toHaveText(['tags']);
+    await expect(offers(page)).toHaveText(['tags', 'table']);
     await page.keyboard.press('Escape');
     await expect(offers(page)).toHaveCount(0);
     await page.keyboard.press('x');
@@ -478,7 +478,7 @@ test('shows how to write the place the cursor is at, and any other looked up the
     await expect(place).toHaveText('Frontmatter › events › Weekly › repeat');
     await expect(syntax(page).locator('dt').first()).toContainText('freq required');
     await place.getByRole('button', { name: 'Frontmatter' }).click();
-    await expect(syntax(page).locator('dt')).toHaveText(['tags', 'events ›']);
+    await expect(syntax(page).locator('dt')).toHaveText(['tags', 'events ›', 'table ›']);
 
     // The cursor is followed again once it goes elsewhere.
     await page.locator('.cm-line').filter({ hasText: 'tags:' }).click();

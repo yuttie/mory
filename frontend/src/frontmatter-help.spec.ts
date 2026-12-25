@@ -88,8 +88,8 @@ describe('helpFor', () => {
 
     it('says where the keys under a key are, in the note or in one like it', () => {
         const opens = (text: string) => Object.fromEntries(help(text).keys.filter((one) => one.opens !== null).map((one) => [one.key, one.opens]));
-        expect(opens(NOTE)).toEqual({ events: ['events', 'Weekly'] });
-        expect(opens('# A|\n')).toEqual({ events: ['events', '…'] });
+        expect(opens(NOTE)).toEqual({ events: ['events', 'Weekly'], table: ['table'] });
+        expect(opens('# A|\n')).toEqual({ events: ['events', '…'], table: ['table'] });
         expect(opens(NOTE.replace('start:', 'start|:'))).toEqual({
             repeat: ['events', 'Weekly', 'repeat'],
             overrides: ['events', 'Weekly', 'overrides', 0],
@@ -99,8 +99,8 @@ describe('helpFor', () => {
     });
 
     it('speaks of a task only to a note in the task tree', () => {
-        expect(help('# A|\n').keys.map(({ key }) => key)).toEqual(['tags', 'events']);
-        expect(help('# A|\n', TASK).keys.map(({ key }) => key)).toEqual(['tags', 'events', 'task']);
+        expect(help('# A|\n').keys.map(({ key }) => key)).toEqual(['tags', 'events', 'table']);
+        expect(help('# A|\n', TASK).keys.map(({ key }) => key)).toEqual(['tags', 'events', 'task', 'table']);
         expect(help('# A|\n', TASK).examples.map(({ title }) => title)).toContain('A task');
         expect(help('# A|\n').examples.map(({ title }) => title)).not.toContain('A task');
     });
@@ -126,6 +126,7 @@ describe('helpFor', () => {
         ['a task', '# A|\n', TASK],
         ['an event', '---\nevents:\n  A:\n    start|: 2026-12-23 10:00:00+09:00\n---\n', 'a.md'],
         ['a whole-day event', '---\nevents:\n  A:\n    start|: 2026-12-31\n---\n', 'a.md'],
+        ['a table', '---\ntable:\n  fields:\n    Da|te: date\n---\n', 'a.md'],
         ['an event that repeats', '---\nevents:\n  A:\n    start|: 2026-12-23\n    repeat:\n      freq: weekly\n---\n', 'a.md'],
     ])('puts nothing in %s that is then marked', (_name, marked, path) => {
         const text = marked.replace('|', '');

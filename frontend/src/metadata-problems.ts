@@ -9,8 +9,10 @@ import type { DefinedError } from 'ajv';
 import { estimateMinutes } from '@/estimate';
 import { isCalendarReadable, toWallClock } from '@/events';
 import metadataSchema from '@/metadata-schema.json';
+import { isMapping } from '@/metadata-shape';
+import { isPlanDate } from '@/plans';
 import { readDatetime } from '@/recurrence';
-import { taskInstant } from '@/urgency';
+import { isWrittenTaskDate, taskInstant } from '@/urgency';
 
 /// One mistake.
 export interface MetadataProblem {
@@ -54,12 +56,12 @@ export function describeValue(value: unknown): string {
 
 // `verbose` hands each error the value it is about, for a message to quote, and `allErrors` names
 // every property at fault rather than the first.
-const ajv = new Ajv({ verbose: true, allErrors: true });
+const ajv = new Ajv({ verbose: true, allErrors: true, allowUnionTypes: true });
 const validateMetadata = ajv.compile(metadataSchema);
 
 // Only `task-status` has its alternatives read, and those are each a `$ref`; others, such as
 // `event-text`, are alternatives of type.
-const definitions = metadataSchema.definitions as unknown as Record<string, { oneOf?: { $ref: string }[]; properties?: { kind?: { const?: string } } }>;
+const definitions = metadataSchema.definitions as unknown as Record<string, { oneOf?: { $ref: string }[]; properties?: Record<string, { const?: string; examples?: unknown[] }> }>;
 
 // Each status kind's own schema. A status is one of eight alternatives, told apart by `kind`, and
 // Ajv reports how the value fails every one of them: a `done` missing `completed_at` came out as
@@ -222,6 +224,90 @@ function statusErrors(metadata: unknown): MetadataProblem[] | null {
     return readableErrors(validate.errors as DefinedError[]).map((error) => ({ ...error, at: at + error.at }));
 }
 
+// Each field type's own schema, told apart by `type` as a status is by its kind.
+const fieldTypes = new Map((definitions['table-field'].oneOf ?? []).flatMap(({ $ref }) => {
+    const properties = $ref === undefined ? undefined : definitions[$ref.slice('#/definitions/'.length)].properties;
+    const type = properties?.type?.const;
+    return type === undefined ? [] : [[type, { properties: properties!, validate: ajv.compile({ definitions, $ref }) }] as const];
+}));
+const validateOptions = ajv.compile({ definitions, $ref: '#/definitions/table-options' });
+
+const pointer = (key: string): string => key.replace(/~/g, '~0').replace(/\//g, '~1');
+
+// Whether a column takes a default, which moried reads as the text of a cell whatever it is written
+// as: what `field` and `Column::fault` in `backend/src/tables.rs` say, and an address as the row's
+// form takes one.
+function isDefaultRead(type: string, text: string, options: readonly string[] | null): boolean {
+    if (text.startsWith('=')) {
+        return (type === 'date' && text === '=today') || (type === 'datetime' && text === '=now');
+    }
+    switch (type) {
+        case 'integer':
+            return /^-?[0-9]{1,16}$/.test(text);
+        case 'number':
+            return /^-?[0-9]+(?:\.[0-9]+)?$/.test(text) && text.replace('-', '').length <= 16;
+        case 'date':
+            return isPlanDate(text);
+        case 'datetime':
+            return text.length > 10 && isWrittenTaskDate(text);
+        case 'checkbox':
+            return text === 'true' || text === 'false';
+        // One without options is told of those.
+        case 'choice':
+            return options === null || options.includes(text);
+        case 'choices': {
+            const parts = text.split(';');
+            return new Set(parts).size === parts.length
+                && parts.every((part) => part !== '' && part.trim() === part && (options === null || options.includes(part)));
+        }
+        case 'url':
+            return /^https?:\/\/\S+$/i.test(text) && URL.canParse(text);
+        default:
+            return !text.includes('\0');
+    }
+}
+
+// The fields of a table, each checked against the schema its type names.
+function fieldErrors(metadata: unknown): MetadataProblem[] {
+    const { fields, key } = Object(Object(metadata).table) as { fields?: unknown; key?: unknown };
+    if (!isMapping(fields)) {
+        return [];
+    }
+    const problems = Object.entries(fields).flatMap(([name, field]): MetadataProblem[] => {
+        const at = `/table/fields/${pointer(name)}`;
+        if (name === '') {
+            return [{ at: '/table/fields', key: '', message: 'has a field without a name' }];
+        }
+        const type = Array.isArray(field) ? 'choice' : isMapping(field) ? field.type : field;
+        const known = typeof type === 'string' ? fieldTypes.get(type) : undefined;
+        if (known === undefined) {
+            const where = isMapping(field) && Object.hasOwn(field, 'type') ? `${at}/type` : at;
+            return [{ at: where, message: isMapping(field) && field.type === undefined ? 'must have a type' : `must be one of ${[...fieldTypes.keys()].join(', ')}` }];
+        }
+        // A type alone is a mapping of nothing else, which says what a choice or a relation lacks. A key
+        // left empty is not set, and the default is read by its text.
+        const validate = Array.isArray(field) ? validateOptions : known.validate;
+        const written = isMapping(field)
+            ? Object.fromEntries(Object.entries(field).filter(([property, value]) => !Object.hasOwn(known.properties, property) || (value !== null && property !== 'default')))
+            : Array.isArray(field) ? field : { type };
+        const found = validate(written)
+            ? []
+            : readableErrors(validate.errors as DefinedError[]).map((error) => ({ ...error, at: isMapping(field) || Array.isArray(field) ? at + error.at : at }));
+        const { default: value, options: listed } = (isMapping(field) ? field : { options: field }) as { default?: unknown; options?: unknown };
+        const options = Array.isArray(listed) ? listed.map(String) : null;
+        const twice = options?.find((option, index) => options.indexOf(option) !== index);
+        if (twice !== undefined) {
+            found.push({ at: isMapping(field) ? `${at}/options` : at, message: `must not hold "${twice}" twice` });
+        }
+        if (value !== undefined && value !== null && (typeof value === 'object' || !isDefaultRead(type as string, String(value), options))) {
+            found.push({ at: `${at}/default`, message: `is no value of its type${suchAs(known.properties.default.examples)}: "${describeValue(value)}"` });
+        }
+        return found;
+    });
+    const isKeyed = key === undefined || key === null || Object.hasOwn(fields, String(key));
+    return isKeyed ? problems : [...problems, { at: '/table/key', message: `names no field of the table: "${describeValue(key)}"` }];
+}
+
 function isLegacyTaskKey(error: DefinedError): boolean {
     if (error.keyword === 'additionalProperties' && error.instancePath === '/task') {
         return LEGACY_TASK_KEYS.includes(error.params.additionalProperty);
@@ -231,8 +317,9 @@ function isLegacyTaskKey(error: DefinedError): boolean {
 
 /// Every mistake the schema finds in a note's frontmatter, the older task model's keys aside.
 export function metadataProblems(metadata: unknown): MetadataProblem[] {
+    const fields = fieldErrors(metadata);
     if (validateMetadata(metadata)) {
-        return [];
+        return fields;
     }
     // The older task model's keys are the task-model check's: the schema refuses them, but the app
     // still reads some, and one mistake is reported once.
@@ -244,7 +331,10 @@ export function metadataProblems(metadata: unknown): MetadataProblem[] {
     if (status !== null) {
         errors = errors.filter((error) => !isAtOrUnder(error.instancePath, '/task/status'));
     }
-    return [...readableErrors(errors, [...legacy, ...(status ?? [])]), ...(status ?? [])];
+    if (isMapping(Object(Object(metadata).table).fields)) {
+        errors = errors.filter((error) => !error.instancePath.startsWith('/table/fields/'));
+    }
+    return [...readableErrors(errors, [...legacy, ...(status ?? []), ...fields]), ...(status ?? []), ...fields];
 }
 
 /// What the calendar says of an event it refuses something of, `property` and `value` as an

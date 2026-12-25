@@ -142,7 +142,7 @@ describe('canConvertSeries', () => {
 describe('the emitted note', () => {
     // The note editor validates every note against this schema. A conversion that wrote something
     // it rejects would hand the user a file the app complains about the moment they open it.
-    const validate = new Ajv().compile(metadataSchema);
+    const validate = new Ajv({ allowUnionTypes: true }).compile(metadataSchema);
 
     it('satisfies the metadata schema, for a series and for one occurrence', () => {
         for (const note of [
