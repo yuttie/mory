@@ -105,6 +105,7 @@
             v-if="held.table !== null"
             ref="scroller"
             class="scroller"
+            tabindex="0"
             v-on:scroll.passive="onScroll"
         >
             <table
@@ -232,7 +233,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter, type RouteLocationRaw } from 'vue-router';
 
 import { mdiArrowDown, mdiArrowUp, mdiCheck, mdiMagnify, mdiPlus } from '@mdi/js';
@@ -306,6 +307,18 @@ watch(csv, (path) => {
     dialogIsOpen.value = false;
     void tables.load(path);
 }, { immediate: true });
+
+// A focused row scrolled far from is drawn no longer, and would take the focus with it: the keys that
+// scroll went to the page then, and in Firefox did nothing.
+watch([first, last], () => {
+    if (scroller.value?.contains(document.activeElement)) {
+        void nextTick(() => {
+            if (document.activeElement === document.body) {
+                scroller.value?.focus({ preventScroll: true });
+            }
+        });
+    }
+});
 
 // What was narrowed or put in another order is looked at from its start.
 watch([query, ordering], () => {
