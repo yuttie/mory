@@ -205,6 +205,30 @@ fn a_key_renamed_is_renamed_where_it_is_named() {
 }
 
 #[test]
+fn a_key_is_not_renamed_to_one_named_that_another_row_is_yet_to_leave() {
+    let fixture = fixture();
+    let at = version(&fixture, "log/food.csv");
+    let (egg, rice) = (update(0, &[("name", "rice, white")]), update(1, &[("name", "rice")]));
+    // The meals of egg and of rice would both read "rice, white" after the first of these.
+    let said = refused(&fixture, "log/food.csv", &at, &[egg.clone(), rice.clone()]);
+    assert_eq!(said, "\"rice, white\" is in log/food.csv already, and a key names one row.");
+    make(&fixture, "log/food.csv", &[rice, egg]);
+    assert_eq!(text(&fixture, "log/food.csv"), "name,kcal,memo\n\"rice, white\",142,\nrice,156,\nmilk,61,\n");
+    assert_eq!(
+        text(&fixture, "log/meals.csv"),
+        "day,slot,food,amount\n2026-12-20,lunch,\"rice, white\",2\n2026-12-20,lunch,\"rice, white\",2\n2026-12-21,,rice,1.5\n",
+    );
+    // The same where the row itself goes on to another key, by one no meal names.
+    let through = [update(1, &[("name", "milk")]), update(1, &[("name", "brown rice")])];
+    let said = refused(&fixture, "log/food.csv", &version(&fixture, "log/food.csv"), &through);
+    assert_eq!(said, "\"milk\" is in log/food.csv already, and a key names one row.");
+    // Where no row names either, there is nothing to confuse.
+    make(&fixture, "log/food.csv", &[add(&[("name", "tofu")])]);
+    make(&fixture, "log/food.csv", &[update(2, &[("name", "tofu")]), update(3, &[("name", "milk")])]);
+    assert!(text(&fixture, "log/food.csv").ends_with("rice,156,\ntofu,61,\nmilk,,\n"));
+}
+
+#[test]
 fn a_key_renamed_is_renamed_through_a_table_it_is_the_key_of() {
     let fixture = fixture();
     let relation = |to: &str, key: &str| format!("---\ntable:\n    {key}fields:\n        food: {{type: relation, to: {to}}}\n---\n");
