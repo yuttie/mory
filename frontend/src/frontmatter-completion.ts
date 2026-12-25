@@ -7,7 +7,7 @@ import YAML from 'yaml';
 
 import { describeAlarmText } from '@/alarms';
 import { MORIED_SCALARS } from '@/frontmatter';
-import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, fieldExamples, occurrencesOf, ruleExamples } from '@/frontmatter-examples';
+import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrencesOf, ruleExamples, tableExamplesAt } from '@/frontmatter-examples';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterPlace, frontmatterSpan, placeAt } from '@/frontmatter-place';
 import { type MetadataKey, type MetadataShape, isKeyed, isMapping, keysOf, shapesAt, valueAt } from '@/metadata-shape';
@@ -96,9 +96,15 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
     const isWritable = !place.flow && !place.hasColon && place.quote === null;
     // A mapping under names the note gives: nothing to complete, but its reader may want a start.
     if (shapes.length > 0 && !shapes.some(isKeyed)) {
+        // What each column holds, by its name: under `where` of a view and `set` of an action.
+        if (place.path[0] === 'table' && place.path.length === 4) {
+            const held = isMapping(value) ? value : {};
+            return columnsAt(place).filter((name) => !Object.hasOwn(held, name))
+                .map((key) => keyOption({ key, shapes: [], required: false, needs: [] }, place));
+        }
         const examples = !asked || !isWritable ? []
             : place.path.join('/') === 'events' ? eventExamples(present, eventNames(place.metadata))
-                : place.path.join('/') === 'table/fields' ? fieldExamples(isMapping(value) ? Object.keys(value) : [])
+                : place.path[0] === 'table' && place.path.length === 2 ? tableExamplesAt(String(place.path[1]), isMapping(value) ? Object.keys(value) : [])
                     : [];
         return examples.map((example) => exampleOption(example.title, example, place));
     }
@@ -195,8 +201,7 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
         return tableFilesFor(context);
     }
     if (kinds.includes('table-key')) {
-        const fields = valueAt(['table', 'fields'], place.metadata);
-        return isMapping(fields) ? Object.keys(fields).map((value) => ({ value })) : [];
+        return columnsAt(place).map((value) => ({ value }));
     }
     if (kinds.includes('table-default-choice') || kinds.includes('table-default-choices')) {
         const options = valueAt([...place.path.slice(0, -1), 'options'], place.metadata);
@@ -221,6 +226,20 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
     const pattern = new RegExp(schema.pattern ?? '');
     const units = pattern.test('1') ? [] : ['d', 'w', 'h', 'm'].filter((unit) => pattern.test(`1${unit}`));
     return [...withUnits(typed, /^\d+$/, units), ...examples].map((value) => ({ value, info: description }));
+}
+
+// The columns that may be named where the cursor is: not of a row action into another table, whose
+// columns are not known here, nor one worked out where a value is to be written.
+function columnsAt({ path, metadata }: FrontmatterPlace): string[] {
+    const fields = valueAt(['table', 'fields'], metadata);
+    const isWritten = path[1] === 'actions' || path[1] === 'row_actions';
+    if (!isMapping(fields) || (isWritten && valueAt([...path.slice(0, 3), 'into'], metadata) != null)) {
+        return [];
+    }
+    return Object.keys(fields).filter((name) => {
+        const field = fields[name];
+        return !isWritten || !((typeof field === 'string' && field.startsWith('=')) || (isMapping(field) && Object.hasOwn(field, 'formula')));
+    });
 }
 
 // The tables a relation may name, each as a link in the note would: by its path from the note's own

@@ -549,7 +549,7 @@ fn a_table_whose_note_does_not_read_is_neither_changed_nor_left_behind() {
 fn schemas_read_as_the_fixture_says() {
     let cases = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/tables/schemas.yaml")).unwrap();
     let cases: Value = serde_yaml::from_str(&cases).unwrap();
-    for (key, reads) in [("read", true), ("refused", false)] {
+    for (key, reads) in [("read", true), ("refused", false), ("refused_by_moried", false)] {
         for case in cases[key].as_sequence().unwrap() {
             let schema = schema_of("dir/note.md", Some(case)).unwrap();
             assert_eq!(schema.problems.is_empty(), reads, "{}: {:?}", serde_yaml::to_string(case).unwrap(), schema.problems);

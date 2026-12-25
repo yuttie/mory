@@ -1,7 +1,7 @@
 // What the panel beside a note says of its frontmatter: how to write what the cursor is at, the keys
 // that may stand there, and examples to put in.
 
-import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, fieldExamples, occurrenceExamples, ruleExamples, TABLE_EXAMPLE } from '@/frontmatter-examples';
+import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrenceExamples, ruleExamples, TABLE_EXAMPLE, tableExamplesAt } from '@/frontmatter-examples';
 import { frontmatterSpan, placeAt, valuesOf } from '@/frontmatter-place';
 import { type MetadataPath, type MetadataShape, isKeyed, isMapping, itemShapes, keysOf, shapesAt, valueAt } from '@/metadata-shape';
 import type { Present } from '@/present';
@@ -155,9 +155,11 @@ function examplesFor(scope: MetadataPath, metadata: unknown, path: string, prese
         return events;
     }
     if (scope[0] === 'table') {
-        const fields = valueAt(['table', 'fields'], metadata);
         const isTable = isMapping(valueAt(['table'], metadata));
-        return fieldExamples(isMapping(fields) ? Object.keys(fields) : []).map((example) => ({ ...example, into: isTable ? ['table', 'fields'] : null }));
+        // Under one of what a table names, those of its kind; elsewhere its columns.
+        const key = ['views', 'actions', 'row_actions'].includes(String(scope[1])) ? String(scope[1]) : 'fields';
+        const held = valueAt(['table', key], metadata);
+        return tableExamplesAt(key, isMapping(held) ? Object.keys(held) : []).map((example) => ({ ...example, into: isTable ? ['table', key] : null }));
     }
     if (scope.length > 0) {
         return [];

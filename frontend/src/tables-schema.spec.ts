@@ -20,6 +20,13 @@ describe('the schema of a table', () => {
         expect(metadataProblems(written)).not.toEqual([]);
     });
 
+    it('says of a view and an action which column is not there', () => {
+        const said = (rest: object) => metadataProblems({ table: { fields: { n: 'number', twice: '=n * 2' }, ...rest } });
+        expect(said({ views: { a: { group: 'm' } } })).toEqual([{ at: '/table/views/a/group', message: 'names no field of the table: "m"' }]);
+        expect(said({ actions: { a: { set: { n: 'one' } } } })).toEqual([{ at: '/table/actions/a/set/n', message: 'is no value of its column: "one"' }]);
+        expect(said({ row_actions: { a: { edit: ['twice'] } } })[0].message).toMatch(/is worked out/);
+    });
+
     it('says of a field what is wrong with it alone', () => {
         const said = (field: unknown) => metadataProblems({ table: { fields: { 'a/b': field } } });
         expect(said('relation')).toEqual([{ at: '/table/fields/a~1b', message: 'must have required property \'to\'' }]);

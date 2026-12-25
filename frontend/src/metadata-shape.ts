@@ -75,7 +75,12 @@ function expand(schema: Schema, value: unknown, kinds: readonly string[] = [], d
         return expand(definition, value, [...kinds, kind], said);
     }
     const alternatives = (schema.oneOf ?? []).flatMap((alternative) => expand(alternative, value, kinds, said));
-    const others = alternatives.filter((shape) => !isAnother(shape.schema, value));
+    const same = alternatives.filter((shape) => !isAnother(shape.schema, value));
+    // Nor is it one that does not take every key it has, while another does: `unit` beside `formula`
+    // is a column worked out's.
+    const takes = same.filter(({ schema: { properties, additionalProperties } }) =>
+        !isMapping(value) || (properties !== undefined && (additionalProperties !== false || Object.keys(value).every((key) => Object.hasOwn(properties, key)))));
+    const others = takes.length > 0 ? takes : same;
     return [
         ...(schema.type === undefined && schema.enum === undefined && schema.const === undefined
             ? []
