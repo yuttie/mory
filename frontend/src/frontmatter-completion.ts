@@ -215,7 +215,9 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
             ? spelledOut(typed, present)
             : [...withUnits(typed, /^\+\d+$/, ['h', 'm', 'd']), ...examples.filter((example) => !/^\d{4}/.test(String(example)))].map((value) => ({ value }));
     }
-    const units = schema.pattern === undefined ? [] : ['d', 'w', 'h', 'm'].filter((unit) => new RegExp(schema.pattern!).test(`1${unit}`));
+    // One the pattern takes without a unit is whole as it is, as an option of a table's column.
+    const pattern = new RegExp(schema.pattern ?? '');
+    const units = pattern.test('1') ? [] : ['d', 'w', 'h', 'm'].filter((unit) => pattern.test(`1${unit}`));
     return [...withUnits(typed, /^\d+$/, units), ...examples].map((value) => ({ value, info: description }));
 }
 

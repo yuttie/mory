@@ -399,6 +399,16 @@ describe('completionsAt, a table', () => {
         expect(labels(table('    slot: { type: choice, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
     });
 
+    // Enter takes the first offer there is, so one that a whole value begins would be written in its place.
+    it('offers nothing longer than a value that is whole as it stands', () => {
+        for (const field of ['[am, 10|]', '{ type: choices, options: [10|] }', '{ type: text, default: 5| }', '{ type: text, default: no| }',
+            '{ type: choice, options: [am, pm], default: 5| }', '{ type: choices, default: 5| }', '{ type: relation, to: food.csv, default: 5| }',
+            '{ type: number, default: 2| }', '{ type: number, step: 2| }', '{ type: number, default: 0| }', '{ type: integer, default: 2| }',
+            '{ type: integer, step: 2| }', '{ type: number, unit: m| }']) {
+            expect(labels(table(`    size: ${field}\n`)).filter((label) => label.startsWith(/(\w+)\|/.exec(field)![1])), field).toEqual([]);
+        }
+    });
+
     it('offers whole columns where one is to be named, when asked', () => {
         expect(labels(table('    |\n'))).toEqual([]);
         expect(labels(table('    |\n'), true)).toContain('A row of another table');
