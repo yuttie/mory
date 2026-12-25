@@ -38,7 +38,9 @@ refused:
     - table: { fields: { tags: { type: choices, options: ['a;b'] } } }
     - table: { fields: { food: relation } }
     - table: { fields: { food: { type: relation, to: food.md } } }
+    - table: { fields: { food: { type: relation, to: log/.csv } } }
     - table: { fields: { weight: { type: number, step: 0 } } }
+    - table: { fields: { weight: { type: number, step: .inf } } }
     - table: { fields: { weight: { type: number, step: a } } }
     - table: { fields: { day: { type: date, default: =now } } }
     - table: { fields: { day: { type: date, default: today } } }

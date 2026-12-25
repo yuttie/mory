@@ -277,13 +277,13 @@ fn field(note: &str, name: &str, declared: &Value) -> Result<Column, String> {
             column.multiline = flag("multiline")?;
             column.unit = text("unit")?;
             if let Some(step) = declared.get("step").filter(|step| !step.is_null()) {
-                column.step = Some(step.as_f64().filter(|step| *step > 0.0).ok_or("its step is not a number above 0")?);
+                column.step = Some(step.as_f64().filter(|step| step.is_finite() && *step > 0.0).ok_or("its step is not a number above 0")?);
             }
             if let Some(options) = declared.get("options").filter(|options| !options.is_null()) {
                 column.options = options_of(options)?;
             }
             if let Some(to) = text("to")? {
-                column.to = Some(resolve(note, &to).filter(|to| to.ends_with(".csv")).ok_or("its to names no .csv file")?);
+                column.to = Some(resolve(note, &to).filter(|to| to.ends_with(".csv") && paths_of(to).is_some()).ok_or("its to names no .csv file")?);
             }
             column.default = text("default")?;
         },
