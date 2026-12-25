@@ -370,8 +370,9 @@ impl Mory {
                        changing only the readable prefix in front of it; a file in `.tasks/` \
                        named outside the convention is renamed into it to mend it. Fails rather \
                        than overwriting an existing file or directory, and refuses to give \
-                       `.mory/calendars.yaml` a file update_note would refuse to write there. \
-                       Links to the files renamed are not rewritten.",
+                       `.mory/calendars.yaml` a file update_note would refuse to write there. A \
+                       table's note takes the CSV file of its rows along, and the tables naming \
+                       what was renamed go on naming it; other links to it are not rewritten.",
         annotations(title = "Rename a note", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
     )]
@@ -400,7 +401,9 @@ impl Mory {
                        path has a part beginning with a dot -- under `.tasks/`, `.events/` or \
                        `.mory/`, say -- a folder named so or holding a backslash, a move under the \
                        note itself, and one that meets a file or a directory already there; \
-                       nothing is renamed then. Links to the files moved are not rewritten.",
+                       nothing is renamed then. A table's note takes the CSV file of its rows \
+                       along, and the tables naming what was moved go on naming it; other links \
+                       to it are not rewritten.",
         annotations(title = "Move a note in the note tree", read_only_hint = false,
                     destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
