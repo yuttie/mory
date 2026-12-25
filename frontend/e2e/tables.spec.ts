@@ -168,6 +168,26 @@ test('says why a row was not added, though the dialog is closed', async ({ conte
     await expect(page.locator('tr.adding')).toHaveCount(0);
 });
 
+test('says that a row may have been added where no answer came', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/table-changes`, (route) => route.abort());
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    await pickFood(page, 'egg');
+    await dialog(page, 'Add to Meals').getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('A row may not have been added to Meals: no answer came')).toBeVisible();
+});
+
+test('says what a row holds that its field shows as empty', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'log/meals.csv': 'day,slot,food,amount\n20 Dec,lunch,egg,1\n' });
+    await page.goto('/note/log/meals.md');
+    await rows(page).first().click();
+    const form = dialog(page, 'Change a row of Meals');
+    await expect(form.getByText('The row holds “20 Dec”')).toBeVisible();
+    await form.getByLabel('day').fill('2026-12-20');
+    await expect(form.getByText('The row holds')).toBeHidden();
+});
+
 test('says of a row passed over for one alike added since that it was not added', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await page.route(`${API_URL}v2/table-changes`, (route) => route.fulfill({ json: { commit: null, version: 'v', others: [], notes: [] } }));
