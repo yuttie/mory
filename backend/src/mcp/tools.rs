@@ -1388,6 +1388,17 @@ pub struct CreateNoteArgs {
     pub path: Option<String>,
 }
 
+/// Refuse a note declaring a table by a schema not read whole: its table would look made, and take
+/// no value in the fields left out. `update_note` writes one, as it does whatever it is given.
+fn check_table(path: &str, content: &str) -> Result<(), String> {
+    let (metadata, _, _) = crate::extract_listing(content.as_bytes(), "text/markdown");
+    let problems = crate::tables::schema_of(path, metadata.as_ref()).map_or_else(Vec::new, |schema| schema.problems);
+    if problems.is_empty() || !path.ends_with(".md") {
+        return Ok(());
+    }
+    Err(format!("The table {path} declares would not be read whole, so nothing was written. {}", problems.join(" ")))
+}
+
 pub async fn create_note(
     state: &AppState,
     args: CreateNoteArgs,
@@ -1405,7 +1416,7 @@ pub async fn create_note(
         )));
     }
 
-    if let Err(message) = check_settings(&path, &args.content) {
+    if let Err(message) = check_settings(&path, &args.content).and_then(|()| check_table(&path, &args.content)) {
         return Ok(tool_error(message));
     }
     // moried gives a note its `created_at` as it commits one, and refuses a note that brings its
