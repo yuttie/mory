@@ -466,7 +466,9 @@ async function save(goOn: boolean): Promise<void> {
         .filter((column) => column.unread !== true)
         .map((column) => [column.name, column.type === 'text' ? values[column.name] : values[column.name].trim()]));
     if (props.row !== null) {
-        const changed = Object.fromEntries(Object.entries(written).filter(([column, value]) => value !== before.value[column]));
+        // What was typed over, and nothing for having been trimmed here: moried would hold a cell nobody
+        // touched to its type.
+        const changed = Object.fromEntries(Object.entries(written).filter(([column]) => values[column] !== before.value[column]));
         if (Object.keys(changed).length === 0) {
             open.value = false;
             return;
