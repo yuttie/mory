@@ -19,6 +19,24 @@ read:
               food: { type: relation, to: food.csv }
               link: url
               memo: note
+    # A key left empty is not set.
+    - table:
+          key:
+          fields:
+              name: { type: text, required: , default: , multiline: }
+              weight: { type: number, step: , unit: }
+              tags: { type: choices, options: }
+    # A default is the text of a cell, however it is written.
+    - table:
+          fields:
+              name: { type: text, default: '' }
+              done: { type: checkbox, default: 'true' }
+              count: { type: integer, default: '1234567890123456', unit: 100 }
+              food: { type: relation, to: food.csv, default: true }
+              memo: { type: note, default: 2026 }
+              link: { type: url, default: 'HTTPS://example.com/' }
+              tags: { type: choices, default: a;b }
+              size: { type: choice, options: [1, 2], default: '1' }
 refused:
     - table:
     - table: text
@@ -33,6 +51,8 @@ refused:
     - table: { fields: { slot: { type: choice, options: [] } } }
     - table: { fields: { slot: [] } }
     - table: { fields: { slot: [a, a] } }
+    - table: { fields: { slot: [1, '1'] } }
+    - table: { fields: { slot: { type: choice, options: [true, 'true'] } } }
     - table: { fields: { slot: [a, ''] } }
     - table: { fields: { slot: [a, ' b'] } }
     - table: { fields: { tags: { type: choices, options: ['a;b'] } } }
@@ -48,7 +68,16 @@ refused:
     - table: { fields: { name: { type: text, default: =today } } }
     - table: { fields: { day: { type: date, default: 2026-02-30 } } }
     - table: { fields: { slot: { type: choice, options: [am], default: pm } } }
+    - table: { fields: { tags: { type: choices, default: a;a } } }
+    - table: { fields: { tags: { type: choices, default: 'a; b' } } }
+    - table: { fields: { tags: { type: choices, default: '' } } }
+    - table: { fields: { tags: { type: choices, options: [a, b], default: a;c } } }
+    - table: { fields: { weight: { type: number, default: 12345678901234567 } } }
+    - table: { fields: { link: { type: url, default: 'https://example.com:99999/' } } }
+    - table: { fields: { at: { type: datetime, default: 2026-12-24 } } }
+    - table: { fields: { '': text } }
     - table: { fields: { weight: { type: number, units: kg } } }
+    - table: { fields: { weight: { type: number, units: } } }
     - table: { fields: { day: { type: date, unit: d } } }
     - table: { key: name, fields: { day: date } }
     - table: { fields: { day: date }, name: Days }

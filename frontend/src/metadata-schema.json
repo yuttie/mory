@@ -436,15 +436,14 @@
         "table-file": {
             "description": "The .csv file whose rows it names: from the repository's root after a leading slash, from the note's own directory otherwise. The note of that file says by `key` which column names a row.",
             "type": "string",
-            "pattern": "^(?!.*//).*[^/]\\.csv$",
+            "pattern": "^(?![\\s\\S]*//)[\\s\\S]*[^/]\\.csv$",
             "examples": ["food.csv", "/log/food.csv"]
         },
         "table-options": {
             "description": "The values it may hold.",
             "type": "array",
             "minItems": 1,
-            "uniqueItems": true,
-            "items": { "type": ["string", "number", "boolean"], "pattern": "^\\S(.*\\S)?$" }
+            "items": { "type": ["string", "number", "boolean"], "pattern": "^\\S([\\s\\S]*\\S)?$" }
         },
         "table-default-choice": {
             "description": "What a new row holds unless it says otherwise: one of the options.",
@@ -483,12 +482,12 @@
                 "default": {
                     "description": "What a new row holds unless it says otherwise.",
                     "type": ["integer", "string"],
-                    "pattern": "^-?[0-9]{1,15}$",
+                    "pattern": "^-?[0-9]{1,16}$",
                     "examples": [1, 10]
                 },
                 "unit": {
                     "description": "What it counts, shown beside it: kg, kcal, min.",
-                    "type": "string",
+                    "type": ["string", "number", "boolean"],
                     "examples": ["kg", "kcal"]
                 },
                 "step": {
@@ -515,7 +514,7 @@
                 },
                 "unit": {
                     "description": "What it counts, shown beside it: kg, kcal, min.",
-                    "type": "string",
+                    "type": ["string", "number", "boolean"],
                     "examples": ["kg", "kcal"]
                 },
                 "step": {
@@ -606,7 +605,6 @@
                     "description": "The values it may hold. None may hold a \";\".",
                     "type": "array",
                     "minItems": 1,
-                    "uniqueItems": true,
                     "items": {
                         "type": ["string", "number", "boolean"],
                         "pattern": "^[^\\s;]([^;]*[^\\s;])?$"
@@ -704,7 +702,10 @@
                 },
                 "key": {
                     "description": "The column whose value names a row, for other tables to name it by: each row has one, and no two the same.",
-                    "$ref": "#/definitions/table-key"
+                    "oneOf": [
+                        { "type": "null" },
+                        { "$ref": "#/definitions/table-key" }
+                    ]
                 }
             },
             "required": ["fields"],
