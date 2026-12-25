@@ -8,10 +8,13 @@
 //! place there, and is made of the row that reads the same now (`Places`). Only the cells a change
 //! names are rewritten (`csv`).
 //!
+//! A formula's column is worked out here and written nowhere: the file has what was recorded.
+//!
 //! A row of another table is named by what its `key` column says, so a file read without mory still
 //! says which food was eaten. A key renamed is renamed wherever it is named, in the same commit.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use git2::{Index, Oid, Repository};
@@ -20,6 +23,14 @@ use serde_yaml::Value;
 
 use crate::csv::{Csv, Record};
 use crate::models;
+
+pub mod arrangement;
+mod calculation;
+mod formula;
+
+use arrangement::{Action, Arrangement};
+use calculation::Calculation;
+use formula::Expression;
 
 /// Why a change is not made, as the reader is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +104,14 @@ pub struct Column {
     /// What a new row holds unless it says otherwise, as the schema writes it: `=today` too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// What each row's value is worked out by, as the schema writes it. The file has no such column.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
+    #[serde(skip)]
+    expression: Option<Expression>,
+    /// How many decimals a worked-out number is shown with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u8>,
     /// Whether the schema has the column: one only the file has is shown as text.
     pub declared: bool,
     /// Whether what the schema says of the column is read. Nothing is written to one it is not.
@@ -101,7 +120,7 @@ pub struct Column {
 }
 
 impl Column {
-    fn text(name: &str, declared: bool) -> Self {
+    pub(crate) fn text(name: &str, declared: bool) -> Self {
         Column {
             name: name.to_owned(),
             kind: Kind::Text,
@@ -112,6 +131,9 @@ impl Column {
             step: None,
             multiline: false,
             default: None,
+            formula: None,
+            expression: None,
+            decimals: None,
             declared,
             unread: false,
         }
@@ -161,12 +183,17 @@ impl Column {
 
     /// What the column's default comes to now.
     fn default_now(&self) -> Option<String> {
-        let now = || chrono::Utc::now().with_timezone(&crate::urgency::local_zone());
-        Some(match self.default.as_deref()? {
-            "=today" => now().format("%Y-%m-%d").to_string(),
-            "=now" => now().format("%Y-%m-%d %H:%M:%S%:z").to_string(),
-            literal => literal.to_owned(),
-        })
+        self.default.as_deref().map(at_present)
+    }
+}
+
+/// What a schema gives a new cell, `=today` and `=now` being worked out.
+fn at_present(text: &str) -> String {
+    let now = || chrono::Utc::now().with_timezone(&crate::urgency::local_zone());
+    match text {
+        "=today" => now().format("%Y-%m-%d").to_string(),
+        "=now" => now().format("%Y-%m-%d %H:%M:%S%:z").to_string(),
+        literal => literal.to_owned(),
     }
 }
 
@@ -188,6 +215,10 @@ pub struct Schema {
     pub columns: Vec<Column>,
     /// The column other tables name a row of this one by.
     pub key: Option<String>,
+    pub views: Vec<Arrangement>,
+    /// What begins a new row, and what does so from one that is there.
+    pub actions: Vec<Action>,
+    pub row_actions: Vec<Action>,
     /// What of it is not read, one sentence each.
     pub problems: Vec<String>,
     /// Whether the frontmatter it is in does not read, so that nothing is known of it.
@@ -222,25 +253,74 @@ pub fn schema_of(note: &str, metadata: Option<&Value>) -> Option<Schema> {
             Ok(column) => column,
             Err(why) => {
                 schema.problems.push(format!("The field {name} is not read: {why}."));
-                Column { unread: true, ..Column::text(&name, true) }
+                Column { unread: true, formula: formula_in(declared), ..Column::text(&name, true) }
             },
         };
         schema.columns.push(column);
     }
-    for unknown in table.as_mapping().into_iter().flatten().filter_map(|(key, _)| scalar(key)).filter(|key| key != "key" && key != "fields") {
-        schema.problems.push(format!("table has no key {unknown}: it takes fields and key."));
+    for at in 0..schema.columns.len() {
+        let known = schema.columns[at].expression.as_ref().map(|expression| arrangement::known(expression, &schema));
+        if let Some(Err(why)) = known {
+            let column = &mut schema.columns[at];
+            column.unread = true;
+            schema.problems.push(format!("The field {} is not read: {why}.", column.name));
+        }
+    }
+    if schema.columns.iter().all(|column| column.formula.is_some()) {
+        schema.problems.push("Every field is worked out, so there is nothing to record.".to_owned());
+    }
+    for unknown in table.as_mapping().into_iter().flatten().filter_map(|(key, _)| scalar(key)).filter(|key| !KEYS.contains(&key.as_str())) {
+        schema.problems.push(format!("table has no key {unknown}: it takes {}.", KEYS.join(", ")));
     }
     match table.get("key") {
         None | Some(Value::Null) => {},
         Some(key) => match scalar(key).filter(|key| schema.columns.iter().any(|column| column.name == *key)) {
+            Some(key) if schema.columns.iter().any(|column| column.name == key && column.formula.is_some()) => {
+                schema.problems.push(format!("The key {key} is worked out, where one is recorded: another row could come to be named so."));
+            },
             Some(key) => schema.key = Some(key),
             None => schema.problems.push("The key names no field of the table.".to_owned()),
         },
     }
+    arrangement::read(note, table, &mut schema);
     Some(schema)
 }
 
+/// What `table` takes.
+const KEYS: [&str; 5] = ["fields", "key", "views", "actions", "row_actions"];
+
+/// The formula of a field, whether or not it reads.
+fn formula_in(declared: &Value) -> Option<String> {
+    match declared {
+        Value::String(text) if text.starts_with('=') => Some(text.clone()),
+        Value::Mapping(_) => declared.get("formula").map(|formula| scalar(formula).unwrap_or_default()),
+        _ => None,
+    }
+}
+
+/// A field worked out: a formula alone, or a mapping with one.
+fn computed(name: &str, formula: &str, declared: &Value) -> Result<Column, String> {
+    let mut column = Column { kind: Kind::Number, formula: Some(formula.to_owned()), ..Column::text(name, true) };
+    if let Some(unknown) = declared.as_mapping().into_iter().flatten().map(|(key, _)| scalar(key).unwrap_or_default())
+        .find(|key| !["formula", "unit", "decimals"].contains(&key.as_str())) {
+        return Err(format!("it has no key {unknown} beside its formula"));
+    }
+    column.unit = match declared.get("unit") {
+        None | Some(Value::Null) => None,
+        Some(unit) => Some(scalar(unit).ok_or("its unit is not text")?),
+    };
+    column.decimals = match declared.get("decimals") {
+        None | Some(Value::Null) => None,
+        Some(decimals) => Some(decimals.as_u64().filter(|decimals| *decimals <= 10).ok_or("its decimals are no whole number up to 10")? as u8),
+    };
+    column.expression = Some(Expression::parse(formula)?);
+    Ok(column)
+}
+
 fn field(note: &str, name: &str, declared: &Value) -> Result<Column, String> {
+    if let Some(formula) = formula_in(declared) {
+        return computed(name, &formula, declared);
+    }
     let mut column = Column::text(name, true);
     let options_of = |value: &Value| -> Result<Vec<String>, String> {
         let options: Option<Vec<String>> = value.as_sequence().and_then(|list| list.iter().map(scalar).collect());
@@ -464,7 +544,7 @@ impl Table {
                 })
                 .map_err(|why| Refused(format!("{csv} cannot be read as a table: {why}.")))?,
             None => match &schema {
-                Some(schema) => Csv::new(&schema.columns.iter().map(|column| column.name.clone()).collect::<Vec<_>>()),
+                Some(schema) => Csv::new(&schema.columns.iter().filter(|column| column.formula.is_none()).map(|column| column.name.clone()).collect::<Vec<_>>()),
                 None => return Ok(None),
             },
         };
@@ -473,16 +553,22 @@ impl Table {
     }
 
     /// The columns, those the schema declares first and in its order, each with its place in the
-    /// file, where it has one.
+    /// file, where it has one: a column worked out has none, whatever the file holds.
     fn columns(&self) -> Vec<(Column, Option<usize>)> {
         let declared = self.schema.as_ref().map_or(&[][..], |schema| &schema.columns);
-        let mut columns: Vec<_> = declared.iter().map(|column| (column.clone(), self.data.column(&column.name))).collect();
+        let mut columns: Vec<_> = declared.iter()
+            .map(|column| (column.clone(), if column.formula.is_some() { None } else { self.data.column(&column.name) }))
+            .collect();
         for (place, name) in self.data.header.values().iter().enumerate() {
             if !declared.iter().any(|column| column.name == *name) {
                 columns.push((Column::text(name, false), Some(place)));
             }
         }
         columns
+    }
+
+    fn column_named(&self, name: &str) -> Option<Column> {
+        self.columns().into_iter().map(|(column, _)| column).find(|column| column.name == name)
     }
 
     fn key(&self) -> Option<&str> {
@@ -526,6 +612,12 @@ pub struct View {
     pub columns: Vec<Column>,
     /// The rows in the file's order, each its cells in the order of `columns`.
     pub rows: Vec<Vec<String>>,
+    pub views: Vec<Arrangement>,
+    pub actions: Vec<Action>,
+    pub row_actions: Vec<Action>,
+    /// What the row actions set by a formula, one for each, of every row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub derived: Vec<Vec<String>>,
     /// What some cell or the schema holds that is not read, at most `PROBLEMS_SHOWN` of them.
     pub problems: Vec<Problem>,
     pub problem_count: usize,
@@ -544,11 +636,12 @@ pub fn read(repo: &Repository, path: &str) -> Result<Option<View>> {
     let Some(table) = Table::read(&files, path)? else {
         return Ok(None);
     };
-    Ok(Some(view(&files, &table)))
+    Ok(Some(view(&files, &Rc::new(table))))
 }
 
-fn view(files: &Files, table: &Table) -> View {
-    let columns = table.columns();
+fn view(files: &Files, table: &Rc<Table>) -> View {
+    let mut columns = table.columns();
+    let calculation = Calculation::new(files, table.clone());
     let note = paths_of(&table.csv).map(|(note, _)| note).unwrap_or_default();
     let mut problems: Vec<Problem> = table.schema.iter()
         .flat_map(|schema| &schema.problems)
@@ -567,6 +660,25 @@ fn view(files: &Files, table: &Table) -> View {
             found(Some(row), None, format!("The row has {} cells for {width} columns.", record.values().len()));
         }
     }
+    let mut worked_out: HashMap<String, Vec<String>> = HashMap::new();
+    for (column, _) in &mut columns {
+        let name = column.name.clone();
+        if column.formula.is_some() && table.data.column(&name).is_some() {
+            found(None, Some(&name), format!("The file has a column {name}, which the schema works out: what it holds there is not read."));
+        }
+        let Some(expression) = column.expression.as_ref().filter(|_| !column.unread) else {
+            continue;
+        };
+        match calculation.kind(&table.csv, &name).and_then(|kind| Ok((kind, calculation.work_out(&table.csv, expression)?))) {
+            Ok((kind, cells)) => {
+                // A row or a note is linked from the table that names it, and only shown here.
+                column.kind = if matches!(kind, Kind::Relation | Kind::Note) { Kind::Text } else { kind };
+                worked_out.insert(name, cells.iter().map(calculation::Value::shown).collect());
+            },
+            Err(why) => found(None, Some(&name), format!("{name} is not worked out: {why}.")),
+        }
+    }
+    let arranged = arranged(table, &columns, &calculation, &mut found);
     for (column, place) in &columns {
         let name = Some(column.name.as_str());
         if table.schema.as_ref().is_some_and(|schema| !schema.unread) && !column.declared {
@@ -617,7 +729,15 @@ fn view(files: &Files, table: &Table) -> View {
     }
     let rows = table.data.records
         .iter()
-        .map(|record| columns.iter().map(|(_, place)| place.map_or(String::new(), |place| record.get(place).to_owned())).collect())
+        .enumerate()
+        .map(|(row, record)| {
+            columns.iter()
+                .map(|(column, place)| match place {
+                    Some(place) => record.get(*place).to_owned(),
+                    None => worked_out.get(&column.name).map_or(String::new(), |cells| cells[row].clone()),
+                })
+                .collect()
+        })
         .collect();
     View {
         note: table.schema.is_some().then_some(note),
@@ -628,9 +748,75 @@ fn view(files: &Files, table: &Table) -> View {
         suggestion: table.schema.is_none().then(|| suggestion(table)),
         columns: columns.into_iter().map(|(column, _)| column).collect(),
         rows,
+        views: arranged.views,
+        actions: arranged.actions,
+        row_actions: arranged.row_actions,
+        derived: arranged.derived,
         problems,
         problem_count: count,
     }
+}
+
+#[derive(Default)]
+struct Arranged {
+    views: Vec<Arrangement>,
+    actions: Vec<Action>,
+    row_actions: Vec<Action>,
+    derived: Vec<Vec<String>>,
+}
+
+/// Told of a problem: its row and its column, where it is of one.
+type Found<'a> = dyn FnMut(Option<usize>, Option<&str>, String) + 'a;
+
+/// The views and the actions of a table that can be taken, now that the tables they reach are there
+/// to be asked; `found` is told why another cannot.
+fn arranged(table: &Table, columns: &[(Column, Option<usize>)], calculation: &Calculation, found: &mut Found) -> Arranged {
+    let mut arranged = Arranged::default();
+    let Some(schema) = &table.schema else {
+        return arranged;
+    };
+    for view in &schema.views {
+        let mut summed = view.sum.iter().filter_map(|name| columns.iter().find(|(column, _)| column.name == *name));
+        match summed.try_for_each(|(column, _)| arrangement::summed(column)) {
+            Ok(()) => arranged.views.push(view.clone()),
+            Err(why) => found(None, None, format!("The view {} is not read: {why}.", view.name)),
+        }
+    }
+    arranged.actions.clone_from(&schema.actions);
+    for action in &schema.row_actions {
+        let mut derived = Vec::new();
+        let made = action.set.iter().map(|setting| {
+            let mut setting = setting.clone();
+            if let Some(into) = &action.into {
+                let there = calculation.table(into)?;
+                let column = there.column_named(&setting.column).ok_or_else(|| format!("{into} has no column {}", setting.column))?;
+                // What a formula comes to is held to its column as the row is added.
+                let text = if setting.expression.is_some() { None } else { setting.text.as_deref() };
+                arrangement::taken(&column, text.unwrap_or_default())?;
+            }
+            if let Some(expression) = &setting.expression {
+                let cells = calculation.work_out(&table.csv, expression).map_err(|why| format!("{}: {why}", setting.column))?;
+                setting.derived = Some(arranged.derived.len() + derived.len());
+                derived.push(cells.iter().map(calculation::Value::shown).collect());
+            }
+            Ok(setting)
+        }).collect::<Result<Vec<_>, String>>();
+        let edited = action.into.as_ref().map_or(Ok(()), |into| {
+            let there = calculation.table(into)?;
+            action.edit.iter().try_for_each(|name| match there.column_named(name) {
+                Some(column) if column.formula.is_none() => Ok(()),
+                _ => Err(format!("{into} has no column {name} to write")),
+            })
+        });
+        match edited.and(made) {
+            Ok(set) => {
+                arranged.derived.extend(derived);
+                arranged.row_actions.push(Action { set, ..action.clone() });
+            },
+            Err(why) => found(None, None, format!("The row action {} is not read: {why}.", action.name)),
+        }
+    }
+    arranged
 }
 
 /// What the rows of the table at `to` are named by, or why that is not known.
@@ -663,7 +849,7 @@ pub fn problems(repo: &Repository, notes: &[String]) -> Result<Vec<(String, Vec<
         let (problems, count) = match Table::read(&files, note) {
             Ok(None) => continue,
             Ok(Some(table)) => {
-                let view = view(&files, &table);
+                let view = view(&files, &Rc::new(table));
                 (view.problems, view.problem_count)
             },
             Err(Refused(message)) => (vec![Problem { row: None, column: None, message }], 1),
@@ -899,6 +1085,52 @@ fn making(index: &Index, path: &str) -> Result<()> {
     }
 }
 
+/// Add the row an action begins, as the web app's reader who changes nothing but `values` of it
+/// would: one of `actions`, or a row action of the row at `row` in the version named. `None` where
+/// there is no table.
+pub(crate) fn act(
+    repo: &Repository,
+    path: &str,
+    version: &str,
+    action: &str,
+    row: Option<usize>,
+    values: &Values,
+    message: Option<&str>,
+) -> Result<Option<Changed>> {
+    let Some(table) = read(repo, path)? else {
+        return Ok(None);
+    };
+    let actions = if row.is_some() { &table.row_actions } else { &table.actions };
+    let Some(taken) = actions.iter().find(|known| known.name == action) else {
+        let (kind, of) = if row.is_some() { ("row action", "a row") } else { ("action", "no row") };
+        let known: Vec<_> = actions.iter().map(|action| action.name.as_str()).collect();
+        let known = if known.is_empty() { "none".to_owned() } else { known.join(", ") };
+        return Err(Refused(format!("{path} has no {kind} {action}. The ones taken with {of}: {known}.")).into());
+    };
+    if table.version != version.trim().trim_matches('"') {
+        return Err(Refused(format!("The table is no longer at {version}, so nothing was added. Read it again.")).into());
+    }
+    let mut begun = Values::new();
+    if let Some(row) = row {
+        let cells = table.rows.get(row).ok_or_else(|| Refused(format!("There is no row {row}.")))?;
+        for (column, cell) in table.columns.iter().zip(cells).filter(|(column, _)| taken.copy.contains(&column.name)) {
+            begun.insert(column.name.clone(), Cell(cell.clone()));
+        }
+    }
+    for setting in &taken.set {
+        let text = match (setting.derived, row) {
+            (Some(derived), Some(row)) => table.derived[derived][row].clone(),
+            _ => at_present(setting.text.as_deref().unwrap_or_default()),
+        };
+        begun.insert(setting.column.clone(), Cell(text));
+    }
+    begun.extend(values.clone());
+    // A column it says nothing of takes its default, as in any row added.
+    let to = taken.into.as_ref().unwrap_or(&table.csv);
+    let version = if *to == table.csv { table.version.clone() } else { read(repo, to)?.map_or("absent".to_owned(), |there| there.version) };
+    commit(repo, to, &version, &[Change::Add { values: begun }], message)
+}
+
 fn message_for(csv: &str, changes: &[Change]) -> String {
     let rows = |count: usize| if count == 1 { "a row".to_owned() } else { format!("{count} rows") };
     let every = |is: fn(&Change) -> bool| changes.iter().all(is);
@@ -1025,6 +1257,9 @@ impl Work<'_> {
                 self.own,
                 columns.iter().map(|(column, _)| column.name.as_str()).collect::<Vec<_>>().join(", "),
             )));
+        }
+        if let Some((column, _)) = columns.iter().find(|(column, _)| column.formula.is_some() && values.contains_key(&column.name)) {
+            return Err(Refused(format!("{} is worked out by its formula, so nothing is written there.", column.name)));
         }
         Ok(columns
             .into_iter()
@@ -1339,19 +1574,47 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
             continue;
         };
         let fields = metadata.as_ref().and_then(|metadata| metadata.get("table")?.get("fields")?.as_mapping());
-        let edits: Vec<(&str, &str, String)> = fields
+        let mut edits: Vec<(Vec<&str>, String, String)> = fields
             .into_iter()
             .flatten()
             .filter_map(|(name, field)| {
                 let to = field.get("to")?.as_str()?;
-                Some((name.as_str()?, to, respelt(to)?))
+                Some((vec!["fields", name.as_str()?, "to"], to.to_owned(), respelt(to)?))
             })
             .collect();
+        let entries = |key: &str| metadata.as_ref().and_then(|metadata| metadata.get("table")?.get(key)?.as_mapping()).into_iter().flatten();
+        let mut formulas: Vec<(Vec<&str>, &str)> = Vec::new();
+        for (name, field) in entries("fields").filter_map(|(name, field)| Some((name.as_str()?, field))) {
+            formulas.extend(field.as_str().map(|formula| (vec!["fields", name], formula)));
+            formulas.extend(field.get("formula").and_then(Value::as_str).map(|formula| (vec!["fields", name, "formula"], formula)));
+        }
+        for (name, action) in entries("row_actions").filter_map(|(name, action)| Some((name.as_str()?, action))) {
+            if let Some((into, now)) = action.get("into").and_then(Value::as_str).and_then(|into| Some((into, respelt(into)?))) {
+                edits.push((vec!["row_actions", name, "into"], into.to_owned(), now));
+            }
+            let set = action.get("set").and_then(Value::as_mapping).into_iter().flatten();
+            formulas.extend(set.filter_map(|(column, value)| Some((vec!["row_actions", name, "set", column.as_str()?], value.as_str()?))));
+        }
+        for (place, formula) in formulas {
+            let Ok(expression) = Expression::parse(formula) else {
+                continue;
+            };
+            // A link is quoted in a formula, by either mark, so only whole ones are found.
+            let now = expression.links().into_iter().fold(formula.to_owned(), |formula, link| match respelt(link) {
+                Some(now) if !now.contains(['"', '\'']) => ['"', '\''].iter().fold(formula, |formula, mark| {
+                    formula.replace(&format!("{mark}{link}{mark}"), &format!("{mark}{now}{mark}"))
+                }),
+                _ => formula,
+            });
+            if now != formula {
+                edits.push((place, formula.to_owned(), now));
+            }
+        }
         if !edits.is_empty() {
             if let Some(Ok(text)) = files.text(&note) {
-                match edits.iter().try_fold(text, |text, (field, from, to)| renamed_relation(&text, field, from, to)) {
+                match edits.iter().try_fold(text, |text, (place, from, to)| respelt_in(&text, place, from, to)) {
                     Some(text) => written.push((note.clone(), text)),
-                    None => tracing::warn!("The relations of {} were left naming where a table was", note),
+                    None => tracing::warn!("The table of {} was left naming where another was", note),
                 }
             }
         }
@@ -1383,27 +1646,41 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
     Ok(())
 }
 
-/// The note `text` with the relation `field` naming `to` in place of `from`, and every other byte as
-/// it was. `mcp::frontmatter` edits no key of a mapping in braces, which is how a field is mostly
-/// written, so the name is looked for as it is spelt there, and the edit kept only if the note then
-/// reads as meant. `None` where none does.
-fn renamed_relation(text: &str, field: &str, from: &str, to: &str) -> Option<String> {
+/// The note `text` with the value `from` at `place` under `table` being `to`, and every other byte
+/// as it was. `mcp::frontmatter` edits no key of a mapping in braces, which is how a field is mostly
+/// written, so the value is looked for as it is spelt after its key, and the edit kept only if the
+/// note then reads as meant. `None` where none does.
+fn respelt_in(text: &str, place: &[&str], from: &str, to: &str) -> Option<String> {
     let block = crate::mcp::frontmatter::Note::parse(text).block;
     let mut meant: Value = serde_yaml::from_str(&block).ok()?;
-    // The listing has every name as text, where the note may have a number.
-    let fields = meant.get_mut("table")?.get_mut("fields")?.as_mapping_mut()?;
-    *fields.iter_mut().find(|(name, _)| scalar(name).as_deref() == Some(field))?.1.get_mut("to")? = to.into();
+    let mut value = meant.get_mut("table")?;
+    for step in place {
+        // The listing has every name as text, where the note may have a number.
+        value = value.as_mapping_mut()?.iter_mut().find(|(name, _)| scalar(name).as_deref() == Some(*step))?.1;
+    }
+    *value = to.into();
     // As each style of quotes spells it, and as plain text.
-    let old = [serde_json::to_string(from).ok()?, format!("'{}'", from.replace('\'', "''")), from.to_owned()].map(|old| regex::escape(&old)).join("|");
-    let spelt = regex::Regex::new(&format!(r#"\bto['"]?:[ \t]*({old})"#)).ok()?;
+    let single = |text: &str| format!("'{}'", text.replace('\'', "''"));
+    let double = |text: &str| serde_json::to_string(text).ok();
+    let old = [double(from)?, single(from), from.to_owned()].map(|old| regex::escape(&old)).join("|");
+    let spelt = regex::Regex::new(&format!(r#"(?m){}['"]?[ \t]*:[ \t]*({old})"#, regex::escape(place.last()?))).ok()?;
     let plain = to.chars().all(|letter| letter.is_alphanumeric() || "/._-".contains(letter));
-    let new = if plain { to.to_owned() } else { serde_json::to_string(to).ok()? };
     let start = text.find(&block)?;
     let renamed = spelt.captures_iter(&block).find_map(|found| {
         let at = found.get(1)?;
-        let edited = format!("{}{new}{}", &block[..at.start()], &block[at.end()..]);
-        (serde_yaml::from_str::<Value>(&edited).ok()? == meant)
-            .then(|| format!("{}{edited}{}", &text[..start], &text[start + block.len()..]))
+        // Quoted as it was, but for a plain name that needs quotes now, or needs none. A formula
+        // plain before stays so: only a name in it changed.
+        let new = match at.as_str().chars().next() {
+            _ if plain => to.to_owned(),
+            Some('\'') => single(to),
+            Some('=') => to.to_owned(),
+            _ => double(to)?,
+        };
+        [Some(new), double(to)].into_iter().flatten().find_map(|new| {
+            let edited = format!("{}{new}{}", &block[..at.start()], &block[at.end()..]);
+            (serde_yaml::from_str::<Value>(&edited).ok()? == meant)
+                .then(|| format!("{}{edited}{}", &text[..start], &text[start + block.len()..]))
+        })
     });
     renamed
 }
@@ -1456,6 +1733,15 @@ impl models::AppState {
     /// Change a table as `commit` does: the one change the web app and the table tools both make.
     pub async fn change_table(&self, path: &str, version: &str, changes: &[Change], message: Option<&str>) -> Result<Option<Changed>> {
         let changed = commit(&self.repo.lock().unwrap(), path, version, changes, message)?;
+        if changed.as_ref().is_some_and(|changed| changed.commit.is_some()) {
+            self.nudge_cache().await;
+        }
+        Ok(changed)
+    }
+
+    /// Take an action of a table as `act` does.
+    pub async fn act_on_table(&self, path: &str, version: &str, action: &str, row: Option<usize>, values: &Values, message: Option<&str>) -> Result<Option<Changed>> {
+        let changed = act(&self.repo.lock().unwrap(), path, version, action, row, values, message)?;
         if changed.as_ref().is_some_and(|changed| changed.commit.is_some()) {
             self.nudge_cache().await;
         }
