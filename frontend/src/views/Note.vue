@@ -651,6 +651,14 @@ watch(declaringNote, (path) => {
     }
 }, { immediate: true });
 
+// The table of a CSV file is in the one pane and its text in the other, and going between them, as Open as
+// text and Back do, changes nothing else of the address.
+watch(() => route.query.view, () => {
+    if (isCsv.value) {
+        setMode(showsTable.value ? 0 : 2);
+    }
+});
+
 // The text as it was when the typing last paused, so that a word is not called a mistake before it is
 // finished, as the editor's own marks wait.
 const settledText = ref('');

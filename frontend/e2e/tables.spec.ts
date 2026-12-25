@@ -81,6 +81,19 @@ test('shows a CSV file no note declares as text, and gives it as text when asked
     await expect(page.locator('.table-view')).toHaveCount(0);
 });
 
+test('opens a CSV file that does not read as a table as text from there, and goes back', async ({ context, page }) => {
+    await mockBackend(context, NOTES);
+    await page.route(`${API_URL}v2/tables/plain.csv`, (route) => route.fulfill({ status: 409, body: 'Line 2 has 3 fields.', contentType: 'text/plain' }));
+    await page.goto('/note/plain.csv');
+    await expect(page.getByText('Line 2 has 3 fields.')).toBeVisible();
+    await page.getByRole('link', { name: 'Open as text' }).click();
+    await expect(page.locator('.cm-content')).toBeVisible();
+    await expect(page.getByText('Line 2 has 3 fields.')).toBeHidden();
+    await page.goBack();
+    await expect(page.getByText('Line 2 has 3 fields.')).toBeVisible();
+    await expect(page.locator('.cm-content')).toBeHidden();
+});
+
 test('opens as text a file named in capitals, which no table is read from', async ({ context, page }) => {
     await mockBackend(context, { ...NOTES, 'log/OLD.CSV': 'name,kcal\negg,151\n' });
     await page.goto('/note/log/OLD.CSV');
