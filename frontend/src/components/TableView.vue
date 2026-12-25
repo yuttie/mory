@@ -358,7 +358,7 @@
                     v-for="action of held.table?.row_actions ?? []"
                     v-bind:key="action.name"
                     v-bind:title="action.name"
-                    v-on:click="take(action, menuPlace)"
+                    v-on:click="takeOfRow(action, menuPlace)"
                 />
             </v-list>
         </v-menu>
@@ -369,10 +369,11 @@
             v-bind:begun="begun ?? undefined"
             v-on:note="openNote"
             v-on:added="onAdded"
+            v-on:next="begin"
         />
         <!-- A row added to this table is seen in it; one added to another is not. -->
         <v-snackbar
-            v-model="addedElsewhere.isShown"
+            v-model="isTold"
             timeout="5000"
         >
             Added to {{ addedElsewhere.title }}
@@ -442,7 +443,15 @@ const into = ref('');
 const menuIsOpen = ref(false);
 const menuTarget = ref<HTMLElement | null>(null);
 const menuPlace = ref(0);
-const addedElsewhere = ref({ isShown: false, title: '', csv: '' });
+// Where a row was last added other than here. It is told once the dialog is gone, which goes on to the
+// next row in the same place, and says itself how many were added.
+const addedElsewhere = ref({ isToTell: false, title: '', csv: '' });
+const isTold = computed({
+    get: () => addedElsewhere.value.isToTell && !dialogIsOpen.value,
+    set: (isShown) => {
+        addedElsewhere.value.isToTell = isShown;
+    },
+});
 
 // The view chosen, or `null` until one is: the first the table lists is then the one shown.
 const chosen = ref<string | null>(null);
@@ -671,36 +680,37 @@ function onRowActions(event: MouseEvent, place: number): void {
     menuTarget.value = event.currentTarget as HTMLElement;
     menuPlace.value = place;
     if (actions.length === 1) {
-        void take(actions[0], place);
+        takeOfRow(actions[0], place);
         return;
     }
     menuIsOpen.value = true;
 }
 
+function takeOfRow(action: TableAction, place: number): void {
+    menuIsOpen.value = false;
+    // Where the dialog gives the focus back to; the menu's item is gone by then.
+    menuTarget.value?.focus({ preventScroll: true });
+    void take(action, place);
+}
+
 /// Opens the dialog on the row an action begins, of the row at `place` where it is taken of one.
 async function take(action: TableAction, place: number | null): Promise<void> {
-    const { table } = held.value;
-    if (table === null) {
-        return;
-    }
-    menuIsOpen.value = false;
+    const table = held.value.table!;
     // Of the row as it is now: the table may be read again while the other one is.
     const row = begunBy(table, action, place);
-    const other = action.into ?? csv.value;
-    if (tables.of(other).table === null) {
-        await tables.load(other);
-        if (tables.of(other).table === null) {
-            appStore.tellLate(`${action.name}: ${other} could not be read${tables.of(other).error === null ? '' : `: ${tables.of(other).error}`}`);
-            return;
-        }
-        if (table.csv !== csv.value) {
-            return;
-        }
+    const other = action.into ?? table.csv;
+    if (tables.of(other).table === null && await tables.ready(other) === null) {
+        appStore.tellLate(`${action.name}: ${other} could not be read${tables.of(other).error === null ? '' : `: ${tables.of(other).error}`}`);
+        return;
     }
-    if (place !== null) {
-        // Where the dialog gives the focus back to; the menu's item is gone by then.
-        menuTarget.value?.focus({ preventScroll: true });
+    if (table.csv === csv.value) {
+        begin(row, other);
     }
+}
+
+/// Has the dialog hold a row begun by an action, to be added to the table at `other`: opened for it, or
+/// gone on to from the row it held.
+function begin(row: BegunRow, other: string): void {
     begun.value = row;
     into.value = other;
     editing.value = null;
@@ -711,13 +721,13 @@ function onAdded(_row: unknown, other: string): void {
     if (other === csv.value) {
         return;
     }
-    addedElsewhere.value = { isShown: true, title: tables.of(other).table?.title ?? other, csv: other };
+    addedElsewhere.value = { isToTell: true, title: tables.of(other).table?.title ?? other, csv: other };
     // Its rows may name this table's, and count in what is worked out here.
     reload();
 }
 
 function openTable(path: string): void {
-    addedElsewhere.value.isShown = false;
+    addedElsewhere.value.isToTell = false;
     openNote(tables.of(path).table?.note ?? path);
 }
 
