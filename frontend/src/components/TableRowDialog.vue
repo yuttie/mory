@@ -122,6 +122,7 @@
                         />
                         <v-text-field
                             v-else
+                            v-bind:id="`${formId}-${index}`"
                             v-bind:model-value="shownIn(column)"
                             v-bind:label="labelOf(column)"
                             v-bind:type="INPUT_TYPES[column.type] ?? 'text'"
@@ -375,10 +376,20 @@ function keysOf(csv: string): string[] {
 }
 
 function rulesOf(column: TableColumn): (() => true | string)[] {
-    // A row there already may hold what its column does not take, which only a change of it mends.
-    return [() => (props.row !== null && values[column.name] === before.value[column.name]
-        ? true
-        : faultOf(column, values[column.name].trim(), isKey(column)) ?? true)];
+    return [
+        () => !isUnreadable(column) || 'This does not read as typed',
+        // A row there already may hold what its column does not take, which only a change of it mends.
+        () => (props.row !== null && values[column.name] === before.value[column.name]
+            ? true
+            : faultOf(column, values[column.name].trim(), isKey(column)) ?? true),
+    ];
+}
+
+// Whether the browser shows what was typed and gives it as nothing, as Firefox does `1,5` in a number:
+// saved, the cell would be empty, and nobody told.
+function isUnreadable(column: TableColumn): boolean {
+    const field = document.getElementById(`${formId}-${columns.value.indexOf(column)}`);
+    return field instanceof HTMLInputElement && field.validity.badInput;
 }
 
 function set(column: TableColumn, value: string): void {
