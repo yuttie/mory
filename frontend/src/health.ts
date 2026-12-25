@@ -353,7 +353,6 @@ export function taskChecks(entries: readonly ListEntry2[]): HealthCheck[] {
     ];
 }
 
-/// What the stores report of the files under `.mory/`, each file a check of its own.
 /// What moried says of the tables the notes declare, or why it could not be asked.
 export function tableChecks(reports: { tables: readonly { note: string; problems: readonly TableProblem[]; problem_count: number }[] } | { error: string }): HealthCheck[] {
     const problems: HealthProblem[] = 'error' in reports
@@ -377,6 +376,7 @@ export function tableChecks(reports: { tables: readonly { note: string; problems
 // Of each table: a column given another type may fault every row.
 const MAX_TABLE_PROBLEMS = 20;
 
+/// What the stores report of the files under `.mory/`, each file a check of its own.
 export function settingsChecks(reports: {
     calendarsPath: string;
     /// What the calendar store reports of the file, each line prefixed with its path. Any other line
