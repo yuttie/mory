@@ -1375,8 +1375,9 @@ fn renamed_relation(text: &str, field: &str, from: &str, to: &str) -> Option<Str
     // The listing has every name as text, where the note may have a number.
     let fields = meant.get_mut("table")?.get_mut("fields")?.as_mapping_mut()?;
     *fields.iter_mut().find(|(name, _)| scalar(name).as_deref() == Some(field))?.1.get_mut("to")? = to.into();
-    let old = regex::escape(from);
-    let spelt = regex::Regex::new(&format!(r#"\bto['"]?:[ \t]*("{old}"|'{old}'|{old})"#)).ok()?;
+    // As each style of quotes spells it, and as plain text.
+    let old = [serde_json::to_string(from).ok()?, format!("'{}'", from.replace('\'', "''")), from.to_owned()].map(|old| regex::escape(&old)).join("|");
+    let spelt = regex::Regex::new(&format!(r#"\bto['"]?:[ \t]*({old})"#)).ok()?;
     let plain = to.chars().all(|letter| letter.is_alphanumeric() || "/._-".contains(letter));
     let new = if plain { to.to_owned() } else { serde_json::to_string(to).ok()? };
     let start = text.find(&block)?;
