@@ -150,8 +150,11 @@ impl Column {
                     }
                 })
             },
-            // Only what a click may open: a `javascript:` address would run in the web app.
-            Kind::Url => (!url::Url::parse(text).is_ok_and(|url| matches!(url.scheme(), "http" | "https")))
+            // Only what a click may open: a `javascript:` address would run in the web app. The parser
+            // mends one without its slashes or with a line end in it, which a browser reads otherwise.
+            Kind::Url => (!["http://", "https://"].iter().any(|scheme| text.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme)))
+                || text.contains(char::is_whitespace)
+                || url::Url::parse(text).is_err())
                 .then(|| format!("\"{text}\" is not an http or https address")),
         }
     }

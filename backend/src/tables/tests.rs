@@ -169,6 +169,17 @@ fn what_a_column_does_not_take_is_refused() {
 }
 
 #[test]
+fn an_address_is_one_a_click_opens() {
+    let column = Column { kind: Kind::Url, ..Column::text("link", true) };
+    for address in ["https://example.com/", "HTTP://example.com/a?b=c#d", "https://example.com/\u{98df}"] {
+        assert_eq!(column.fault(address), None);
+    }
+    for other in ["http:example.com", "https:/example.com", "https://example.com/a b", "https://example.com/\na", "https://", "javascript:alert(1)//https://a.b", "example.com"] {
+        assert!(column.fault(other).is_some(), "{other}");
+    }
+}
+
+#[test]
 fn a_list_is_joined_only_where_it_reads_back_the_same() {
     let cell = |json: serde_json::Value| serde_json::from_value::<Cell>(json).map_err(|error| error.to_string());
     assert_eq!(cell(serde_json::json!(["a", 1, "b c"])), Ok(Cell("a;1;b c".to_owned())));
