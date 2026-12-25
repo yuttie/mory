@@ -244,6 +244,16 @@ fn a_row_is_given_a_note_named_by_its_key() {
 }
 
 #[test]
+fn a_note_for_a_row_takes_no_file_away() {
+    let fixture = fixture();
+    crate::models::commit_save(&fixture.repo, "log/food", b"A file\n", "By hand").unwrap();
+    let change = Change::Note { row: 0, column: "memo".to_owned() };
+    let error = commit(&fixture.repo, "log/food.csv", &version(&fixture, "log/food.csv"), &[change], None).unwrap_err();
+    assert!(error.to_string().contains("log/food is a file"), "{error}");
+    assert_eq!(text(&fixture, "log/food"), "A file\n");
+}
+
+#[test]
 fn a_table_moves_with_its_note_and_is_still_named() {
     let fixture = fixture();
     make(&fixture, "log/food.csv", &[Change::Note { row: 0, column: "memo".to_owned() }]);
