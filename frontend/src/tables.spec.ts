@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { type ColumnType, type TableColumn, datetimeText, faultOf, isTableNote, newTableNote, placesOf, widthsOf } from '@/tables';
+import {
+    type ColumnType, type Table, type TableArrangement, type TableColumn,
+    begunBy, datetimeText, faultOf, groupsOf, isTableNote, matching, newTableNote, numberText, placesOf, shownText, sumsOf, widthsOf,
+} from '@/tables';
+
+import viewCases from '../../fixtures/tables/views.json';
 import { metadataProblems } from '@/metadata-problems';
 import { metadataOf } from '@/frontmatter-help';
 
@@ -84,4 +89,63 @@ it('begins a table with a note that reads as one', () => {
     const metadata = metadataOf(newTableNote('Sets'));
     expect(isTableNote({ path: 'a.md', metadata })).toBe(true);
     expect(metadataProblems(metadata)).toEqual([]);
+});
+
+// `backend/src/tables/tests.rs` holds moried to the same views.
+describe('a view', () => {
+    const { columns, rows, today, views } = viewCases as unknown as {
+        today: string;
+        columns: TableColumn[];
+        rows: string[][];
+        views: { given: TableArrangement; rows: number[]; sums: Record<string, string>; groups: { value: string; count: number; sums?: Record<string, string> }[] }[];
+    };
+
+    it.each(views.map((view) => [view.given.name, view] as const))('shows, as "%s", what the fixture says', (_name, { given, ...expected }) => {
+        const table = { columns, rows };
+        const shown = matching(table, given.where, today);
+        expect(shown).toEqual(expected.rows);
+        expect(sumsOf(table, shown, given.sum)).toEqual(expected.sums);
+        const groups = given.group === undefined ? [] : groupsOf(table, shown, given.group);
+        expect(groups.map(({ value, places }) => ({ value, count: places.length, sums: sumsOf(table, places, given.sum) })))
+            .toEqual(expected.groups.map((group) => ({ sums: {}, ...group })));
+    });
+
+    it('is narrowed and put in order further', () => {
+        expect(placesOf({ columns, rows }, 'am', { column: 4, descending: false }, [0, 1, 5])).toEqual([5, 0]);
+    });
+});
+
+describe('numberText', () => {
+    it.each([
+        [0.1 + 0.2, '0.3'], [-0, '0'], [1 / 3, '0.3333333333'], [1e-7, '0.0000001'], [1.5e21, '1500000000000000000000'],
+        [-1234.5, '-1234.5'], [100, '100'], [123456789012, '123456789000'],
+    ])('writes %d as moried does', (number, text) => {
+        expect(numberText(number)).toBe(text);
+    });
+});
+
+describe('shownText', () => {
+    const column = (rest: Partial<TableColumn>): TableColumn => ({ name: 'n', type: 'number', required: false, declared: true, ...rest });
+
+    it('rounds only what is worked out', () => {
+        expect(shownText(column({ unit: 'kg' }), '1.2345')).toBe('1.2345 kg');
+        expect(shownText(column({ formula: '=a' }), '1.2345')).toBe('1.23');
+        expect(shownText(column({ formula: '=a' }), '0.012345')).toBe('0.0123');
+        expect(shownText(column({ formula: '=a', decimals: 1, unit: 'g' }), '20')).toBe('20.0 g');
+        expect(shownText(column({ formula: '=a', unit: 'g' }), '')).toBe('');
+        expect(shownText(column({ formula: '=a', type: 'date' }), '2026-12-26')).toBe('2026-12-26');
+    });
+});
+
+describe('begunBy', () => {
+    const table = {
+        columns: ['day', 'set', 'weight', 'memo'].map((name) => ({ name, type: 'text', required: false, declared: true })),
+        rows: [['2026-12-20', '1', '45', '/a.md']],
+        derived: [['2']],
+    } as unknown as Table;
+
+    it('copies what the action copies, and sets over it', () => {
+        const action = { name: 'Next', copy: ['day', 'set', 'weight'], set: [{ column: 'set', derived: 0 }, { column: 'day', text: '=today' }, { column: 'memo', text: 'x' }], edit: ['weight'] };
+        expect(begunBy(table, action, 0)).toEqual({ title: 'Next', isOfRow: true, values: { set: '2', weight: '45', memo: 'x' }, clock: { day: '=today' }, edit: ['weight'] });
+    });
 });
