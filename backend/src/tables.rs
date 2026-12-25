@@ -1323,7 +1323,9 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
                         continue;
                     };
                     for record in &mut table.data.records {
-                        if let Some(link) = respelt(record.get(place)) {
+                        // A cell that names no file is no path to keep, and stays as it was written.
+                        let there = |link: &String| resolve(&note, link).is_some_and(|path| files.blobs.contains_key(&path));
+                        if let Some(link) = respelt(record.get(place)).filter(there) {
                             record.set(place, &link);
                             table.changed = true;
                         }
