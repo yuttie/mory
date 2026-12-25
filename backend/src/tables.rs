@@ -755,11 +755,11 @@ impl Places {
         (then.len() == now.len()).then(|| now[then.iter().position(|place| *place == row).unwrap_or(0)])
     }
 
-    /// Whether a row reading so was put there since: the change being made was made already, and
-    /// its answer lost.
-    fn made_since(&self, reading: &Reading) -> bool {
+    /// How many rows reading so were put there since: where the change being made would make as
+    /// many, it was made already, and its answer lost.
+    fn made_since(&self, reading: &Reading) -> usize {
         let count = |places: &HashMap<Reading, Vec<usize>>| places.get(reading).map_or(0, Vec::len);
-        self.moved.as_ref().is_some_and(|moved| count(&moved.now_at) > count(&moved.then_at))
+        self.moved.as_ref().map_or(0, |moved| count(&moved.now_at).saturating_sub(count(&moved.then_at)))
     }
 
     /// How the row read in the version named.
@@ -909,13 +909,28 @@ impl Work<'_> {
                 None => Ok(None),
             }
         };
+        let mut added = Vec::new();
+        for change in changes {
+            if let Change::Add { values } = change {
+                let values = self.completed(values)?;
+                let mut reading: Reading = values.iter().filter(|(_, value)| !value.is_empty()).cloned().collect();
+                reading.sort();
+                added.push((values, reading));
+            }
+        }
+        // Rows sent together are added together, so of a change made again all are there since.
+        // Where only some are, another change added those, and these are more rows like them.
+        let mut alike: BTreeMap<&Reading, usize> = BTreeMap::new();
+        for (_, reading) in &added {
+            *alike.entry(reading).or_default() += 1;
+        }
+        let again = alike.iter().all(|(reading, count)| places.made_since(reading) >= *count);
+        let mut added = added.into_iter();
         for change in changes {
             match change {
-                Change::Add { values } => {
-                    let values = self.completed(values)?;
-                    let mut reading: Reading = values.iter().filter(|(_, value)| !value.is_empty()).cloned().collect();
-                    reading.sort();
-                    if places.made_since(&reading) {
+                Change::Add { .. } => {
+                    let (values, reading) = added.next().expect("each row to add was read above");
+                    if again {
                         continue;
                     }
                     if reading.is_empty() {
@@ -933,7 +948,7 @@ impl Work<'_> {
                         None => {
                             let mut made: BTreeMap<String, String> = places.then(*row).cloned().unwrap_or_default().into_iter().collect();
                             made.extend(values);
-                            if !places.made_since(&made.into_iter().filter(|(_, value)| !value.is_empty()).collect()) {
+                            if places.made_since(&made.into_iter().filter(|(_, value)| !value.is_empty()).collect()) == 0 {
                                 return Err(Refused(CHANGED_SINCE.to_owned()));
                             }
                         },
