@@ -403,6 +403,18 @@ impl<'a> Files<'a> {
         notes.sort();
         notes
     }
+
+    /// Whether the note at `path` declares a table, whose CSV file its first row has yet to make.
+    fn declares_unmade(&self, path: &str) -> bool {
+        let Some((note, csv)) = paths_of(path).filter(|(note, _)| note == path) else {
+            return false;
+        };
+        // Most frontmatter never says the word, and such a note needs no parsing.
+        let says = || self.text(path).and_then(Result::ok).is_some_and(|text| crate::mcp::frontmatter::Note::parse(&text).block.contains("table"));
+        !self.blobs.contains_key(&csv)
+            && says()
+            && self.note(&note).0.is_some_and(|metadata| metadata.get("table").is_some())
+    }
 }
 
 /// A table as it stands while changes are made to it.
@@ -1262,10 +1274,20 @@ pub(crate) fn carried(repo: &Repository, index: &Index, renames: &mut Vec<(Strin
 /// is left, and says itself that it names no table.
 pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, String)]) -> Result<()> {
     let files = Files::new(repo, index);
-    let now: HashMap<&str, &str> = renames.iter().map(|(from, to)| (from.as_str(), to.as_str())).collect();
+    // A table without a row yet has no CSV file to be moved or found by, but it names others and is
+    // named as any is. Every note is read for one only as a table moves, which few renames do.
+    let unmade: Vec<(String, String)> = renames.iter()
+        .filter(|(_, to)| files.declares_unmade(to))
+        .filter_map(|(from, to)| Some((paths_of(from)?.1, paths_of(to)?.1)))
+        .collect();
+    let now: HashMap<&str, &str> = renames.iter().chain(&unmade).map(|(from, to)| (from.as_str(), to.as_str())).collect();
     let then: HashMap<&str, &str> = renames.iter().map(|(from, to)| (to.as_str(), from.as_str())).collect();
+    let mut notes = files.tables();
+    if now.keys().any(|from| from.ends_with(".csv")) {
+        notes.extend(files.blobs.keys().filter(|path| files.declares_unmade(path)).cloned());
+    }
     let mut written = Vec::new();
-    for note in files.tables() {
+    for note in notes {
         let old = then.get(note.as_str()).copied().unwrap_or(&note);
         // How a link written in the old place is spelt in the new one, where it must change.
         let respelt = |link: &str| -> Option<String> {
@@ -1327,7 +1349,9 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
 fn renamed_relation(text: &str, field: &str, from: &str, to: &str) -> Option<String> {
     let block = crate::mcp::frontmatter::Note::parse(text).block;
     let mut meant: Value = serde_yaml::from_str(&block).ok()?;
-    *meant.get_mut("table")?.get_mut("fields")?.get_mut(field)?.get_mut("to")? = to.into();
+    // The listing has every name as text, where the note may have a number.
+    let fields = meant.get_mut("table")?.get_mut("fields")?.as_mapping_mut()?;
+    *fields.iter_mut().find(|(name, _)| scalar(name).as_deref() == Some(field))?.1.get_mut("to")? = to.into();
     let old = regex::escape(from);
     let spelt = regex::Regex::new(&format!(r#"\bto['"]?:[ \t]*("{old}"|'{old}'|{old})"#)).ok()?;
     let plain = to.chars().all(|letter| letter.is_alphanumeric() || "/._-".contains(letter));
