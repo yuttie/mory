@@ -303,6 +303,26 @@ fn a_note_for_a_row_takes_no_file_away() {
 }
 
 #[test]
+fn a_change_makes_no_file_in_the_task_tree() {
+    let fixture = fixture();
+    let task = ".tasks/trip-00000001-0000-4000-8000-000000000000";
+    let (note, csv) = (format!("{task}.md"), format!("{task}.csv"));
+    let by_hand = |path: &str, content: &str| {
+        let head = fixture.repo.head().unwrap().target().unwrap();
+        fixture.commit_at("refs/heads/main", &[head], &[(path, Some(content))], 1_700_000_001, 0, "By hand");
+    };
+    by_hand(&note, FOOD_NOTE);
+    let said = refused(&fixture, &note, "absent", &[add(&[("name", "egg")])]);
+    assert!(said.contains(&csv) && said.contains("read as a task"), "{said}");
+
+    // One put there by hand is still a table, but its rows are given no note there.
+    by_hand(&csv, FOOD);
+    let said = refused(&fixture, &csv, &version(&fixture, &csv), &[Change::Note { row: 0, column: "memo".to_owned() }]);
+    assert!(said.contains("egg.md"), "{said}");
+    make(&fixture, &csv, &[update(0, &[("kcal", "150")])]);
+}
+
+#[test]
 fn a_table_moves_with_its_note_and_is_still_named() {
     let fixture = fixture();
     make(&fixture, "log/food.csv", &[Change::Note { row: 0, column: "memo".to_owned() }]);
