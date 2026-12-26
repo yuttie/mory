@@ -308,12 +308,12 @@ export function rowAt(table: Pick<Table, 'columns' | 'rows'>, row: number): RowV
     return Object.fromEntries(table.columns.map((column, at) => [column.name, table.rows[row]?.[at] ?? '']));
 }
 
-/// Where the row now is that was just written as `expected`, or `null` where it is not found. Written
-/// at the version `left`, it is where it was put: at `row`, or last where it was added. Another change
-/// may have come since, and it is then the last row that reads so.
+/// Where the row now is that was just written as `expected`, or `null` where it is not found. One added
+/// is the last in the version `left` it made. One changed was at `row` in the version it was read in,
+/// which a row deleted above it since has moved: of the rows that read so any will do, all alike.
 export function placeOf(table: Pick<Table, 'columns' | 'rows' | 'version'>, expected: RowValues, row: number | null, left: string): number | null {
-    if (table.version === left) {
-        return row ?? table.rows.length - 1;
+    if (row === null && table.version === left) {
+        return table.rows.length - 1;
     }
     const cells = Object.entries(expected).map(([name, value]) => [table.columns.findIndex((column) => column.name === name), value] as const);
     const found = table.rows.findLastIndex((held) => cells.every(([at, value]) => held[at] === value));

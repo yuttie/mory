@@ -164,9 +164,12 @@ describe('placeOf', () => {
         rows: [['1', 'a'], ['2', 'b'], ['1', 'a'], ['3', 'c']],
     };
 
-    it('is where the row was put, while nothing else changed', () => {
+    it('is last for a row added, while nothing else changed', () => {
         expect(placeOf(table, { day: 'x', set: 'x' }, null, 'v2')).toBe(3);
-        expect(placeOf(table, { day: 'x', set: 'x' }, 1, 'v2')).toBe(1);
+    });
+
+    it('is where a row changed reads so, though one above it was deleted since it was read', () => {
+        expect(placeOf(table, { day: '2', set: 'b' }, 2, 'v2')).toBe(1);
     });
 
     it('is the last that reads so once something did', () => {
