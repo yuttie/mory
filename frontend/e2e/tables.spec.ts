@@ -261,6 +261,33 @@ test('reads out a checkbox that must say with its name, its answer and what is w
     await expect(paid).toHaveAccessibleDescription('');
 });
 
+for (const place of ['first', 'last'] as const) {
+    test(`shows the question that keeps a row from being added, where it is the ${place} and out of sight`, async ({ context, page }) => {
+        const numbers = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => `        ${name}: number\n`).join('');
+        const paid = '        paid: { type: checkbox, required: true }\n';
+        const repository = await mockBackend(context, {
+            'pay.md': `---\ntable:\n    fields:\n${place === 'first' ? paid + numbers : numbers + paid}---\n\n# Payments\n`,
+        });
+        // As high as a phone is beside its keyboard.
+        await page.setViewportSize({ width: 400, height: 420 });
+        await page.goto('/note/pay.md');
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
+        const form = dialog(page, 'Add to Payments');
+        await expect(form.getByLabel('a', { exact: true })).toBeFocused();
+        await form.getByLabel(place === 'first' ? 'f' : 'a', { exact: true }).fill('1');
+        const no = form.getByRole('button', { name: 'No' });
+        await expect(no).not.toBeInViewport();
+
+        await form.getByRole('button', { name: 'Add', exact: true }).click();
+        await expect(form.getByText('Required')).toBeInViewport({ ratio: 1 });
+        await expect(no).toBeInViewport({ ratio: 1 });
+        await no.click();
+        await form.getByRole('button', { name: 'Add', exact: true }).click();
+        await expect(form).toBeHidden();
+        await expect.poll(() => repository.tableChanges.flatMap(({ changes }) => changes)).toMatchObject([{ kind: 'add', values: { paid: 'false' } }]);
+    });
+}
+
 test('says what was typed to pick by and not picked, rather than add the row without it', async ({ context, page }) => {
     const repository = await mockBackend(context, { ...NOTES, 'log/purchases.md': PURCHASES.replace(', required: true', '') });
     await page.goto('/note/log/purchases.md');

@@ -655,6 +655,10 @@ async function checked(): Promise<RowValues | null> {
         await nextTick();
     }
     if (!(await form.value!.validate()).valid) {
+        // A question the focus began past may be scrolled out of sight, and nothing would seem to happen.
+        // To the middle, as what is wrong with it is still opening below it.
+        await nextTick();
+        form.value?.$el.querySelector('.v-input--error')?.scrollIntoView({ block: 'center' });
         return null;
     }
     // The key too: a relation is read without white space around it, so could not name one that has any,
