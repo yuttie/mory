@@ -288,9 +288,10 @@ impl Reader {
 }
 
 /// A number as a cell shows it, to ten digits: what is left of 0.1 + 0.2 beyond them is of the
-/// reckoning, not of what was recorded. `numberText` in `frontend/src/tables.ts` is its twin.
+/// reckoning, not of what was recorded. A greater one keeps every digit before its point, as a sum
+/// of whole numbers is known to the last. `numberText` in `frontend/src/tables.ts` is its twin.
 pub fn number_text(number: f64) -> String {
-    let rounded: f64 = format!("{number:.9e}").parse().unwrap_or(number);
+    let rounded: f64 = if (1e9..1e21).contains(&number.abs()) { number.round() } else { format!("{number:.9e}").parse().unwrap_or(number) };
     // No minus before a zero.
     (if rounded == 0.0 { 0.0 } else { rounded }).to_string()
 }
@@ -354,5 +355,6 @@ mod tests {
     fn a_number_is_shown_without_what_the_reckoning_left() {
         let shown = |number: f64| number_text(number);
         assert_eq!([shown(0.1 + 0.2), shown(1.0), shown(-0.0), shown(2.0 / 3.0), shown(1234567.5)], ["0.3", "1", "0", "0.6666666667", "1234567.5"]);
+        assert_eq!([shown(123456789012.0), shown(-1234567890.5), shown(4901234567894.25)], ["123456789012", "-1234567891", "4901234567894"]);
     }
 }
