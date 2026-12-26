@@ -618,6 +618,19 @@ fn a_formula_that_cannot_be_worked_out_says_why_and_costs_nothing_else() {
 }
 
 #[test]
+fn a_formula_is_worked_out_at_once_however_deep_it_names_rows_of_rows() {
+    let fixture = fixture();
+    let formula = (0..25).fold("n".to_owned(), |of, _| format!("max(\"t.csv\", {of})"));
+    let note = format!("---\ntable:\n    key: name\n    fields:\n        name: text\n        up: {{ type: relation, to: t.csv }}\n        n: number\n        x: ={formula}\n---\n");
+    for (path, text) in [("t.md", note.as_str()), ("t.csv", "name,up,n\na,a,3\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+    assert_eq!(messages(&view), Vec::<String>::new());
+    assert_eq!(column_of(&view, "x"), ["3"]);
+}
+
+#[test]
 fn a_column_worked_out_is_written_nowhere() {
     let fixture = training();
     let refusal = refused(&fixture, "gym/sets.csv", &version(&fixture, "gym/sets.csv"), &[update(0, &[("volume", "1")])]);
