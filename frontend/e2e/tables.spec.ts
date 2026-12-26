@@ -244,6 +244,23 @@ test('asks for a checkbox that must say, and adds no row until it is answered', 
     expect(repository.tableChanges.at(-1)?.changes).toMatchObject([{ kind: 'update', values: { paid: 'false' } }]);
 });
 
+test('reads out a checkbox that must say with its name, its answer and what is wrong with it', async ({ context, page }) => {
+    await mockBackend(context, { 'pay.md': '---\ntable:\n    fields:\n        what: text\n        paid: { type: checkbox, required: true }\n---\n\n# Payments\n' });
+    await page.goto('/note/pay.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = dialog(page, 'Add to Payments');
+    const paid = form.getByRole('group', { name: 'paid *' });
+    await expect(form.getByLabel('what')).toBeFocused();
+    await expect(paid.getByRole('button', { pressed: false })).toHaveText(['Yes', 'No']);
+
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(paid).toHaveAccessibleDescription('Required');
+    await paid.getByRole('button', { name: 'No' }).press('Space');
+    await expect(paid.getByRole('button', { pressed: true })).toHaveText(['No']);
+    await expect(paid.getByRole('button', { pressed: false })).toHaveText(['Yes']);
+    await expect(paid).toHaveAccessibleDescription('');
+});
+
 test('says what was typed to pick by and not picked, rather than add the row without it', async ({ context, page }) => {
     const repository = await mockBackend(context, { ...NOTES, 'log/purchases.md': PURCHASES.replace(', required: true', '') });
     await page.goto('/note/log/purchases.md');

@@ -35,6 +35,7 @@
                         <!-- A few choices are one press each, where a menu would be two. -->
                         <v-input
                             v-if="chipsOf(column) !== null"
+                            v-slot="{ messagesId }"
                             v-bind:model-value="values[column.name]"
                             v-bind:rules="rulesOf(column)"
                             v-bind:disabled="column.unread"
@@ -47,10 +48,14 @@
                                 >
                                     {{ labelOf(column) }}
                                 </div>
+                                <!-- A yes or no asked so is read out with its name, its answer and what is
+                                     wrong with it, as the checkbox it stands for is. -->
                                 <v-chip-group
                                     v-bind:model-value="column.type === 'choices' ? choicesOf(values[column.name]) : values[column.name]"
                                     v-bind:multiple="column.type === 'choices'"
+                                    v-bind:role="column.type === 'checkbox' ? 'group' : undefined"
                                     v-bind:aria-labelledby="`${formId}-${index}`"
+                                    v-bind:aria-describedby="column.type === 'checkbox' ? messagesId.value : undefined"
                                     column
                                     selected-class="text-primary"
                                     v-on:update:model-value="setChoice(column, $event)"
@@ -59,6 +64,8 @@
                                         v-for="{ value, title } of chipsOf(column)"
                                         v-bind:key="value"
                                         v-bind:value="value"
+                                        v-bind:role="column.type === 'checkbox' ? 'button' : undefined"
+                                        v-bind:aria-pressed="column.type === 'checkbox' ? values[column.name] === value : undefined"
                                         filter
                                         variant="outlined"
                                     >
