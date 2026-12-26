@@ -559,7 +559,7 @@ fn schemas_read_as_the_fixture_says() {
 
 const EXERCISE_NOTE: &str = "---\ntable:\n    key: name\n    fields:\n        name: text\n        muscle: [chest, back]\n        best: =max(\"sets.csv\", weight)\n        total: { formula: '=sum(\"sets.csv\", volume)', unit: kg, decimals: 1 }\n        sets: =count(\"sets.csv\")\n        last: =max(\"sets.csv\", day)\n    row_actions:\n        Do it: { into: sets.csv, set: { day: =today, exercise: =name, set: 1, weight: =best }, edit: [weight, reps] }\n---\n# Exercises\n";
 const EXERCISES: &str = "name,muscle\nfly,chest\nrow,back\npress,chest\n";
-const SETS_NOTE: &str = "---\ntable:\n    fields:\n        day: date\n        exercise: { type: relation, to: exercise.csv }\n        set: integer\n        weight: number\n        reps: integer\n        one side: checkbox\n        memo: note\n        volume: =weight * reps * (1 + `one side`)\n        muscle: =exercise.muscle\n    views:\n        daily: { group: day, sum: volume }\n    actions:\n        Begin: { set: { day: =today, set: 1 }, edit: [exercise] }\n    row_actions:\n        Next set: { set: { set: =set + 1 }, edit: [weight, reps] }\n        Next exercise: { copy: [day], set: { set: 1 } }\n---\n# Sets\n";
+const SETS_NOTE: &str = "---\ntable:\n    fields:\n        day: date\n        exercise: { type: relation, to: exercise.csv }\n        set: integer\n        weight: number\n        reps: integer\n        one side: checkbox\n        memo: note\n        volume: =weight * reps * (1 + `one side`)\n        muscle: =exercise.muscle\n    views:\n        daily: { group: day, sum: volume }\n    actions:\n        Begin: { set: { day: =today, set: 1 }, edit: [exercise] }\n    row_actions:\n        Next set: { copy: [day, exercise, weight, reps], set: { set: =set + 1 }, edit: [weight, reps] }\n        Next exercise: { copy: [day], set: { set: 1 } }\n---\n# Sets\n";
 const SETS: &str = "day,exercise,set,weight,reps,one side,memo\n2026-12-20,fly,1,45,10,,/note.md\n2026-12-20,fly,2,47.5,8,false,\n2026-12-21,row,1,20,12,true,\n2026-12-22,fly,1,,5,,\n";
 
 fn training() -> RepoFixture {
@@ -641,7 +641,7 @@ fn an_action_adds_the_row_it_begins() {
         super::act(&fixture.repo, path, &version(&fixture, path), action, row, &values(given), None)
     };
     act("gym/sets.md", "Next set", Some(0), &[("reps", "9")]).unwrap().unwrap();
-    // The row as it was, less the note about it.
+    // Nothing of the note about the row, which it does not copy.
     assert!(text(&fixture, "gym/sets.csv").ends_with("\n2026-12-20,fly,2,45,9,,\n"));
     act("gym/sets.md", "Next exercise", Some(1), &[("exercise", "row")]).unwrap().unwrap();
     assert!(text(&fixture, "gym/sets.csv").ends_with("\n2026-12-20,row,1,,,,\n"));
@@ -658,6 +658,31 @@ fn an_action_adds_the_row_it_begins() {
     assert_eq!(why(act("gym/sets.md", "Next set", Some(99), &[])), "There is no row 99.");
     let stale = super::act(&fixture.repo, "gym/sets.md", "0", "Begin", None, &values(&[]), None);
     assert!(why(stale).starts_with("The table is no longer at 0"));
+}
+
+#[test]
+fn an_action_begins_a_row_from_the_defaults_and_copies_only_what_it_names() {
+    let fixture = fixture();
+    let note = "---\ntable:\n    fields:\n        day: { type: date, default: =today }\n        food: text\n        amount: { type: number, default: 1 }\n    \
+        actions:\n        Plain:\n    row_actions:\n        Plain: {}\n        Shown: { edit: [food] }\n        Same day: { copy: [day] }\n        \
+        Again: { copy: [food, amount] }\n        Twice: { copy: [food, amount], set: { amount: =amount * 2 } }\n---\n";
+    for (path, text) in [("t.md", note), ("t.csv", "day,food,amount\n2026-12-20,egg,3\n2026-12-21,rice,\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let today = at_present("=today");
+    for (action, row, begun) in [
+        ("Plain", None, format!("{today},,1")),
+        ("Plain", Some(0), format!("{today},,1")),
+        ("Shown", Some(0), format!("{today},,1")),
+        ("Same day", Some(0), "2026-12-20,,1".to_owned()),
+        ("Again", Some(0), format!("{today},egg,3")),
+        // A cell with nothing in it is copied too, rather than take the default.
+        ("Again", Some(1), format!("{today},rice,")),
+        ("Twice", Some(0), format!("{today},egg,6")),
+    ] {
+        super::act(&fixture.repo, "t.md", &version(&fixture, "t.md"), action, row, &values(&[]), None).unwrap().unwrap();
+        assert_eq!(text(&fixture, "t.csv").lines().last().unwrap(), begun, "{action} of {row:?}");
+    }
 }
 
 #[test]

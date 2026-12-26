@@ -65,9 +65,7 @@ export function tableOf(files: Files, path: string, etagOf: (content: string) =>
         return {
             name,
             ...(into === undefined ? {} : { into: beside(into) }),
-            copy: key === 'actions' || into !== undefined ? [] : copy === undefined
-                ? columns.filter((column) => column.formula === undefined && column.type !== 'note' && column.name !== declared.key).map((column) => column.name)
-                : listOf(copy),
+            copy: listOf(copy),
             set: Object.entries(set ?? {}).map(([column, given]) => {
                 const text = given === null ? '' : String(given);
                 return !text.startsWith('=') || text === '=today' || text === '=now'

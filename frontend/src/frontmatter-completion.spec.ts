@@ -450,6 +450,6 @@ describe('completionsAt, a table', () => {
 
     it('offers whole views and actions where one is to be named, when asked', () => {
         expect(labels(table('  views:\n    |\n'), true)).toContain('Sums of each day');
-        expect(labels(table('  row_actions:\n    |\n'), true)).toEqual(expect.arrayContaining(['One more like it', 'The row again, today']));
+        expect(labels(table('  row_actions:\n    |\n'), true)).toEqual(expect.arrayContaining(['One more that shares some of it', 'The row again, today']));
     });
 });

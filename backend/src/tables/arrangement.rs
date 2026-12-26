@@ -41,14 +41,16 @@ pub struct Filter {
     pub last_days: Option<u32>,
 }
 
-/// What a new row is begun with, for its reader to go over the fields of `edit`.
+/// What a new row is begun with, for its reader to go over the fields of `edit`. Every action begins
+/// it as one: a column under `set` holds what is given there, one under `copy` what the row the action
+/// is taken of holds, and any other its default, or nothing.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Action {
     pub name: String,
     /// The table the row is added to, where it is another than the action's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub into: Option<String>,
-    /// The columns whose values are the row's the action is taken of.
+    /// The columns whose values are the row's the action is taken of: none, where none is named.
     pub copy: Vec<String>,
     pub set: Vec<Setting>,
     /// The columns to go over before it is added: all, where none is named.
@@ -208,18 +210,11 @@ fn action(note: &str, name: &str, declared: &Value, schema: &Schema, of_row: boo
             None => Ok(()),
         }
     };
-    let said = declared.get("copy").is_some_and(|copy| !copy.is_null());
-    let copy = match (of_row, said, &into) {
-        (true, true, Some(_)) => return Err("it copies nothing into another table: say what each column is under set".to_owned()),
-        (true, true, None) => names(declared, "copy")?,
-        // The row as it is, but for what is its own: the key that names it, and the note about it.
-        (true, false, None) => schema.columns
-            .iter()
-            .filter(|column| column.formula.is_none() && !column.unread && column.kind != Kind::Note && schema.key.as_ref() != Some(&column.name))
-            .map(|column| column.name.clone())
-            .collect(),
-        _ => Vec::new(),
-    };
+    // The columns of another table are not the row's, though one may be named alike.
+    if into.is_some() && declared.get("copy").is_some_and(|copy| !copy.is_null()) {
+        return Err("it copies nothing into another table: say what each column is under set".to_owned());
+    }
+    let copy = names(declared, "copy")?;
     let edit = names(declared, "edit")?;
     if into.is_none() {
         copy.iter().chain(&edit).try_for_each(|name| writable(name))?;
