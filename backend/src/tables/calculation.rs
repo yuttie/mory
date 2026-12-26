@@ -13,6 +13,9 @@ pub(super) enum Value {
     /// Nothing there, or nothing that reads as its column says.
     Empty,
     Number(f64),
+    /// A number that may have more than the ten digits `number_text` gives, and how its cell writes
+    /// it: named alone it is given so, for an action to write a barcode into another table whole.
+    Recorded(f64, String),
     Text(String),
 }
 
@@ -21,13 +24,13 @@ impl Value {
         match self {
             Value::Empty => String::new(),
             Value::Number(number) => number_text(*number),
-            Value::Text(text) => text.clone(),
+            Value::Recorded(_, text) | Value::Text(text) => text.clone(),
         }
     }
 
     fn number(&self) -> Option<f64> {
         match self {
-            Value::Number(number) => Some(*number),
+            Value::Number(number) | Value::Recorded(number, _) => Some(*number),
             // A checkbox counts as 1 or 0, and one never ticked is not ticked.
             Value::Text(text) => match text.as_str() {
                 "true" => Some(1.0),
@@ -182,6 +185,7 @@ impl<'a> Calculation<'a> {
                     let text = at.map_or("", |at| record.get(at));
                     match column.kind {
                         Kind::Integer | Kind::Number => match text.parse() {
+                            Ok(number) if is_number(text, true) && text.len() > 10 => Value::Recorded(number, text.to_owned()),
                             Ok(number) if is_number(text, true) => Value::Number(number),
                             _ => Value::Empty,
                         },
