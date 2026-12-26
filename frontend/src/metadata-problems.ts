@@ -239,9 +239,12 @@ const pointer = (key: string): string => key.replace(/~/g, '~0').replace(/\//g, 
 // as: what `field` and `Column::fault` in `backend/src/tables.rs` say, and an address as the row's
 // form takes one.
 function isDefaultRead(type: string, text: string, options: readonly string[] | null): boolean {
-    if (text.startsWith('=')) {
-        return (type === 'date' && text === '=today') || (type === 'datetime' && text === '=now');
-    }
+    return text.startsWith('=')
+        ? (type === 'date' && text === '=today') || (type === 'datetime' && text === '=now')
+        : isCellRead(type, text, options);
+}
+
+function isCellRead(type: string, text: string, options: readonly string[] | null): boolean {
     switch (type) {
         case 'integer':
             return /^-?[0-9]{1,16}$/.test(text);
@@ -332,11 +335,23 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
         for (const [column, wanted] of entriesOf(view.where)) {
             const there = `${at}/where/${pointer(column)}`;
             const field = fields[column];
+            if (!known(column, there)) {
+                continue;
+            }
             // A list of one is as that one alone.
-            const [text, ...others] = listed(wanted);
-            if (known(column, there) && typeof text === 'string' && others.length === 0 && text.startsWith('last ')
-                && (isComputed(field) || ['date', 'datetime'].includes(String(typeOf(field)))) && lastDaysOf(text) === null) {
-                problems.push({ at: there, message: `must be a time such as last 10d or last 2w, not "${text}"` });
+            const values = listed(wanted);
+            const [text] = values;
+            if (typeof text === 'string' && values.length === 1 && text.startsWith('last ')
+                && (isComputed(field) || ['date', 'datetime'].includes(String(typeOf(field))))) {
+                if (lastDaysOf(text) === null) {
+                    problems.push({ at: there, message: `must be a time such as last 10d or last 2w, not "${text}"` });
+                }
+                continue;
+            }
+            const never = isComputed(field) ? undefined : values.find((value) =>
+                value !== null && value !== '' && typeof value !== 'object' && !isCellRead(String(typeOf(field)), String(value), optionsOf(field)));
+            if (never !== undefined) {
+                problems.push({ at: there, message: `asks for what its column does not take: "${describeValue(never)}"` });
             }
         }
     }

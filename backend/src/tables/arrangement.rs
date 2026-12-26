@@ -177,7 +177,12 @@ fn view(name: &str, declared: &Value, schema: &Schema) -> Result<Arrangement, St
                         last_days: Some(last_days(text).ok_or_else(|| format!("\"{text}\" is no time: write last 10d, or last 2w"))?),
                         any: Vec::new(),
                     },
-                    _ => Filter { column: name, any, last_days: None },
+                    // What no cell of the column may hold is not asked for, as it is not `set`: the view would
+                    // list nothing, and nobody say why. What a formula comes to is not known here.
+                    _ => match any.iter().find_map(|text| field.fault(text).filter(|_| !text.is_empty() && field.formula.is_none())) {
+                        Some(why) => return Err(format!("its where asks of {name} what it does not take: {why}")),
+                        None => Filter { column: name, any, last_days: None },
+                    },
                 });
             }
         },
