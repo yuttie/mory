@@ -18,7 +18,8 @@
             "a week": { "where": { "at": "last 1w", "slot": ["am", "pm"] } },
             "tagged": { "where": { "tags": "b" }, "columns": ["day", "tags"] },
             "no slot": { "where": { "slot": null } },
-            "not done": { "where": { "done": false } }
+            "not done": { "where": { "done": false } },
+            "by done": { "group": "done" }
         }
     },
     "columns": [
@@ -95,6 +96,15 @@
             "rows": [1, 2],
             "sums": {},
             "groups": []
+        },
+        {
+            "given": { "name": "by done", "group": "done", "sum": [], "descending": false, "where": [], "columns": [] },
+            "rows": [0, 1, 2, 3, 4, 5, 6],
+            "sums": {},
+            "groups": [
+                { "value": "true", "count": 5 },
+                { "value": "false", "count": 2 }
+            ]
         }
     ]
 }

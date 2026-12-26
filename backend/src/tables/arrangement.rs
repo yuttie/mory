@@ -345,8 +345,13 @@ pub fn grouped(columns: &[Column], cells: &[Vec<String>], rows: &[usize], group:
     let mut found: HashMap<&str, usize> = HashMap::new();
     for row in rows {
         let cell = cells[*row][at].as_str();
-        // As it is written, whose day is the one it was recorded on wherever it is read.
-        let value = if columns[at].kind == Kind::Datetime { cell.get(..10).unwrap_or(cell) } else { cell };
+        let value = match columns[at].kind {
+            // As it is written, whose day is the one it was recorded on wherever it is read.
+            Kind::Datetime => cell.get(..10).unwrap_or(cell),
+            // One never ticked is as unticked as one that says so.
+            Kind::Checkbox if cell.is_empty() => "false",
+            _ => cell,
+        };
         let index = *found.entry(value).or_insert_with(|| {
             order.push((value, Vec::new()));
             order.len() - 1

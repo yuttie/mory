@@ -191,16 +191,18 @@ export interface TableGroup {
 }
 
 /// The rows at `places` put together by the column `group`, in the order each group is first met. A
-/// datetime is grouped by its day as it is written, which is the one it was recorded on.
+/// datetime is grouped by its day as it is written, which is the one it was recorded on, and a checkbox
+/// never ticked with those that say they are not.
 export function groupsOf(table: Pick<Table, 'columns' | 'rows'>, places: readonly number[], group: string): TableGroup[] {
     const at = table.columns.findIndex((column) => column.name === group);
     if (at < 0) {
         return [];
     }
-    const isDatetime = table.columns[at].type === 'datetime';
+    const { type } = table.columns[at];
     const groups = new Map<string, number[]>();
     for (const place of places) {
-        const value = isDatetime ? table.rows[place][at].slice(0, 10) : table.rows[place][at];
+        const cell = table.rows[place][at];
+        const value = type === 'datetime' ? cell.slice(0, 10) : type === 'checkbox' && cell === '' ? 'false' : cell;
         const held = groups.get(value);
         if (held === undefined) {
             groups.set(value, [place]);
