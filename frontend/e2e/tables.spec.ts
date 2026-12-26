@@ -461,7 +461,10 @@ test('lists a table as its first view does, in groups with their sums, which fol
     await expect(headings(page)).toHaveText([/2026-12-21 \(1\).*240 kg/]);
     await page.getByRole('textbox', { name: 'Narrow the rows' }).fill('');
 
+    const views = page.getByRole('group', { name: 'Views' });
+    await expect(views.getByRole('button', { pressed: true })).toHaveText('Daily');
     await view(page, 'Presses').click();
+    await expect(views.getByRole('button', { pressed: true })).toHaveText('Presses');
     await expect(page.locator('.table-view thead th')).toHaveText(['day', 'weight']);
     await expect(rows(page)).toHaveText([/2026-12-22.*42.5 kg/, /2026-12-20.*40 kg/]);
     await expect(headings(page)).toHaveCount(0);
