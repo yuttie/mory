@@ -632,7 +632,17 @@ test('adds a row to another table from one that is to be named there, and says s
     await added.getByLabel('amount').fill('3');
     await added.getByRole('button', { name: 'Add', exact: true }).click();
     await expect.poll(() => lastAdded(repository)).toEqual({ day: '', slot: 'lunch', food: 'rice', amount: '3' });
-    await page.locator('.v-snackbar', { hasText: 'Added to Meals' }).getByRole('button', { name: 'Open' }).click();
+    const told = page.locator('.v-snackbar', { hasText: 'Added to Meals' });
+    await expect(told).toBeVisible();
+    // Not once more after a dialog that added nothing.
+    await rows(page).filter({ hasText: 'egg' }).getByRole('button', { name: 'Eat' }).click();
+    await added.getByRole('button', { name: 'Cancel' }).click();
+    await expect(added).toBeHidden();
+    await expect(told).toBeHidden();
+
+    await rows(page).filter({ hasText: 'egg' }).getByRole('button', { name: 'Eat' }).click();
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await told.getByRole('button', { name: 'Open' }).click();
     await expect(page).toHaveURL('/note/log/meals.md');
 });
 
