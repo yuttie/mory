@@ -631,6 +631,20 @@ fn a_formula_is_worked_out_at_once_however_deep_it_names_rows_of_rows() {
 }
 
 #[test]
+fn a_chain_of_formulas_longer_than_the_stack_holds_is_said_to_be() {
+    let fixture = fixture();
+    // The last first, so that the first one asked for is worked out by way of all the others.
+    let chain: String = (1..=600).rev().map(|at| format!("        c{at}: =c{} + 1\n", at - 1)).collect();
+    let note = format!("---\ntable:\n    fields:\n{chain}        c0: number\n---\n");
+    for (path, text) in [("t.md", note.as_str()), ("t.csv", "c0\n1\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+    assert_eq!(messages(&view)[0], "c600 is not worked out: it is over 200 steps deep, with the formulas it names.");
+    assert_eq!(column_of(&view, "c50"), ["51"]);
+}
+
+#[test]
 fn a_column_worked_out_is_written_nowhere() {
     let fixture = training();
     let refusal = refused(&fixture, "gym/sets.csv", &version(&fixture, "gym/sets.csv"), &[update(0, &[("volume", "1")])]);
