@@ -460,6 +460,12 @@ describe('completionsAt, a table', () => {
         expect(labels(arranged('  row_actions:\n    a: { into: | }\n')).slice(0, 2)).toEqual(['/food.csv', 'set.csv']);
     });
 
+    it('offers no column for a key anywhere else', () => {
+        for (const lines of ['    slot:\n      type: choice\n      options:\n        n|\n', '    slot: { type: number, unit: { | } }\n', '  views:\n    a: { sum: { | } }\n']) {
+            expect(labels(table(lines), true), lines).toEqual([]);
+        }
+    });
+
     it('writes the name of a column as YAML reads it back', () => {
         const columns = ['protein [g]', 'a: b', '#tag', '{x}', '0x10', 'null', 'it\'s', '"q"', 'a,b', '- a', '日付'];
         const fields = `---\ntable:\n  fields: ${JSON.stringify(Object.fromEntries(columns.map((name) => [name, 'text'])))}\n`;
