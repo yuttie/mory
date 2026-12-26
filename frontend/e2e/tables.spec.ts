@@ -755,3 +755,18 @@ test('takes an action of the row its menu was opened on, though the rows are rea
     await expect(added.getByLabel('weight')).toHaveValue('42.5');
     await expect(added.getByLabel('set')).toHaveValue('2');
 });
+
+test('lists a row added past midnight in a view of the last days, on a page left open', async ({ context, page }) => {
+    await page.clock.setFixedTime('2026-12-22T12:00:00+09:00');
+    await mockBackend(context, TRAINING);
+    await page.goto('/note/sets.md');
+    await view(page, 'Lately').click();
+    await expect(rows(page)).toHaveText([/2026-12-22/, /2026-12-21/, /2026-12-21/]);
+    await page.clock.setFixedTime('2026-12-23T12:00:00+09:00');
+    await page.getByRole('button', { name: 'Press', exact: true }).click();
+    const added = dialog(page, 'Add to Sets');
+    await expect(added.getByLabel('weight')).toBeFocused();
+    await added.getByLabel('weight').fill('45');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page)).toHaveText([/2026-12-23/, /2026-12-22/]);
+});

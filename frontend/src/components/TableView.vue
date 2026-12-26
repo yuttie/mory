@@ -473,8 +473,12 @@ const viewName = computed({
     },
 });
 const view = computed(() => held.value.table?.views.find((one) => one.name === viewName.value) ?? null);
-// The day a view's `last 10d` ends with, looked at again whenever the table is.
-const today = ref(presentIn(zones.zone).today);
+// The day a view's `last 10d` ends with, looked at again whenever the table is, a row added included:
+// one of the day after would not be listed.
+const today = ref('');
+watch([held, () => zones.zone], () => {
+    today.value = presentIn(zones.zone).today;
+}, { immediate: true });
 const folded = ref<ReadonlySet<string>>(new Set());
 
 const hasRowActions = computed(() => (held.value.table?.row_actions.length ?? 0) > 0);
@@ -604,7 +608,6 @@ watch(() => [...new Set((held.value.table?.row_actions ?? []).flatMap((action) =
 // Changed on another device meanwhile, as a phone is recorded on and a PC looked at. moried answers
 // an unchanged table in a few bytes.
 function reload(): void {
-    today.value = presentIn(zones.zone).today;
     void tables.load(csv.value);
 }
 onMounted(() => window.addEventListener('focus', reload));
