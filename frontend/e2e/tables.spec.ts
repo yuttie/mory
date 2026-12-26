@@ -882,6 +882,8 @@ for (const hasTouch of [false, true]) {
             }
             await action.press('Enter');
             await expect(form.getByText('4 added')).toBeVisible();
+            // The first field takes the focus twice, some 50 ms apart, and would have the next key.
+            await page.waitForTimeout(600);
             await action.press(' ');
             await expect(form.getByText('5 added')).toBeVisible();
             await expect.poll(() => repository.tableChanges.length).toBe(5);
