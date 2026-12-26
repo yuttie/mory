@@ -400,7 +400,8 @@ describe('completionsAt, a table', () => {
     });
 
     it('offers the columns for the key, and the options for a default', () => {
-        expect(labels(table('  key: |\n'))).toEqual(['name']);
+        // A row is named by a value recorded, never by one worked out.
+        expect(labels(table('    twice: =n * 2\n  key: |\n'))).toEqual(['name']);
         expect(labels(table('    slot: { type: choice, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
         expect(labels(table('    slot: { type: choices, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
         expect(labels(table('    slot: { type: choices, default: | }\n'))).toEqual([]);
@@ -446,7 +447,9 @@ describe('completionsAt, a table', () => {
         const arranged = (lines: string) => table(`    n: number\n    twice: =n * 2\n${lines}`);
         expect(labels(arranged('  views:\n    a: { | }\n'), true)).toEqual(['group', 'sum', 'sort', 'descending', 'where', 'columns']);
         expect(labels(arranged('  views:\n    a: { group: | }\n'))).toEqual(['name', 'n', 'twice']);
-        expect(labels(arranged('  views:\n    a: { sum: [n, |] }\n'))).toEqual(expect.arrayContaining(['twice']));
+        // A text adds up to nothing.
+        expect(labels(arranged('  views:\n    a: { sum: | }\n'))).toEqual(['n', 'twice']);
+        expect(labels(arranged('  views:\n    a: { sum: [n, |] }\n'))).toEqual(['twice']);
         expect(labels(arranged('  views:\n    a: { where: { n: 1, | } }\n'), true)).toEqual(['name', 'twice']);
         // Nothing is written where a value is worked out.
         expect(labels(arranged('  actions:\n    a: { edit: | }\n'))).toEqual(['name', 'n']);

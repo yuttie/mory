@@ -10,6 +10,7 @@ import { MORIED_SCALARS } from '@/frontmatter';
 import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrencesOf, ruleExamples, tableExamplesAt } from '@/frontmatter-examples';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterPlace, frontmatterSpan, placeAt } from '@/frontmatter-place';
+import { isComputed, isSummable } from '@/metadata-problems';
 import { type MetadataKey, type MetadataShape, isKeyed, isMapping, keysOf, shapesAt, valueAt } from '@/metadata-shape';
 import { type Present, daysAfter, nextHour } from '@/present';
 import { parseWallClock } from '@/recurrence';
@@ -231,17 +232,17 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
 }
 
 // The columns that may be named where the cursor is: not of a row action into another table, whose
-// columns are not known here, nor one worked out where a value is to be written.
+// columns are not known here, nor one worked out where a value is to be written or a row to be named,
+// nor one of no numbers where they are to be added up.
 function columnsAt({ path, metadata }: FrontmatterPlace): string[] {
     const fields = valueAt(['table', 'fields'], metadata);
-    const isWritten = path[1] === 'actions' || path[1] === 'row_actions';
-    if (!isMapping(fields) || (isWritten && valueAt([...path.slice(0, 3), 'into'], metadata) != null)) {
+    const isAction = path[1] === 'actions' || path[1] === 'row_actions';
+    if (!isMapping(fields) || (isAction && valueAt([...path.slice(0, 3), 'into'], metadata) != null)) {
         return [];
     }
-    return Object.keys(fields).filter((name) => {
-        const field = fields[name];
-        return !isWritten || !((typeof field === 'string' && field.startsWith('=')) || (isMapping(field) && Object.hasOwn(field, 'formula')));
-    });
+    const isRecorded = isAction || path[1] === 'key';
+    const isSummed = path[1] === 'views' && path[3] === 'sum';
+    return Object.keys(fields).filter((name) => !(isRecorded && isComputed(fields[name])) && !(isSummed && !isSummable(fields[name])));
 }
 
 // The tables a relation may name, each as a link in the note would: by its path from the note's own
