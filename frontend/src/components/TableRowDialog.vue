@@ -35,6 +35,7 @@
                         <!-- A few choices are one press each, where a menu would be two. -->
                         <v-input
                             v-if="chipsOf(column) !== null"
+                            v-slot="{ messagesId }"
                             v-bind:model-value="values[column.name]"
                             v-bind:rules="rulesOf(column)"
                             v-bind:disabled="column.unread"
@@ -47,22 +48,28 @@
                                 >
                                     {{ labelOf(column) }}
                                 </div>
+                                <!-- A yes or no asked so is read out with its name, its answer and what is
+                                     wrong with it, as the checkbox it stands for is. -->
                                 <v-chip-group
                                     v-bind:model-value="column.type === 'choices' ? choicesOf(values[column.name]) : values[column.name]"
                                     v-bind:multiple="column.type === 'choices'"
+                                    v-bind:role="column.type === 'checkbox' ? 'group' : undefined"
                                     v-bind:aria-labelledby="`${formId}-${index}`"
+                                    v-bind:aria-describedby="column.type === 'checkbox' ? messagesId.value : undefined"
                                     column
                                     selected-class="text-primary"
                                     v-on:update:model-value="setChoice(column, $event)"
                                 >
                                     <v-chip
-                                        v-for="option of chipsOf(column)"
-                                        v-bind:key="option"
-                                        v-bind:value="option"
+                                        v-for="{ value, title } of chipsOf(column)"
+                                        v-bind:key="value"
+                                        v-bind:value="value"
+                                        v-bind:role="column.type === 'checkbox' ? 'button' : undefined"
+                                        v-bind:aria-pressed="column.type === 'checkbox' ? values[column.name] === value : undefined"
                                         filter
                                         variant="outlined"
                                     >
-                                        {{ option }}
+                                        {{ title }}
                                     </v-chip>
                                 </v-chip-group>
                             </div>
@@ -473,8 +480,7 @@ function fill(row: RowValues): void {
     Object.assign(values, before.value);
 }
 
-// As moried works them out for a row added without them, so that its reader sees them first. A
-// checkbox shows no difference between unticked and not said, so one that must say is `false`.
+// As moried works them out for a row added without them, so that its reader sees them first.
 function defaults(): RowValues {
     const { today, now, zone } = presentIn(zones.zone);
     return Object.fromEntries(columns.value.map((column) => {
@@ -483,7 +489,7 @@ function defaults(): RowValues {
             column.name,
             written === '=today' ? today
                 : written === '=now' ? withOffset(now, zone)
-                : written ?? (column.type === 'checkbox' && column.required ? 'false' : ''),
+                : written ?? '',
         ];
     }));
 }
@@ -496,11 +502,24 @@ function isKey(column: TableColumn): boolean {
     return made.value?.key === column.name;
 }
 
-function chipsOf(column: TableColumn): string[] | null {
+interface Chip {
+    value: string;
+    title: string;
+}
+const ANSWERS: Chip[] = [{ value: 'true', title: 'Yes' }, { value: 'false', title: 'No' }];
+
+function chipsOf(column: TableColumn): Chip[] | null {
     const { options } = column;
+    // One left unticked would not tell a no from one forgotten, so a checkbox that must say, and is given
+    // nothing to say by itself, is asked.
+    if (column.type === 'checkbox') {
+        return column.required && column.default === undefined ? ANSWERS : null;
+    }
     // A value that is no option, as one written by hand, needs a field that can show it.
     const isKnown = options !== undefined && choicesOf(before.value[column.name] ?? '').every((value) => options.includes(value));
-    return (column.type === 'choice' || column.type === 'choices') && isKnown && options.length <= MAX_CHIPS ? options : null;
+    return (column.type === 'choice' || column.type === 'choices') && isKnown && options.length <= MAX_CHIPS
+        ? options.map((option) => ({ value: option, title: option }))
+        : null;
 }
 
 function itemsOf(column: TableColumn): string[] {
@@ -636,6 +655,10 @@ async function checked(): Promise<RowValues | null> {
         await nextTick();
     }
     if (!(await form.value!.validate()).valid) {
+        // A question the focus began past may be scrolled out of sight, and nothing would seem to happen.
+        // To the middle, as what is wrong with it is still opening below it.
+        await nextTick();
+        form.value?.$el.querySelector('.v-input--error')?.scrollIntoView({ block: 'center' });
         return null;
     }
     // The key too: a relation is read without white space around it, so could not name one that has any,

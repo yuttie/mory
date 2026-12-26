@@ -42,7 +42,7 @@ export function tableOf(files: Files, path: string, etagOf: (content: string) =>
     const beside = (link: string) => `${stem.slice(0, stem.lastIndexOf('/') + 1)}${link}`;
     const columns = names.map((name): TableColumn => {
         const field = fields[name];
-        const { type = (Object(field).formula === undefined ? 'text' : 'number'), to, options, ...rest } = typeof field === 'string'
+        const { type = (Object(field).formula === undefined ? 'text' : 'number'), to, options, default: begun, ...rest } = typeof field === 'string'
             ? field.startsWith('=') ? { type: 'number', formula: field } : { type: field }
             : Array.isArray(field) ? { type: 'choice', options: field } : Object(field);
         return {
@@ -52,6 +52,7 @@ export function tableOf(files: Files, path: string, etagOf: (content: string) =>
             declared: name in fields,
             ...rest,
             ...(options === undefined ? {} : { options: options.map(String) }),
+            ...(begun == null ? {} : { default: String(begun) }),
             ...(to === undefined ? {} : { to: beside(to) }),
         };
     });

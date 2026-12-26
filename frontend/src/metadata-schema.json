@@ -562,7 +562,7 @@
             "type": "object",
             "properties": {
                 "type": { "description": "Yes or no, kept as true or false.", "const": "checkbox" },
-                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "required": { "description": "Whether each row must say. Without a default, a new row is then asked for a yes or a no, so that a no is told from one forgotten.", "type": "boolean" },
                 "default": {
                     "description": "What a new row holds unless it says otherwise.",
                     "type": "boolean"
