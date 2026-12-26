@@ -204,7 +204,7 @@ test('takes a datetime typed a digit at a time', async ({ context, page }) => {
 
 test('asks for a checkbox that must say, and adds no row until it is answered', async ({ context, page }) => {
     const repository = await mockBackend(context, {
-        'pay.md': '---\ntable:\n    fields:\n        paid: { type: checkbox, required: true }\n        what: text\n        home: checkbox\n        cash: { type: checkbox, required: true, default: false }\n    row_actions:\n        Next: { set: { what: =what }, edit: what }\n---\n\n# Payments\n',
+        'pay.md': '---\ntable:\n    fields:\n        paid: { type: checkbox, required: true }\n        what: { type: text, default: }\n        home: checkbox\n        cash: { type: checkbox, required: true, default: false }\n    row_actions:\n        Next: { set: { what: =what }, edit: what }\n---\n\n# Payments\n',
     });
     await page.goto('/note/pay.md');
     await page.getByRole('button', { name: 'Add', exact: true }).click();

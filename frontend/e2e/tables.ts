@@ -52,7 +52,7 @@ export function tableOf(files: Files, path: string, etagOf: (content: string) =>
             declared: name in fields,
             ...rest,
             ...(options === undefined ? {} : { options: options.map(String) }),
-            ...(begun === undefined ? {} : { default: String(begun) }),
+            ...(begun == null ? {} : { default: String(begun) }),
             ...(to === undefined ? {} : { to: beside(to) }),
         };
     });
