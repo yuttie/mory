@@ -838,8 +838,9 @@ impl Mory {
                        that hold something. A column of the type relation names a row of the \
                        table `to` by that table's key, and one with a `formula` is worked out and \
                        written nowhere. `group` and `sum` add columns up, by day say, rather than \
-                       leave the sums to be made from the rows, and `view` does as one of the \
-                       table's `views` says. `actions` and `row_actions` are the ways its reader \
+                       leave the sums to be made from the rows, and `view` narrows, \
+                       groups and adds up as one of the table's `views` says, with the rows still \
+                       in the order recorded and every column given. `actions` and `row_actions` are the ways its reader \
                        begins a new row, which run_table_action takes. `problems` names cells \
                        holding what their column does not take. The note itself, which may say how the columns are \
                        meant, is read with read_note.",
