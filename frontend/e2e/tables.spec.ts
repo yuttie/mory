@@ -670,3 +670,31 @@ test('stays with a row where something was typed to pick by and not picked, thou
     await next.getByRole('button', { name: 'Show all fields' }).click();
     await expect(next.getByRole('combobox', { name: 'item' })).toHaveValue('paper');
 });
+
+for (const { note, what } of [
+    { note: LOADS.replace('    row_actions:\n', '    row_actions:\n        Heavier: { set: { weight: =weight + 100 } }\n'), what: 'as it is by then' },
+    { note: LOADS.replace(/ {8}Next trip: .*\n/, ''), what: 'no longer there, the row saved and closed' },
+]) {
+    test(`goes on with an action ${what}, its note changed elsewhere meanwhile`, async ({ context, page }) => {
+        const repository = await mockBackend(context, SHIPPING);
+        await page.goto('/note/loads.md');
+        await rows(page).filter({ hasText: '42.5 kg' }).click();
+        const form = page.getByRole('dialog');
+        await form.getByLabel('weight').fill('50');
+        await page.evaluate(([url, content]) => fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Changed elsewhere' } }),
+        }), [`${API_URL}notes/loads.md`, note]);
+        await form.getByRole('button', { name: 'Next trip' }).click();
+        if (note.includes('Next trip')) {
+            await form.getByRole('button', { name: 'Show all fields' }).click();
+            await expect(form.getByLabel('trip')).toHaveValue('2');
+        }
+        else {
+            await expect(form).toBeHidden();
+            await expect(page.getByText('The row of Loads was saved, but there is no action Next trip any more')).toBeVisible();
+        }
+        expect(repository.tableChanges.map(({ changes }) => changes)).toEqual([[{ kind: 'update', row: 3, values: { weight: '50' } }]]);
+    });
+}
