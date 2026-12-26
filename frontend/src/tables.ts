@@ -177,8 +177,10 @@ export function sumsOf(table: Pick<Table, 'columns' | 'rows'>, places: readonly 
         if (at < 0) {
             return [];
         }
-        // A cell that holds no number is marked where it is, and adds nothing.
-        const isRead = (cell: string) => cell !== '' && (table.columns[at].formula !== undefined || faultOf({ ...table.columns[at], type: 'number' }, cell, false) === null);
+        // A cell that holds no number is marked where it is, and adds nothing: nor does one of more digits
+        // than JavaScript holds exactly, which moried marks so too.
+        const isRead = (cell: string) => cell !== '' && (table.columns[at].formula !== undefined
+            || (faultOf({ ...table.columns[at], type: 'number' }, cell, false) === null && cell.replace('-', '').length <= 16));
         return [[name, numberText(places.reduce((total, place) => (isRead(table.rows[place][at]) ? total + Number(table.rows[place][at]) : total), 0))]];
     }));
 }
@@ -210,10 +212,17 @@ export function groupsOf(table: Pick<Table, 'columns' | 'rows'>, places: readonl
     return [...groups].map(([value, held]) => ({ value, places: held }));
 }
 
+// To ten digits, as `toExponential` gives it, except halfway between two: JavaScript takes the greater,
+// and moried the even one.
+function toTenDigits(number: number): string {
+    const [, before, last, exponent] = /^(-?\d\.\d{8})(\d)50*(e.+)$/.exec(number.toExponential(30)) ?? [];
+    return last !== undefined && Number(last) % 2 === 0 ? before + last + exponent : number.toExponential(9);
+}
+
 /// A number to ten digits, as moried gives one it worked out (`number_text` in
 /// `backend/src/tables/formula.rs`): what is left of 0.1 + 0.2 beyond them was recorded by nobody.
 export function numberText(number: number): string {
-    const [, sign, whole, fraction = '', exponent] = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(number.toExponential(9)) ?? [];
+    const [, sign, whole, fraction = '', exponent] = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(toTenDigits(number)) ?? [];
     if (whole === undefined) {
         return String(number);
     }
