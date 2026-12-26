@@ -421,7 +421,7 @@ table:
         boxes: integer
         gross: { formula: =weight * boxes, unit: kg }
     views:
-        Daily: { group: day, sum: gross, sort: day, descending: true }
+        Daily: { group: day, sum: gross, sort: { key: day, descending: true } }
         Southern: { where: { depot: south }, columns: [day, weight] }
         Lately: { where: { day: last 2d } }
     actions:

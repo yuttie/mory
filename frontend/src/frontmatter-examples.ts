@@ -139,7 +139,7 @@ export function tableExamplesAt(key: string, taken: readonly string[]): Frontmat
             return fieldExamples(taken);
         case 'views':
             return [
-                example('Sums of each day', 'Daily', '{ group: ${Date}, sum: [${Amount}], sort: ${Date}, descending: true }'),
+                example('Sums of each day', 'Daily', '{ group: ${Date}, sum: [${Amount}], sort: { key: ${Date}, descending: true } }'),
                 example('The last days alone', 'Lately', '{ where: { ${Date}: last ${10}d } }'),
             ];
         case 'actions':

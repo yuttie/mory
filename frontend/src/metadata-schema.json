@@ -787,12 +787,8 @@
                 },
                 "sum": { "description": "The columns of numbers to add up, for each group and for all.", "$ref": "#/definitions/table-names" },
                 "sort": {
-                    "description": "The column the rows are in the order of: the last recorded first, unless said.",
-                    "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-key" }]
-                },
-                "descending": {
-                    "description": "Whether the greatest, or the latest, comes first.",
-                    "oneOf": [{ "type": "null" }, { "type": "boolean" }]
+                    "description": "The column the rows are in the order of, or a mapping of it and which way: the last recorded first, unless said.",
+                    "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-key" }, { "$ref": "#/definitions/table-sort" }]
                 },
                 "where": {
                     "description": "What the rows listed hold: under each column a value, or a list of those it may be. For a date, last 10d or last 2w too.",
@@ -806,6 +802,19 @@
                 },
                 "columns": { "description": "The columns shown, in order: all of them, unless said.", "$ref": "#/definitions/table-names" }
             },
+            "additionalProperties": false
+        },
+        "table-sort": {
+            "description": "The order of the rows.",
+            "type": "object",
+            "properties": {
+                "key": { "description": "The column the rows are in the order of.", "$ref": "#/definitions/table-key" },
+                "descending": {
+                    "description": "Whether the greatest, or the latest, comes first.",
+                    "oneOf": [{ "type": "null" }, { "type": "boolean" }]
+                }
+            },
+            "required": ["key"],
             "additionalProperties": false
         },
         "table-wanted": {

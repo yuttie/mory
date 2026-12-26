@@ -84,9 +84,10 @@ export function tableOf(files: Files, path: string, etagOf: (content: string) =>
         columns,
         rows: cells,
         views: Object.entries(declared?.views ?? {}).map(([name, value]): TableArrangement => {
-            const { group, sum, sort, descending = false, where, columns: listed } = Object(value);
+            const { group, sum, sort, where, columns: listed } = Object(value);
             return {
-                name, group, sum: listOf(sum), sort, descending, columns: listOf(listed),
+                name, group, sum: listOf(sum), columns: listOf(listed),
+                ...(sort == null ? {} : { sort: { descending: false, ...(typeof sort === 'object' ? sort : { key: String(sort) }) } }),
                 where: Object.entries(where ?? {}).map(([column, wanted]) => {
                     const [, days] = /^last (\d+)d$/.exec(String(wanted)) ?? [];
                     return days === undefined ? { column, any: wanted === null ? [''] : listOf(wanted) } : { column, last_days: Number(days) };
