@@ -98,7 +98,7 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
     // A mapping under names the note gives: nothing to complete, but its reader may want a start.
     if (shapes.length > 0 && !shapes.some(isKeyed)) {
         // What each column holds, by its name: under `where` of a view and `set` of an action.
-        if (place.path[0] === 'table' && place.path.length === 4) {
+        if (place.path[0] === 'table' && place.path.length === 4 && (place.path[3] === 'where' || place.path[3] === 'set')) {
             const held = isMapping(value) ? value : {};
             return columnsAt(place).filter((name) => !Object.hasOwn(held, name))
                 .map((key) => keyOption({ key, shapes: [], required: false, needs: [] }, place));
