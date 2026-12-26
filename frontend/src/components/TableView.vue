@@ -49,12 +49,14 @@
             <v-chip-group
                 v-model="viewName"
                 mandatory
+                role="group"
                 aria-label="Views"
             >
                 <v-chip
                     v-for="name of [...held.table.views.map((one) => one.name), ALL_ROWS]"
                     v-bind:key="name"
                     v-bind:value="name"
+                    role="button"
                     v-bind:aria-pressed="name === viewName"
                     v-bind:color="name === viewName ? 'primary' : undefined"
                     v-bind:variant="name === viewName ? 'flat' : 'outlined'"
