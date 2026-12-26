@@ -1599,12 +1599,14 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
             let Ok(expression) = Expression::parse(formula) else {
                 continue;
             };
-            // A link is quoted in a formula, by either mark, so only whole ones are found.
+            // A link is quoted in a formula, by either mark, so only whole ones are found. It keeps its
+            // mark, unless the new name holds that one: a formula escapes neither.
             let now = expression.links().into_iter().fold(formula.to_owned(), |formula, link| match respelt(link) {
-                Some(now) if !now.contains(['"', '\'']) => ['"', '\''].iter().fold(formula, |formula, mark| {
-                    formula.replace(&format!("{mark}{link}{mark}"), &format!("{mark}{now}{mark}"))
+                Some(now) => [['"', '\''], ['\'', '"']].iter().fold(formula, |formula, marks| match marks.iter().find(|mark| !now.contains(**mark)) {
+                    Some(mark) => formula.replace(&format!("{0}{link}{0}", marks[0]), &format!("{mark}{now}{mark}")),
+                    None => formula,
                 }),
-                _ => formula,
+                None => formula,
             });
             if now != formula {
                 edits.push((place, formula.to_owned(), now));

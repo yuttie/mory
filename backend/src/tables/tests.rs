@@ -748,6 +748,20 @@ fn a_table_moved_is_followed_by_the_formulas_and_actions_that_name_it() {
 }
 
 #[test]
+fn a_formula_follows_a_table_to_a_name_with_a_quote_in_it() {
+    for (to, linked) in [("Bob's loads.md", "\"Bob's loads.csv\""), ("5\" loads.md", "'5\" loads.csv'")] {
+        let fixture = shipping();
+        let formulas = DEPOT_NOTE.replace("=count(\"loads.csv\")", "=count('loads.csv')");
+        crate::models::commit_save(&fixture.repo, "freight/depot.md", formulas.as_bytes(), "Change").unwrap();
+        commit_rename_in_place(&fixture.repo, "freight/loads.md", to, None, false).unwrap();
+        assert!(text(&fixture, "freight/depot.md").contains(&format!("        loads: =count({linked})\n")));
+        let view = read(&fixture.repo, "freight/depot.md").unwrap().unwrap();
+        assert_eq!(messages(&view), Vec::<String>::new());
+        assert_eq!(column_of(&view, "total"), ["830", "260", "0"]);
+    }
+}
+
+#[test]
 fn a_formula_that_cannot_be_edited_in_place_keeps_no_other_from_following() {
     let fixture = shipping();
     let note = "---\ntable:\n    key: name\n    fields:\n        name: text\n        typical: >-\n            =average(\"loads.csv\",\n            weight)\n        \
