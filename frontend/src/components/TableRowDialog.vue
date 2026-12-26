@@ -600,15 +600,14 @@ async function goOnWith(action: TableAction): Promise<void> {
         return;
     }
     const { csv, row } = props;
-    const written = row === null || isTouched.value ? await checked() : null;
-    if (row === null || isTouched.value) {
-        if (written === null || busy.value) {
-            return;
-        }
-        if (row === null && isBlank(written)) {
-            failure.value = BLANK;
-            return;
-        }
+    // Of a row that reads as it did too: what was typed in it and is not taken would be passed over.
+    const written = await checked();
+    if (written === null || busy.value) {
+        return;
+    }
+    if (row === null && isBlank(written)) {
+        failure.value = BLANK;
+        return;
     }
     const into = action.into ?? csv;
     busy.value = true;
@@ -620,12 +619,12 @@ async function goOnWith(action: TableAction): Promise<void> {
             return;
         }
         if (row === null && !isWorkedOut(action)) {
-            addBehind(written!);
+            addBehind(written);
             added.value += 1;
-            emit('next', begunFrom(action, written!), into);
+            emit('next', begunFrom(action, written), into);
             return;
         }
-        const place = written === null ? row : await writtenAt(written);
+        const place = row === null || isTouched.value ? await writtenAt(written) : row;
         if (place !== null && open.value) {
             emit('next', begunBy(made.value!, action, place), into);
         }
