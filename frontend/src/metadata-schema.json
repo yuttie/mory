@@ -670,7 +670,7 @@
         "table-formula": {
             "description": "How the column is worked out: with + - * / ^ over the numbers of the row, those of a row a relation names after a dot, and sum, count, min, max or average of the rows of another table that name this one. A name with a space or a sign in it goes between backquotes.",
             "type": "string",
-            "pattern": "^=[\\s\\S]*\\S",
+            "pattern": "^\\s*=[\\s\\S]*\\S",
             "examples": ["=weight * reps", "=food.kcal * amount", "=max(\"sets.csv\", weight)"]
         },
         "table-computed": {

@@ -65,6 +65,8 @@ read:
               copy:
     # A mapping left empty is not set.
     - table: { fields: { day: date }, views: , actions: , row_actions: }
+    # White space around what quotes hold is no part of it.
+    - table: { fields: { a: number, b: { formula: ' =a + 1 ' }, day: date }, views: { x: { where: { day: ['last 10d '] } } } }
 refused:
     - table: { fields: { day: date, twice: { formula: day * 2 } } }
     - table: { fields: { a: number, b: { formula: =a, type: number } } }
@@ -85,6 +87,10 @@ refused:
     - table: { fields: { a: number }, views: { x: { where: { a: [] } } } }
     - table: { fields: { a: number }, views: { x: { where: [a] } } }
     - table: { fields: { a: date }, views: { x: { where: { a: last month } } } }
+    - table: { fields: { a: date }, views: { x: { where: { a: [last month] } } } }
+    - table: { fields: { a: number }, views: { '': { sum: a } } }
+    - table: { fields: { a: number }, actions: { ' ': { edit: a } } }
+    - table: { fields: { a: number }, row_actions: { "\t": { copy: a } } }
     - table: { fields: { a: number }, views: { x: { order: a } } }
     - table: { fields: { a: number }, views: { x: { descending: 'yes' } } }
     - table: { fields: { a: number }, actions: { x: { copy: [a] } } }

@@ -315,6 +315,11 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
         }
         return true;
     };
+    for (const [key, what] of [['views', 'view'], ['actions', 'action'], ['row_actions', 'row action']]) {
+        for (const [name] of entriesOf(table[key]).filter(([name]) => name.trim() === '')) {
+            problems.push({ at: `/table/${key}`, key: name, message: `has a ${what} without a name` });
+        }
+    }
     for (const [name, view] of entriesOf(table.views).filter(([, view]) => isMapping(view)) as [string, Record<string, unknown>][]) {
         const at = `/table/views/${pointer(name)}`;
         for (const key of ['group', 'sum', 'sort', 'columns']) {
@@ -327,9 +332,11 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
         for (const [column, wanted] of entriesOf(view.where)) {
             const there = `${at}/where/${pointer(column)}`;
             const field = fields[column];
-            if (known(column, there) && typeof wanted === 'string' && wanted.startsWith('last ')
-                && (isComputed(field) || ['date', 'datetime'].includes(String(typeOf(field)))) && lastDaysOf(wanted) === null) {
-                problems.push({ at: there, message: `must be a time such as last 10d or last 2w, not "${wanted}"` });
+            // A list of one is as that one alone.
+            const [text, ...others] = listed(wanted);
+            if (known(column, there) && typeof text === 'string' && others.length === 0 && text.startsWith('last ')
+                && (isComputed(field) || ['date', 'datetime'].includes(String(typeOf(field)))) && lastDaysOf(text) === null) {
+                problems.push({ at: there, message: `must be a time such as last 10d or last 2w, not "${text}"` });
             }
         }
     }
@@ -366,7 +373,7 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
 
 /// How many days `last 10d` or `last 2w` goes back, or `null` for what is neither.
 function lastDaysOf(text: string): number | null {
-    const [, count, unit] = /^last\s+(\d{1,4})([dw])$/.exec(text) ?? [];
+    const [, count, unit] = /^last\s+(\d{1,4})([dw])\s*$/.exec(text) ?? [];
     return count === undefined || Number(count) === 0 ? null : Number(count) * (unit === 'w' ? 7 : 1);
 }
 
