@@ -7,9 +7,10 @@ import YAML from 'yaml';
 
 import { describeAlarmText } from '@/alarms';
 import { MORIED_SCALARS } from '@/frontmatter';
-import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, fieldExamples, occurrencesOf, ruleExamples } from '@/frontmatter-examples';
+import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrencesOf, ruleExamples, tableExamplesAt } from '@/frontmatter-examples';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterPlace, frontmatterSpan, placeAt } from '@/frontmatter-place';
+import { isComputed, isSummable } from '@/metadata-problems';
 import { type MetadataKey, type MetadataShape, isKeyed, isMapping, keysOf, shapesAt, valueAt } from '@/metadata-shape';
 import { type Present, daysAfter, nextHour } from '@/present';
 import { parseWallClock } from '@/recurrence';
@@ -96,9 +97,15 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
     const isWritable = !place.flow && !place.hasColon && place.quote === null;
     // A mapping under names the note gives: nothing to complete, but its reader may want a start.
     if (shapes.length > 0 && !shapes.some(isKeyed)) {
+        // What each column holds, by its name: under `where` of a view and `set` of an action.
+        if (place.path[0] === 'table' && place.path.length === 4 && (place.path[3] === 'where' || place.path[3] === 'set')) {
+            const held = isMapping(value) ? value : {};
+            return columnsAt(place).filter((name) => !Object.hasOwn(held, name))
+                .map((key) => keyOption({ key, shapes: [], required: false, needs: [] }, place));
+        }
         const examples = !asked || !isWritable ? []
             : place.path.join('/') === 'events' ? eventExamples(present, eventNames(place.metadata))
-                : place.path.join('/') === 'table/fields' ? fieldExamples(isMapping(value) ? Object.keys(value) : [])
+                : place.path[0] === 'table' && place.path.length === 2 ? tableExamplesAt(String(place.path[1]), isMapping(value) ? Object.keys(value) : [])
                     : [];
         return examples.map((example) => exampleOption(example.title, example, place));
     }
@@ -118,12 +125,14 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
 }
 
 function keyOption({ key, shapes, description, required, needs }: MetadataKey, place: FrontmatterPlace): FrontmatterOption {
+    // The name of a column is whatever its note says, as `protein [g]`.
+    const written = escaped(spelt(key, place));
     return {
         label: key,
         detail: needs.length > 0 ? `needs ${needs.join(', ')}` : required ? 'required' : undefined,
         info: description,
         kind: 'key',
-        insert: place.hasColon || place.quote !== null ? key : indented(key + afterKey(shapes, place.flow), place),
+        insert: place.hasColon || place.quote !== null ? written : indented(written + afterKey(shapes, place.flow), place),
         goesOn: !place.hasColon,
     };
 }
@@ -195,8 +204,15 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
         return tableFilesFor(context);
     }
     if (kinds.includes('table-key')) {
+        return columnsAt(place).map((value) => ({ value }));
+    }
+    // What the row an action is taken of holds, first in the column of the same name.
+    if (place.path[0] === 'table' && place.path[1] === 'row_actions' && place.path[3] === 'set' && place.path.length === 5) {
         const fields = valueAt(['table', 'fields'], place.metadata);
-        return isMapping(fields) ? Object.keys(fields).map((value) => ({ value })) : [];
+        const names = isMapping(fields) ? Object.keys(fields).filter((name) => !name.includes('`')) : [];
+        const own = String(place.path[4]);
+        return [...names.filter((name) => name === own), ...names.filter((name) => name !== own)]
+            .map((name) => ({ value: `=${inFormula(name)}`, info: 'What the row it is taken of holds.' }));
     }
     if (kinds.includes('table-default-choice') || kinds.includes('table-default-choices')) {
         const options = valueAt([...place.path.slice(0, -1), 'options'], place.metadata);
@@ -222,6 +238,23 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
     const units = pattern.test('1') ? [] : ['d', 'w', 'h', 'm'].filter((unit) => pattern.test(`1${unit}`));
     return [...withUnits(typed, /^\d+$/, units), ...examples].map((value) => ({ value, info: description }));
 }
+
+// The columns that may be named where the cursor is: not of a row action into another table, whose
+// columns are not known here, nor one worked out where a value is to be written or a row to be named,
+// nor one of no numbers where they are to be added up.
+function columnsAt({ path, metadata }: FrontmatterPlace): string[] {
+    const fields = valueAt(['table', 'fields'], metadata);
+    const isAction = path[1] === 'actions' || path[1] === 'row_actions';
+    if (!isMapping(fields) || (isAction && valueAt([...path.slice(0, 3), 'into'], metadata) != null)) {
+        return [];
+    }
+    const isRecorded = isAction || path[1] === 'key';
+    const isSummed = path[1] === 'views' && path[3] === 'sum';
+    return Object.keys(fields).filter((name) => !(isRecorded && isComputed(fields[name])) && !(isSummed && !isSummable(fields[name])));
+}
+
+// The name of a column as a formula reads one: `tokens` in `backend/src/tables/formula.rs`.
+const inFormula = (name: string): string => (/^[\p{Alphabetic}_][\p{Alphabetic}\p{N}_]*$/u.test(name) ? name : `\`${name}\``);
 
 // The tables a relation may name, each as a link in the note would: by its path from the note's own
 // directory where it is under it, and from the repository's root otherwise.

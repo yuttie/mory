@@ -836,8 +836,13 @@ impl Mory {
                        them, and `offset` goes further back. Each row has its number, which the \
                        tools that change a row take together with the `version`, and the cells \
                        that hold something. A column of the type relation names a row of the \
-                       table `to` by that table's key. `problems` names cells holding what their \
-                       column does not take. The note itself, which may say how the columns are \
+                       table `to` by that table's key, and one with a `formula` is worked out and \
+                       written nowhere. `group` and `sum` add columns up, by day say, rather than \
+                       leave the sums to be made from the rows, and `view` narrows, \
+                       groups and adds up as one of the table's `views` says, with the rows still \
+                       in the order recorded and every column given. `actions` and `row_actions` are the ways its reader \
+                       begins a new row, which run_table_action takes. `problems` names cells \
+                       holding what their column does not take. The note itself, which may say how the columns are \
                        meant, is read with read_note.",
         annotations(title = "Read a table", read_only_hint = true, open_world_hint = false)
     )]
@@ -861,7 +866,11 @@ impl Mory {
                        create_note, with a `table:` block: `table: { fields: { day: date, slot: \
                        [am, pm], weight: { type: number, unit: kg }, food: { type: relation, to: \
                        food.csv } } }`; the first row makes the CSV file, over the version \
-                       `absent`. A table others name rows of says which column by `key:`.",
+                       `absent`. A table others name rows of says which column by `key:`. A \
+                       field may be a formula, `volume: =weight * reps`, `kcal: =food.kcal * \
+                       amount` by way of a relation, or `best: =max(\"sets.csv\", weight)` of the \
+                       rows of another table that name this one (sum, count, min, max, average); \
+                       a name with a space or a sign in it goes between backquotes.",
         // Not idempotent: a column whose default is `=now` makes another row of the same call.
         annotations(title = "Add rows to a table", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
@@ -914,6 +923,33 @@ impl Mory {
             return Ok(needs_write_scope());
         }
         table_tools::delete_rows(&self.state, args).await
+    }
+
+    #[tool(
+        name = "run_table_action",
+        description = "Add the row that an action of a table begins, in one commit. Requires the \
+                       notes:write scope. read_table lists the `actions`, taken of no row, and the \
+                       `row_actions`, taken of the row numbered `row`, such as the next set of an \
+                       exercise. Either begins the new row with the default of each column, as \
+                       add_table_rows does, but for those under `set`, which take what is given \
+                       there: a `text`, or as `from` a column whose cell of row `row` it is. One \
+                       with `into` adds the row to that table, and asks for its version as \
+                       `into_version`: a call made again with the same one, as after an answer \
+                       that was lost, adds the row once. \
+                       `values` go before all of these: give those of the columns under `edit`, \
+                       which are the ones to be gone over each time. Nothing is added where the \
+                       table changed since `version`.",
+        annotations(title = "Run a table's action", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+    )]
+    pub async fn run_table_action(
+        &self,
+        Parameters(args): Parameters<table_tools::ActionArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !granted(&context, SCOPE_WRITE) {
+            return Ok(needs_write_scope());
+        }
+        table_tools::act(&self.state, args).await
     }
 
     #[tool(
@@ -1149,7 +1185,7 @@ changed with the plan tools rather than update_note.
 Records kept as rows -- meals, training sets, anything logged again and again -- are tables: a CSV \
 file beside a note of the same name, whose `table:` frontmatter says what its columns hold. Read \
 and change them with the table tools (list_tables, read_table, add_table_rows, update_table_rows, \
-delete_table_rows, add_table_row_note), which check each value against its column.
+delete_table_rows, run_table_action, add_table_row_note), which check each value against its column.
 
 Two things are easy to get wrong and expensive to fix:
 - Datetimes carry their UTC offset (2025-10-06 13:00:00+09:00), to the second at most; plain \
@@ -1265,7 +1301,7 @@ mod argument_tests {
         requiring.sort();
         assert_eq!(requiring, [
             "add_event", "add_table_row_note", "add_table_rows", "cancel_task", "complete_task",
-            "delete_table_rows", "remove_event", "set_task_dates", "update_event", "update_note",
+            "delete_table_rows", "remove_event", "run_table_action", "set_task_dates", "update_event", "update_note",
             "update_table_rows", "update_task",
         ]);
 

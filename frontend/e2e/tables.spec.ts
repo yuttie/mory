@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import { API_URL, mockBackend } from './backend';
+import { API_URL, mockBackend, type Repository } from './backend';
 
 const MEALS = `---
 table:
@@ -100,60 +100,31 @@ test('opens as text a file named in capitals, which no table is read from', asyn
     await expect(page.locator('.cm-content').getByText('egg,151')).toBeVisible();
 });
 
-test('adds rows one after another without waiting for moried', async ({ context, page }) => {
-    const repository = await mockBackend(context, NOTES);
-    // Held until both rows are on the screen.
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-        release = resolve;
-    });
-    await page.route(`${API_URL}v2/table-changes`, async (route) => {
-        await held;
-        await route.fallback();
-    });
-    await page.goto('/note/log/meals.md');
-    await openAdd(page);
-    const form = dialog(page, 'Add to Meals');
-    await pickFood(page, 'egg');
-    await form.getByRole('button', { name: 'Add and next' }).click();
-    await expect(form.getByText('1 added')).toBeVisible();
-    await pickFood(page, 'rice');
-    await form.getByRole('button', { name: 'Add', exact: true }).click();
-    await expect(form).toBeHidden();
-    await expect(page.locator('tr.adding')).toHaveText([/rice/, /egg/]);
-
-    release();
-    await expect(rows(page)).toHaveText([/rice/, /egg/, /2026-12-21/, /2026-12-20/]);
-    await expect(page.locator('tr.adding')).toHaveCount(0);
-    expect(repository.tableChanges.map(({ changes }) => changes.map((change) => change.kind))).toEqual([['add'], ['add']]);
-});
-
-test('begins each row after another with the time it is by then, unless one was typed', async ({ context, page }) => {
+test('begins each row after another with the time it is by then, unless its action sets it', async ({ context, page }) => {
     const repository = await mockBackend(context, {
-        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n---\n\n# Runs\n',
+        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n    row_actions:\n        Lap: { set: { lap: =lap } }\n---\n\n# Runs\n',
     });
     await page.clock.install({ time: new Date('2026-12-20T00:00:00Z') });
     await page.goto('/note/run.md');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
-    const form = dialog(page, 'Add to Runs');
-    const next = form.getByRole('button', { name: 'Add and next' });
+    const form = page.getByRole('dialog').filter({ hasText: 'Add to Runs' });
     for (const lap of ['1', '2']) {
         await form.getByLabel('lap').fill(lap);
         await page.clock.fastForward('10:00');
-        await next.click();
+        await form.getByRole('button', { name: 'Lap' }).click();
         await expect(form.getByText(`${lap} added`)).toBeVisible();
     }
+    // One typed is of its row alone.
     await form.getByLabel('at').fill('2026-12-19T08:00:05');
-    await next.click();
+    await form.getByRole('button', { name: 'Lap' }).click();
     await expect(form.getByText('3 added')).toBeVisible();
-    await page.clock.fastForward('10:00');
-    await next.click();
-    await expect(form.getByText('4 added')).toBeVisible();
+    await expect(form.getByLabel('lap')).toHaveValue('2');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
     await expect.poll(() => repository.tableChanges.length).toBe(4);
     const times = repository.tableChanges.map(({ changes: [change] }) => Date.parse((change as { values: Record<string, string> }).values.at.replace(' ', 'T')));
     expect(times[1] - times[0]).toBeGreaterThanOrEqual(600_000);
     expect(times[2]).toBeLessThan(times[0]);
-    expect(times[3]).toBe(times[2]);
+    expect(times[3]).toBeGreaterThan(times[1]);
 });
 
 test('says why a row was not added, though the dialog is closed', async ({ context, page }) => {
@@ -420,7 +391,7 @@ for (const { note, holds, said } of [
         const repository = await mockBackend(context, { ...NOTES, 'plain.md': note });
         await page.route(`${API_URL}v2/tables/plain.csv`, (route) => route.fulfill({
             json: {
-                note: null, csv: 'plain.csv', title: null, version: 'v', key: null, rows: [['1']], problems: [], problem_count: 0,
+                note: null, csv: 'plain.csv', title: null, version: 'v', key: null, rows: [['1']], problems: [], problem_count: 0, views: [], actions: [], row_actions: [],
                 columns: [{ name: 'a', type: 'text', required: false, declared: false }],
                 suggestion: '---\ntable:\n    fields:\n        a: integer\n---\n\n# plain\n',
             },
@@ -439,3 +410,532 @@ for (const { note, holds, said } of [
         await expect.poll(() => repository.writes).toMatchObject([{ path: 'plain.md', content: holds }]);
     });
 }
+
+const SETS = `---
+table:
+    fields:
+        day: date
+        exercise: [press, row]
+        set: integer
+        weight: { type: number, unit: kg }
+        reps: integer
+        volume: { formula: =weight * reps, unit: kg }
+    views:
+        Daily: { group: day, sum: volume, sort: { by: day, descending: true } }
+        Presses: { where: { exercise: press }, columns: [day, weight] }
+        Lately: { where: { day: last 2d } }
+    actions:
+        Press: { set: { day: =today, exercise: press, set: 1 }, edit: [weight, reps] }
+    row_actions:
+        Next set: { set: { day: =day, exercise: =exercise, set: =set + 1, weight: =weight, reps: =reps }, edit: [reps] }
+        Same today: { set: { day: =today, exercise: =exercise, set: =set, weight: =weight, reps: =reps } }
+---
+
+# Sets
+`;
+const TRAINING = {
+    'sets.md': SETS,
+    'sets.csv': 'day,exercise,set,weight,reps\n2026-12-20,press,1,40,10\n2026-12-21,row,1,30,10\n2026-12-21,row,2,30,8\n2026-12-22,press,1,42.5,10\n',
+};
+const lastAdded = (repository: Repository) => (repository.tableChanges.at(-1)?.changes[0] as { values?: Record<string, string> } | undefined)?.values;
+const headings = (page: Page) => page.locator('.table-view tbody tr.group');
+const view = (page: Page, name: string) => page.locator('.table-view .v-chip', { hasText: name });
+
+test('lists a table as its first view does, in groups with their sums, which fold', async ({ context, page }) => {
+    await page.clock.setFixedTime('2026-12-22T12:00:00+09:00');
+    await mockBackend(context, TRAINING);
+    await page.goto('/note/sets.md');
+    await expect(headings(page)).toHaveText([/2026-12-22 \(1\).*425 kg/, /2026-12-21 \(2\).*540 kg/, /2026-12-20 \(1\).*400 kg/]);
+    await expect(page.locator('thead tr.total')).toHaveText(/Total.*1365 kg/);
+    await expect(rows(page)).toHaveCount(4);
+
+    await headings(page).nth(1).getByRole('button').click();
+    await expect(rows(page)).toHaveCount(2);
+    await page.getByRole('button', { name: 'Fold all' }).click();
+    await expect(rows(page)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Unfold all' }).click();
+    await expect(rows(page)).toHaveCount(4);
+
+    // Narrowed, the sums are of what is left.
+    await page.getByRole('textbox', { name: 'Narrow the rows' }).fill('row 8');
+    await expect(headings(page)).toHaveText([/2026-12-21 \(1\).*240 kg/]);
+    await page.getByRole('textbox', { name: 'Narrow the rows' }).fill('');
+
+    const views = page.getByRole('group', { name: 'Views' });
+    await expect(views.getByRole('button', { pressed: true })).toHaveText('Daily');
+    await view(page, 'Presses').click();
+    await expect(views.getByRole('button', { pressed: true })).toHaveText('Presses');
+    await expect(page.locator('.table-view thead th')).toHaveText(['day', 'weight']);
+    await expect(rows(page)).toHaveText([/2026-12-22.*42.5 kg/, /2026-12-20.*40 kg/]);
+    await expect(headings(page)).toHaveCount(0);
+    await view(page, 'Lately').click();
+    await expect(rows(page)).toHaveText([/2026-12-22/, /2026-12-21/, /2026-12-21/]);
+    await view(page, 'All rows').click();
+    await expect(rows(page)).toHaveCount(4);
+});
+
+test('begins a row with what an action gives it, and asks only for the rest', async ({ context, page }) => {
+    await page.clock.setFixedTime('2026-12-26T12:00:00+09:00');
+    const repository = await mockBackend(context, TRAINING);
+    await page.goto('/note/sets.md');
+    await page.getByRole('button', { name: 'Press', exact: true }).click();
+    const added = dialog(page, 'Add to Sets');
+    await expect(added.getByLabel('weight')).toBeFocused();
+    await expect(added.getByLabel('day')).toHaveCount(0);
+    await added.getByLabel('weight').fill('45');
+    await added.getByLabel('reps').fill('8');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(() => lastAdded(repository)).toEqual({ day: '2026-12-26', exercise: 'press', set: '1', weight: '45', reps: '8' });
+
+    // The next of the row before, whose number is worked out from it.
+    await rows(page).filter({ hasText: '42.5 kg' }).getByRole('button', { name: 'Actions of the row' }).click();
+    await page.locator('.v-menu .v-list-item', { hasText: 'Next set' }).click();
+    await expect(added.getByLabel('reps')).toHaveValue('10');
+    await expect(added.getByLabel('set')).toHaveCount(0);
+    await added.getByRole('button', { name: 'Show all fields' }).click();
+    await expect(added.getByLabel('set')).toHaveValue('2');
+    // What is worked out is no field to fill in.
+    await expect(added.getByLabel('volume')).toHaveCount(0);
+    await added.getByLabel('reps').fill('6');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(() => lastAdded(repository)).toEqual({ day: '2026-12-22', exercise: 'press', set: '2', weight: '42.5', reps: '6' });
+});
+
+test('goes on from the dialog with the actions of its row, written first', async ({ context, page }) => {
+    const repository = await mockBackend(context, TRAINING);
+    await page.goto('/note/sets.md');
+    await rows(page).filter({ hasText: '42.5 kg' }).click();
+    const form = page.getByRole('dialog');
+    await expect(form.getByRole('group', { name: 'From this row' })).toBeVisible();
+
+    // Changed, the row is saved, and the next begun from what it then holds.
+    await form.getByLabel('weight').fill('50');
+    await form.getByRole('group', { name: 'Save, then' }).getByRole('button', { name: 'Next set' }).click();
+    await expect(form.getByText('Add to Sets')).toBeVisible();
+    expect(repository.tableChanges.map(({ changes }) => changes)).toEqual([[{ kind: 'update', row: 3, values: { weight: '50' } }]]);
+
+    // And one after another, each a set further, typed over what the one before was.
+    for (const [set, reps] of [['2', '12'], ['3', '7']]) {
+        await expect(form.getByLabel('reps')).toBeFocused();
+        await page.keyboard.type(reps);
+        await expect(form.getByLabel('reps')).toHaveValue(reps);
+        await form.getByRole('group', { name: 'Add, then' }).getByRole('button', { name: 'Next set' }).click();
+        await expect(form.getByText(`${Number(set) - 1} added`)).toBeVisible();
+        expect(lastAdded(repository)).toEqual({ day: '2026-12-22', exercise: 'press', set, weight: '50', reps });
+    }
+    await form.getByRole('button', { name: 'Close' }).click();
+    await expect(form).toBeHidden();
+    expect(repository.tableChanges).toHaveLength(3);
+});
+
+test('goes on from a row left as it is without writing it, and stays with one that is not taken', async ({ context, page }) => {
+    const repository = await mockBackend(context, TRAINING);
+    await page.goto('/note/sets.md');
+    await rows(page).filter({ hasText: '42.5 kg' }).click();
+    const form = page.getByRole('dialog');
+    await form.getByRole('button', { name: 'Next set' }).click();
+    await expect(form.getByLabel('reps')).toHaveValue('10');
+    expect(repository.tableChanges).toEqual([]);
+
+    await page.route(`${API_URL}v2/table-changes`, (route) => route.fulfill({ status: 409, body: 'Not that one.', contentType: 'text/plain' }));
+    await form.getByLabel('reps').fill('9');
+    await form.getByRole('button', { name: 'Next set' }).click();
+    await expect(form.getByText('Not that one.')).toBeVisible();
+    await expect(form.getByLabel('reps')).toHaveValue('9');
+    await expect(form.getByText('added')).toHaveCount(0);
+});
+
+test('goes on at once with an action that has nothing worked out', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        ...NOTES,
+        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { set: { day: =day, slot: =slot }, edit: [food, amount] }\n---\n\n# Meals'),
+    });
+    // Held until both rows are on the screen.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/table-changes`, async (route) => {
+        await held;
+        await route.fallback();
+    });
+    await page.goto('/note/log/meals.md');
+    await openAdd(page);
+    const form = page.getByRole('dialog').filter({ hasText: 'Add to Meals' });
+    await form.getByLabel('day').fill('2026-12-22');
+    await form.getByText('dinner', { exact: true }).click();
+    await pickFood(page, 'egg');
+    await form.getByRole('button', { name: 'Another' }).click();
+    await expect(form.getByText('1 added')).toBeVisible();
+    await expect(form.getByLabel('day')).toHaveCount(0);
+    await expect(form.getByRole('combobox', { name: 'food' })).toBeFocused();
+    await pickFood(page, 'rice');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form).toBeHidden();
+    await expect(page.locator('tr.adding')).toHaveText([/rice/, /egg/]);
+
+    release();
+    await expect(rows(page)).toHaveText([/2026-12-22.*dinner.*rice/, /2026-12-22.*dinner.*egg/, /2026-12-21/, /2026-12-20/]);
+    expect(repository.tableChanges).toHaveLength(2);
+});
+
+test('adds a row that is then named in another table, and says so once the dialog is gone', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        ...NOTES,
+        'log/food.md': FOOD.replace('---\n\n# Foods', '    row_actions:\n        Eat: { into: meals.csv, set: { food: =name, slot: lunch }, edit: [food, amount] }\n---\n\n# Foods'),
+        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { set: { day: =day, slot: =slot }, edit: [food, amount] }\n---\n\n# Meals'),
+    });
+    await page.goto('/note/log/food.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = page.getByRole('dialog');
+    await expect(form.getByLabel('name')).toBeFocused();
+    await form.getByLabel('name').fill('tofu');
+    await form.getByLabel('kcal').fill('70');
+    await form.getByRole('button', { name: 'Eat' }).click();
+    await expect(form.getByText('Add to Meals')).toBeVisible();
+    await expect(form.getByRole('combobox', { name: 'food' })).toHaveValue('tofu');
+    // On from there with the actions of the table it is now of.
+    await form.getByLabel('amount').fill('2');
+    await form.getByRole('button', { name: 'Another' }).click();
+    await expect(form.getByText('2 added')).toBeVisible();
+    await expect.poll(() => repository.tableChanges.map(({ path }) => path)).toEqual(['log/food.csv', 'log/meals.csv']);
+    expect(lastAdded(repository)).toEqual({ day: '', slot: 'lunch', food: 'tofu', amount: '2' });
+
+    const told = page.locator('.v-snackbar', { hasText: 'Added to Meals' });
+    await expect(told).toHaveCount(0);
+    await form.getByRole('button', { name: 'Close' }).click();
+    await expect(told).toBeVisible();
+});
+
+test('writes nothing where the table an action goes on to cannot be read', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        ...NOTES,
+        'log/food.md': FOOD.replace('---\n\n# Foods', '    row_actions:\n        Eat: { into: meals.csv, set: { food: =name } }\n---\n\n# Foods'),
+    });
+    await page.route(`${API_URL}v2/tables/log/meals.csv`, (route) => route.abort());
+    await page.goto('/note/log/food.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = page.getByRole('dialog');
+    await expect(form.getByLabel('name')).toBeFocused();
+    await form.getByLabel('name').fill('tofu');
+    await form.getByRole('button', { name: 'Eat' }).click();
+    await expect(form.getByText('log/meals.csv could not be read')).toBeVisible();
+    await expect(form.getByLabel('name')).toHaveValue('tofu');
+    expect(repository.tableChanges).toEqual([]);
+});
+
+test('adds a row to another table from one that is to be named there, and says so', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        ...NOTES,
+        'log/food.md': FOOD.replace('---\n\n# Foods', '    row_actions:\n        Eat: { into: meals.csv, set: { food: =name, slot: lunch }, edit: [amount] }\n---\n\n# Foods'),
+    });
+    await page.goto('/note/log/food.md');
+    await rows(page).filter({ hasText: 'rice' }).getByRole('button', { name: 'Eat' }).click();
+    const added = dialog(page, 'Add to Meals');
+    await added.getByLabel('amount').fill('3');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(() => lastAdded(repository)).toEqual({ day: '', slot: 'lunch', food: 'rice', amount: '3' });
+    const told = page.locator('.v-snackbar', { hasText: 'Added to Meals' });
+    await expect(told).toBeVisible();
+    // Not once more after a dialog that added nothing.
+    await rows(page).filter({ hasText: 'egg' }).getByRole('button', { name: 'Eat' }).click();
+    await added.getByRole('button', { name: 'Cancel' }).click();
+    await expect(added).toBeHidden();
+    await expect(told).toBeHidden();
+
+    await rows(page).filter({ hasText: 'egg' }).getByRole('button', { name: 'Eat' }).click();
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await told.getByRole('button', { name: 'Open' }).click();
+    await expect(page).toHaveURL('/note/log/meals.md');
+});
+
+test('shows a field an action passes over where what it holds is not taken', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'a.md': '---\ntable:\n    fields:\n        n: { type: number, required: true }\n        m: number\n    actions:\n        Go: { edit: [m] }\n---\n\n# A\n',
+        'a.csv': 'n,m\n1,2\n',
+    });
+    await page.goto('/note/a.md');
+    await page.getByRole('button', { name: 'Go', exact: true }).click();
+    const added = dialog(page, 'Add to A');
+    await added.getByLabel('m', { exact: true }).fill('5');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(added.getByText('Required')).toBeVisible();
+    await added.getByLabel('n *').fill('7');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect.poll(() => lastAdded(repository)).toEqual({ n: '7', m: '5' });
+});
+
+test('stays with a row where something was typed to pick by and not picked, though it reads as it did', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { set: { day: =day, food: =food }, edit: [amount] }\n---\n\n# Meals'),
+    });
+    await page.goto('/note/log/meals.md');
+    await rows(page).filter({ hasText: 'egg' }).click();
+    const form = page.getByRole('dialog').filter({ hasText: 'Change a row of Meals' });
+    await page.getByRole('combobox', { name: 'food' }).fill('ri');
+    await form.getByRole('button', { name: 'Another' }).click();
+    await expect(form.getByText('“ri” was typed here')).toBeVisible();
+    // Picked, it is saved, and the next begun from it.
+    await pickFood(page, 'rice');
+    await form.getByRole('group', { name: 'Save, then' }).getByRole('button', { name: 'Another' }).click();
+    const next = page.getByRole('dialog').filter({ hasText: 'Add to Meals' });
+    await next.getByRole('button', { name: 'Show all fields' }).click();
+    await expect(next.getByRole('combobox', { name: 'food' })).toHaveValue('rice');
+});
+
+for (const { note, what } of [
+    { note: SETS.replace('    row_actions:\n', '    row_actions:\n        Heavier: { set: { weight: =weight + 100 } }\n'), what: 'as it is by then' },
+    { note: SETS.replace(/ {8}Next set: .*\n/, ''), what: 'no longer there, the row saved and closed' },
+]) {
+    test(`goes on with an action ${what}, its note changed elsewhere meanwhile`, async ({ context, page }) => {
+        const repository = await mockBackend(context, TRAINING);
+        await page.goto('/note/sets.md');
+        await rows(page).filter({ hasText: '42.5 kg' }).click();
+        const form = page.getByRole('dialog');
+        await form.getByLabel('weight').fill('50');
+        await page.evaluate(([url, content]) => fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Changed elsewhere' } }),
+        }), [`${API_URL}notes/sets.md`, note]);
+        await form.getByRole('button', { name: 'Next set' }).click();
+        if (note.includes('Next set')) {
+            await form.getByRole('button', { name: 'Show all fields' }).click();
+            await expect(form.getByLabel('set')).toHaveValue('2');
+        }
+        else {
+            await expect(form).toBeHidden();
+            await expect(page.getByText('The row of Sets was saved, but there is no action Next set any more')).toBeVisible();
+        }
+        expect(repository.tableChanges.map(({ changes }) => changes)).toEqual([[{ kind: 'update', row: 3, values: { weight: '50' } }]]);
+    });
+}
+
+test('leaves a dialog opened while the table of an action was being read', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        'log/food.md': FOOD.replace('---\n\n# Foods', '    row_actions:\n        Eat: { into: meals.csv, set: { food: =name }, edit: [amount] }\n---\n\n# Foods'),
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/tables/log/meals.csv`, async (route) => {
+        await held;
+        await route.fallback();
+    });
+    await page.goto('/note/log/food.md');
+    await rows(page).filter({ hasText: 'rice' }).getByRole('button', { name: 'Eat' }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = page.getByRole('dialog');
+    await expect(form.getByLabel('name')).toBeFocused();
+    await form.getByLabel('name').fill('tofu');
+    const answered = page.waitForResponse(`${API_URL}v2/tables/log/meals.csv`);
+    release();
+    await (await answered).finished();
+    await form.getByLabel('kcal').fill('70');
+    await expect(form.getByLabel('name')).toHaveValue('tofu');
+});
+
+test('takes an action of the row its menu was opened on, though the rows are read anew', async ({ context, page }) => {
+    await mockBackend(context, TRAINING);
+    await page.goto('/note/sets.md');
+    await rows(page).filter({ hasText: '42.5 kg' }).getByRole('button', { name: 'Actions of the row' }).click();
+    const item = page.locator('.v-menu .v-list-item', { hasText: 'Next set' });
+    await expect(item).toBeVisible();
+    // The first row is deleted on another device, which the page is told of as it is come back to.
+    await page.evaluate(([url, content]) => fetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ Save: { content, message: 'Deleted elsewhere' } }),
+    }), [`${API_URL}notes/sets.csv`, TRAINING['sets.csv'].replace(/^2026-12-20.*\n/m, '')]);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(rows(page)).toHaveCount(3);
+    await item.click();
+    const added = dialog(page, 'Add to Sets');
+    await added.getByRole('button', { name: 'Show all fields' }).click();
+    await expect(added.getByLabel('weight')).toHaveValue('42.5');
+    await expect(added.getByLabel('set')).toHaveValue('2');
+});
+
+test('lists a row added past midnight in a view of the last days, on a page left open', async ({ context, page }) => {
+    await page.clock.setFixedTime('2026-12-22T12:00:00+09:00');
+    await mockBackend(context, TRAINING);
+    await page.goto('/note/sets.md');
+    await view(page, 'Lately').click();
+    await expect(rows(page)).toHaveText([/2026-12-22/, /2026-12-21/, /2026-12-21/]);
+    await page.clock.setFixedTime('2026-12-23T12:00:00+09:00');
+    await page.getByRole('button', { name: 'Press', exact: true }).click();
+    const added = dialog(page, 'Add to Sets');
+    await expect(added.getByLabel('weight')).toBeFocused();
+    await added.getByLabel('weight').fill('45');
+    await added.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page)).toHaveText([/2026-12-23/, /2026-12-22/]);
+});
+
+test('goes on to a field of several values that is typed in, as to any other', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'log.md': '---\ntable:\n    fields:\n        tags: choices\n        n: number\n    row_actions:\n        Another: { set: { n: =n } }\n---\n\n# Log\n',
+        'log.csv': 'tags,n\na,1\n',
+    });
+    await page.goto('/note/log.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = page.getByRole('dialog');
+    for (const [added, tag] of ['b', 'c'].entries()) {
+        if (added > 0) {
+            await expect(form.getByText(`${added} added`)).toBeVisible();
+        }
+        await expect(form.getByRole('combobox', { name: 'tags' })).toBeFocused();
+        await page.keyboard.type(tag);
+        await form.getByRole('button', { name: 'Another' }).click();
+    }
+    await expect.poll(() => repository.tableChanges.map(({ changes: [change] }) => (change as { values: Record<string, string> }).values)).toEqual([{ tags: 'b', n: '' }, { tags: 'c', n: '' }]);
+});
+
+for (const [type, name] of [['choices', 'of several values'], ['{ type: relation, to: food.csv }', 'to pick by']]) {
+    test(`begins in a field ${name} that an action filled in, whatever had the focus before`, async ({ context, page }) => {
+        await mockBackend(context, {
+            'food.md': FOOD,
+            'food.csv': 'name,kcal\negg,142\n',
+            'log.md': `---\ntable:\n    fields:\n        what: ${type}\n        n: number\n    actions:\n        Usual: { set: { what: egg, n: 1 } }\n    row_actions:\n        Again: { set: { what: =what, n: =n } }\n---\n\n# Log\n`,
+            'log.csv': 'what,n\negg,1\n',
+        });
+        await page.goto('/note/log.md');
+        const form = page.getByRole('dialog');
+        const what = form.getByRole('combobox', { name: 'what' });
+        const cancel = async () => {
+            await form.getByRole('button', { name: 'Cancel' }).click();
+            await expect(form).toBeHidden();
+        };
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
+        await expect(what).toBeFocused();
+        await cancel();
+        await rows(page).first().click();
+        await form.getByRole('button', { name: 'Again' }).click();
+        await expect(form.getByText('Add to Log')).toBeVisible();
+        await expect(what).toBeFocused();
+        await cancel();
+        await page.getByRole('button', { name: 'Usual' }).click();
+        await expect(what).toBeFocused();
+    });
+}
+
+const PRESSED_TWICE = {
+    'log.md': '---\ntable:\n    fields:\n        a: text\n        b: text\n        n: number\n    row_actions:\n        Again: { set: { a: =a, n: =n } }\n        Count: { set: { a: =a, n: =n }, edit: [n] }\n---\n\n# Log\n',
+    'log.csv': 'a,b,n\nx,y,1\n',
+};
+
+for (const hasTouch of [false, true]) {
+    test.describe(hasTouch ? 'by touch' : 'with a mouse', () => {
+        test.use({ hasTouch });
+
+        test('adds nothing by the second press of a double one on an action', async ({ context, page }) => {
+            const repository = await mockBackend(context, PRESSED_TWICE);
+            await page.goto('/note/log.md');
+            const form = page.getByRole('dialog');
+            // Both at one place, whatever is there by the second.
+            const pressTwice = async (name: string) => {
+                const { x, y, width, height } = (await form.getByRole('button', { name, exact: true }).boundingBox())!;
+                const [left, top] = [x + width / 2, y + height / 2];
+                if (hasTouch) {
+                    await page.touchscreen.tap(left, top);
+                    await page.waitForTimeout(100);
+                    await page.touchscreen.tap(left, top);
+                }
+                else {
+                    await page.mouse.dblclick(left, top, { delay: 50 });
+                }
+            };
+            // A dialog moves as it opens.
+            const settled = () => page.waitForTimeout(400);
+            await rows(page).first().click();
+            await expect(form.getByText('From this row')).toBeVisible();
+            await settled();
+            await pressTwice('Again');
+            await expect(form.getByLabel('b', { exact: true })).toBeFocused();
+            await settled();
+            expect(repository.tableChanges).toEqual([]);
+            await pressTwice('Again');
+            await expect(form.getByText('1 added')).toBeVisible();
+            await settled();
+            expect(repository.tableChanges).toHaveLength(1);
+            // The dialog is less high for a single field, and something else is there.
+            await pressTwice('Count');
+            await expect(form.getByText('2 added')).toBeVisible();
+            await expect(form.getByLabel('n', { exact: true })).toBeFocused();
+            await settled();
+            await expect(form.getByLabel('n', { exact: true })).toBeFocused();
+            expect(repository.tableChanges).toHaveLength(2);
+        });
+
+        test('goes on at each press of an action made after another', async ({ context, page }) => {
+            const repository = await mockBackend(context, PRESSED_TWICE);
+            await page.goto('/note/log.md');
+            await rows(page).first().click();
+            const form = page.getByRole('dialog');
+            const action = form.getByRole('button', { name: 'Again' });
+            await expect(form.getByText('From this row')).toBeVisible();
+            for (let times = 0; times < 4; times += 1) {
+                await (hasTouch ? action.tap() : action.click());
+                await page.waitForTimeout(600);
+            }
+            await action.press('Enter');
+            await expect(form.getByText('4 added')).toBeVisible();
+            // The first field takes the focus twice, some 50 ms apart, and would have the next key.
+            await page.waitForTimeout(600);
+            await action.press(' ');
+            await expect(form.getByText('5 added')).toBeVisible();
+            await expect.poll(() => repository.tableChanges.length).toBe(5);
+        });
+    });
+}
+
+test('takes nothing in the fields while an action waits for moried, and keeps the focus where it is refused', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'food.md': FOOD,
+        'food.csv': 'name,kcal\negg,142\n',
+        'log.md': '---\ntable:\n    fields:\n        note: text\n        kind: [cut, fill]\n        food: { type: relation, to: food.csv }\n        done: checkbox\n        set: integer\n    row_actions:\n        Next: { set: { note: =note, kind: =kind, food: =food, done: =done, set: =set + 1 } }\n---\n\n# Log\n',
+        'log.csv': 'note,kind,food,done,set\nx,cut,egg,true,1\n',
+    });
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+        answer = resolve;
+    });
+    await page.route(`${API_URL}v2/table-changes`, async (route) => {
+        await held;
+        await route.fulfill({ status: 409, body: 'No room' });
+    }, { times: 1 });
+    await page.goto('/note/log.md');
+    await rows(page).first().click();
+    const form = page.getByRole('dialog');
+    const note = form.getByLabel('note');
+    const food = form.getByRole('combobox', { name: 'food' });
+    const next = form.getByRole('button', { name: 'Next' });
+    await note.fill('y');
+    await next.click();
+    await expect(next).toBeDisabled();
+
+    await food.click();
+    await expect(food).toBeFocused();
+    await page.keyboard.type('rice');
+    await expect(form.locator('.v-field__clearable')).toHaveCount(0);
+    await form.locator('.v-chip', { hasText: 'fill' }).click();
+    await form.getByLabel('done').click();
+    await note.click();
+    await page.keyboard.type('lost');
+    await expect(note).toHaveValue('y');
+    await expect(food).toHaveValue('egg');
+    await expect(form.getByLabel('done')).toBeChecked();
+
+    answer();
+    await expect(form.getByText('No room')).toBeVisible();
+    await expect(note).toBeFocused();
+    await page.keyboard.press('End');
+    await page.keyboard.type('es');
+    await next.click();
+    await expect(form.getByText('Add to Log')).toBeVisible();
+    await expect(form.getByLabel('set')).toHaveValue('2');
+    expect(repository.tableChanges).toMatchObject([{ changes: [{ kind: 'update', values: { note: 'yes' } }] }]);
+    expect(Object.keys((repository.tableChanges[0].changes[0] as { values: object }).values)).toEqual(['note']);
+});

@@ -1,0 +1,110 @@
+{
+    "comment": "Views as a note declares them, as moried gives them to the web app, and what each shows of the rows, in the file's order. Both the Rust and the TypeScript that work a view out are held to it.",
+    "today": "2026-12-26",
+    "table": {
+        "fields": {
+            "day": "date",
+            "at": "datetime",
+            "slot": ["am", "pm"],
+            "tags": "choices",
+            "amount": "number",
+            "done": "checkbox",
+            "double": "=amount * 2"
+        },
+        "views": {
+            "by day": { "group": "day", "sum": ["amount", "double"], "sort": { "by": "day", "descending": true } },
+            "by clock": { "group": "at" },
+            "lately": { "where": { "day": "last 2d" }, "sum": "amount" },
+            "a week": { "where": { "at": "last 1w", "slot": ["am", "pm"] } },
+            "tagged": { "where": { "tags": "b" }, "columns": ["day", "tags"] },
+            "no slot": { "where": { "slot": null } },
+            "not done": { "where": { "done": false } },
+            "by done": { "group": "done", "sort": "done" }
+        }
+    },
+    "columns": [
+        { "name": "day", "type": "date" },
+        { "name": "at", "type": "datetime" },
+        { "name": "slot", "type": "choice" },
+        { "name": "tags", "type": "choices" },
+        { "name": "amount", "type": "number" },
+        { "name": "done", "type": "checkbox" },
+        { "name": "double", "type": "number", "formula": "=amount * 2" }
+    ],
+    "rows": [
+        ["2026-12-25", "2026-12-25 23:30:00+09:00", "am", "a;b", "0.1", "true", "0.2"],
+        ["2026-12-26", "2026-12-26 08:00:00+09:00", "pm", "ab", "0.2", "false", "0.4"],
+        ["2026-12-25", "2026-12-25 07:00:00-08:00", "", "b", "0.2", "", "0.4"],
+        ["", "", "am", "", "three", "true", ""],
+        ["2026-12-27", "2026-12-19 08:00:00+09:00", "am", "", "66.66666666666667", "true", ""],
+        ["2026-12-24", "2026-12-20 08:00:00+09:00", "am", "", "-1.5", "true", "-3"],
+        ["2026-12-01", "2026-12-01 08:00:00+09:00", "am", "", "416627456.25", "true", "833254912.5"]
+    ],
+    "views": [
+        {
+            "given": { "name": "by day", "group": "day", "sum": ["amount", "double"], "sort": { "by": "day", "descending": true }, "where": [], "columns": [] },
+            "rows": [0, 1, 2, 3, 4, 5, 6],
+            "sums": { "amount": "416627455.2", "double": "833254910.5" },
+            "groups": [
+                { "value": "2026-12-25", "count": 2, "sums": { "amount": "0.3", "double": "0.6" } },
+                { "value": "2026-12-26", "count": 1, "sums": { "amount": "0.2", "double": "0.4" } },
+                { "value": "", "count": 1, "sums": { "amount": "0", "double": "0" } },
+                { "value": "2026-12-27", "count": 1, "sums": { "amount": "0", "double": "0" } },
+                { "value": "2026-12-24", "count": 1, "sums": { "amount": "-1.5", "double": "-3" } },
+                { "value": "2026-12-01", "count": 1, "sums": { "amount": "416627456.2", "double": "833254912.5" } }
+            ]
+        },
+        {
+            "given": { "name": "by clock", "group": "at", "sum": [], "where": [], "columns": [] },
+            "rows": [0, 1, 2, 3, 4, 5, 6],
+            "sums": {},
+            "groups": [
+                { "value": "2026-12-25", "count": 2 },
+                { "value": "2026-12-26", "count": 1 },
+                { "value": "", "count": 1 },
+                { "value": "2026-12-19", "count": 1 },
+                { "value": "2026-12-20", "count": 1 },
+                { "value": "2026-12-01", "count": 1 }
+            ]
+        },
+        {
+            "given": { "name": "lately", "sum": ["amount"], "where": [{ "column": "day", "last_days": 2 }], "columns": [] },
+            "rows": [0, 1, 2],
+            "sums": { "amount": "0.5" },
+            "groups": []
+        },
+        {
+            "given": { "name": "a week", "sum": [], "where": [{ "column": "at", "last_days": 7 }, { "column": "slot", "any": ["am", "pm"] }], "columns": [] },
+            "rows": [0, 1, 5],
+            "sums": {},
+            "groups": []
+        },
+        {
+            "given": { "name": "tagged", "sum": [], "where": [{ "column": "tags", "any": ["b"] }], "columns": ["day", "tags"] },
+            "rows": [0, 2],
+            "sums": {},
+            "groups": []
+        },
+        {
+            "given": { "name": "no slot", "sum": [], "where": [{ "column": "slot", "any": [""] }], "columns": [] },
+            "rows": [2],
+            "sums": {},
+            "groups": []
+        },
+        {
+            "given": { "name": "not done", "sum": [], "where": [{ "column": "done", "any": ["false"] }], "columns": [] },
+            "rows": [1, 2],
+            "sums": {},
+            "groups": []
+        },
+        {
+            "given": { "name": "by done", "group": "done", "sum": [], "sort": { "by": "done", "descending": false }, "where": [], "columns": [] },
+            "rows": [0, 1, 2, 3, 4, 5, 6],
+            "sums": {},
+            "groups": [
+                { "value": "true", "count": 5 },
+                { "value": "false", "count": 2 }
+            ]
+        }
+    ]
+}

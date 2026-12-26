@@ -549,10 +549,309 @@ fn a_table_whose_note_does_not_read_is_neither_changed_nor_left_behind() {
 fn schemas_read_as_the_fixture_says() {
     let cases = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/tables/schemas.yaml")).unwrap();
     let cases: Value = serde_yaml::from_str(&cases).unwrap();
-    for (key, reads) in [("read", true), ("refused", false)] {
+    for (key, reads) in [("read", true), ("refused", false), ("refused_by_moried", false)] {
         for case in cases[key].as_sequence().unwrap() {
             let schema = schema_of("dir/note.md", Some(case)).unwrap();
             assert_eq!(schema.problems.is_empty(), reads, "{}: {:?}", serde_yaml::to_string(case).unwrap(), schema.problems);
         }
     }
+}
+
+const EXERCISE_NOTE: &str = "---\ntable:\n    key: name\n    fields:\n        name: text\n        muscle: [chest, back]\n        best: =max(\"sets.csv\", weight)\n        total: { formula: '=sum(\"sets.csv\", volume)', unit: kg, decimals: 1 }\n        sets: =count(\"sets.csv\")\n        last: =max(\"sets.csv\", day)\n    row_actions:\n        Do it: { into: sets.csv, set: { day: =today, exercise: =name, set: 1, weight: =best }, edit: [weight, reps] }\n---\n# Exercises\n";
+const EXERCISES: &str = "name,muscle\nfly,chest\nrow,back\npress,chest\n";
+const SETS_NOTE: &str = "---\ntable:\n    fields:\n        day: date\n        exercise: { type: relation, to: exercise.csv }\n        set: integer\n        weight: number\n        reps: integer\n        one side: checkbox\n        memo: note\n        volume: =weight * reps * (1 + `one side`)\n        muscle: =exercise.muscle\n    views:\n        daily: { group: day, sum: volume }\n    actions:\n        Begin: { set: { day: =today, set: 1 }, edit: [exercise] }\n    row_actions:\n        Next set: { set: { day: =day, exercise: =exercise, set: =set + 1, weight: =weight, reps: =reps }, edit: [weight, reps] }\n        Next exercise: { set: { day: =day, set: 1 } }\n---\n# Sets\n";
+const SETS: &str = "day,exercise,set,weight,reps,one side,memo\n2026-12-20,fly,1,45,10,,/note.md\n2026-12-20,fly,2,47.5,8,false,\n2026-12-21,row,1,20,12,true,\n2026-12-22,fly,1,,5,,\n";
+
+fn training() -> RepoFixture {
+    let fixture = fixture();
+    for (path, text) in [("gym/exercise.md", EXERCISE_NOTE), ("gym/exercise.csv", EXERCISES), ("gym/sets.md", SETS_NOTE), ("gym/sets.csv", SETS)] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    fixture
+}
+
+fn column_of(view: &View, name: &str) -> Vec<String> {
+    let at = view.columns.iter().position(|column| column.name == name).unwrap_or_else(|| panic!("no column {name}"));
+    view.rows.iter().map(|row| row[at].clone()).collect()
+}
+
+#[test]
+fn a_formula_is_worked_out_of_the_row_those_it_names_and_those_that_name_it() {
+    let fixture = training();
+    let sets = read(&fixture.repo, "gym/sets.md").unwrap().unwrap();
+    assert_eq!(messages(&sets), Vec::<String>::new());
+    // Nothing recorded comes to nothing, rather than to 0.
+    assert_eq!(column_of(&sets, "volume"), ["450", "380", "480", ""]);
+    assert_eq!(column_of(&sets, "muscle"), ["chest", "chest", "back", "chest"]);
+    assert_eq!(sets.columns.iter().find(|column| column.name == "muscle").unwrap().kind, Kind::Choice);
+
+    let exercises = read(&fixture.repo, "gym/exercise.csv").unwrap().unwrap();
+    assert_eq!(messages(&exercises), Vec::<String>::new());
+    assert_eq!(column_of(&exercises, "best"), ["47.5", "20", ""]);
+    assert_eq!(column_of(&exercises, "total"), ["830", "480", "0"]);
+    assert_eq!(column_of(&exercises, "sets"), ["3", "1", "0"]);
+    assert_eq!(column_of(&exercises, "last"), ["2026-12-22", "2026-12-21", ""]);
+    let last = exercises.columns.iter().find(|column| column.name == "last").unwrap();
+    assert_eq!((last.kind, last.formula.as_deref()), (Kind::Date, Some("=max(\"sets.csv\", day)")));
+}
+
+#[test]
+fn a_formula_that_cannot_be_worked_out_says_why_and_costs_nothing_else() {
+    let fixture = training();
+    let with = |fields: &str| {
+        let note = format!("---\ntable:\n    key: name\n    fields:\n        name: text\n        kcal: number\n        food: {{ type: relation, to: log/food.csv }}\n        {fields}\n---\n");
+        crate::models::commit_save(&fixture.repo, "t.md", note.as_bytes(), "Add").unwrap();
+        crate::models::commit_save(&fixture.repo, "t.csv", b"name,kcal,food\na,0,egg\n", "Add").unwrap_or(fixture.repo.head().unwrap().target().unwrap());
+        let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+        assert_eq!(view.rows[0][..2], ["a", "0"]);
+        (messages(&view), view.rows[0][3..].to_vec())
+    };
+    assert_eq!(with("x: =name * 2"), (vec!["x is not worked out: name holds no number.".to_owned()], vec![String::new()]));
+    assert_eq!(with("x: =kcal.name"), (vec!["x is not worked out: kcal of t.csv is no relation, so nothing follows it.".to_owned()], vec![String::new()]));
+    assert_eq!(with("x: =food.fat"), (vec!["x is not worked out: log/food.csv has no column fat.".to_owned()], vec![String::new()]));
+    assert_eq!(with("x: =count(\"log/food.csv\")"), (vec!["x is not worked out: no relation of log/food.csv names a row of t.csv.".to_owned()], vec![String::new()]));
+    let (messages, _) = with("x: =y + 1\n        y: =x + 1");
+    assert_eq!(messages, ["x is not worked out: x of t.csv is worked out from itself.", "y is not worked out: x of t.csv is worked out from itself."]);
+    // Neither is an error of the schema: the row is.
+    assert_eq!(with("x: =1 / kcal"), (vec![], vec![String::new()]));
+    assert_eq!(with("x: =food.kcal + 1"), (vec![], vec!["143".to_owned()]));
+}
+
+#[test]
+fn a_formula_is_worked_out_at_once_however_deep_it_names_rows_of_rows() {
+    let fixture = fixture();
+    let formula = (0..25).fold("n".to_owned(), |of, _| format!("max(\"t.csv\", {of})"));
+    let note = format!("---\ntable:\n    key: name\n    fields:\n        name: text\n        up: {{ type: relation, to: t.csv }}\n        n: number\n        x: ={formula}\n---\n");
+    for (path, text) in [("t.md", note.as_str()), ("t.csv", "name,up,n\na,a,3\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+    assert_eq!(messages(&view), Vec::<String>::new());
+    assert_eq!(column_of(&view, "x"), ["3"]);
+}
+
+#[test]
+fn a_chain_of_formulas_longer_than_the_stack_holds_is_said_to_be() {
+    let fixture = fixture();
+    // The last first, so that the first one asked for is worked out by way of all the others.
+    let chain: String = (1..=600).rev().map(|at| format!("        c{at}: =c{} + 1\n", at - 1)).collect();
+    let note = format!("---\ntable:\n    fields:\n{chain}        c0: number\n---\n");
+    for (path, text) in [("t.md", note.as_str()), ("t.csv", "c0\n1\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+    assert_eq!(messages(&view)[0], "c600 is not worked out: it is over 200 steps deep, with the formulas it names.");
+    assert_eq!(column_of(&view, "c50"), ["51"]);
+}
+
+#[test]
+fn a_column_worked_out_is_written_nowhere() {
+    let fixture = training();
+    let refusal = refused(&fixture, "gym/sets.csv", &version(&fixture, "gym/sets.csv"), &[update(0, &[("volume", "1")])]);
+    assert_eq!(refusal, "volume is worked out by its formula, so nothing is written there.");
+    make(&fixture, "gym/sets.csv", &[add(&[("exercise", "fly"), ("reps", "3")])]);
+    assert!(text(&fixture, "gym/sets.csv").starts_with("day,exercise,set,weight,reps,one side,memo\n"));
+    // One made by its first row is made without it, and a file holding one is told of.
+    crate::models::commit_save(&fixture.repo, "fresh.md", b"---\ntable:\n    fields:\n        a: number\n        b: =a * 2\n---\n", "Add").unwrap();
+    make(&fixture, "fresh.md", &[add(&[("a", "2")])]);
+    assert_eq!(text(&fixture, "fresh.csv"), "a\n2\n");
+    crate::models::commit_save(&fixture.repo, "fresh.csv", b"a,b\n2,9\n", "Add").unwrap();
+    let view = read(&fixture.repo, "fresh.md").unwrap().unwrap();
+    assert_eq!(view.rows, [["2", "4"]]);
+    assert_eq!(messages(&view), ["The file has a column b, which the schema works out: what it holds there is not read."]);
+}
+
+#[test]
+fn an_action_adds_the_row_it_begins() {
+    let fixture = training();
+    let act = |path: &str, action: &str, row: Option<usize>, given: &[(&str, &str)]| {
+        super::act(&fixture.repo, path, Versions { own: &version(&fixture, path), into: Some(&version(&fixture, "gym/sets.md")) }, action, row, &values(given), None)
+    };
+    act("gym/sets.md", "Next set", Some(0), &[("reps", "9")]).unwrap().unwrap();
+    // Nothing of the note about the row, which it does not set.
+    assert!(text(&fixture, "gym/sets.csv").ends_with("\n2026-12-20,fly,2,45,9,,\n"));
+    act("gym/sets.md", "Next exercise", Some(1), &[("exercise", "row")]).unwrap().unwrap();
+    assert!(text(&fixture, "gym/sets.csv").ends_with("\n2026-12-20,row,1,,,,\n"));
+
+    let today = at_present("=today");
+    let changed = act("gym/exercise.md", "Do it", Some(2), &[("weight", "60")]).unwrap().unwrap();
+    assert_eq!(changed.csv, "gym/sets.csv");
+    assert!(text(&fixture, "gym/sets.csv").ends_with(&format!("\n{today},press,1,60,,,\n")));
+    act("gym/sets.md", "Begin", None, &[("exercise", "fly")]).unwrap().unwrap();
+    assert!(text(&fixture, "gym/sets.csv").ends_with(&format!("\n{today},fly,1,,,,\n")));
+
+    let why = |result: Result<Option<Changed>>| result.unwrap_err().to_string();
+    assert_eq!(why(act("gym/sets.md", "Next set", None, &[])), "gym/sets.md has no action Next set. The ones taken with no row: Begin.");
+    assert_eq!(why(act("gym/sets.md", "Next set", Some(99), &[])), "There is no row 99.");
+    let stale = super::act(&fixture.repo, "gym/sets.md", Versions { own: "0", into: None }, "Begin", None, &values(&[]), None);
+    assert!(why(stale).starts_with("The table is no longer at 0"));
+
+    // A version names the table however it is spelt, as it does for the rows a tool adds itself.
+    let spellings: [fn(String) -> String; 3] = [|id| format!("W/\"{id}\""), |id| id.to_uppercase(), |id| format!(" \"{id}\" ")];
+    for spelt in spellings {
+        let named = spelt(version(&fixture, "gym/sets.md"));
+        assert!(super::act(&fixture.repo, "gym/sets.md", Versions { own: &named, into: None }, "Begin", None, &values(&[]), None).is_ok(), "{named}");
+    }
+    let blank = super::act(&fixture.repo, "gym/sets.md", Versions { own: " ", into: None }, "Begin", None, &values(&[]), None);
+    assert!(why(blank).starts_with("The table is no longer at"));
+}
+
+#[test]
+fn a_number_named_alone_is_given_as_it_was_recorded() {
+    let fixture = fixture();
+    let note = |rest: &str| format!("---\ntable:\n    fields:\n        code: integer\n        place: number\n{rest}---\n");
+    for (path, text) in [
+        ("shelf.md", note("    row_actions:\n        Take: { into: taken.csv, set: { code: =code, place: =place } }\n")),
+        ("shelf.csv", "code,place\n4901234567894,139.7671248301\n".to_owned()),
+        ("taken.md", note("")),
+    ] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    act(&fixture.repo, "shelf.md", Versions { own: &version(&fixture, "shelf.md"), into: Some("absent") }, "Take", Some(0), &values(&[]), None).unwrap().unwrap();
+    assert_eq!(text(&fixture, "taken.csv"), "code,place\n4901234567894,139.7671248301\n");
+}
+
+/// The table that declares it stays as it was, so its version tells nothing of a row added already.
+#[test]
+fn an_action_into_another_table_made_again_adds_its_row_once() {
+    let fixture = training();
+    let own = version(&fixture, "gym/exercise.md");
+    let act = |into: Option<&str>| super::act(&fixture.repo, "gym/exercise.md", Versions { own: &own, into }, "Do it", Some(2), &values(&[]), None);
+    let rows = || text(&fixture, "gym/sets.csv").lines().count();
+    let before = rows();
+    let read = version(&fixture, "gym/sets.md");
+    let added = act(Some(&read)).unwrap().unwrap();
+    let again = act(Some(&read)).unwrap().unwrap();
+    assert_eq!((again.commit, again.version, rows()), (None, added.version.clone(), before + 1));
+    // Asked for of the table as the first left it, it is a second one.
+    assert!(act(Some(&added.version)).unwrap().unwrap().commit.is_some());
+    assert_eq!(rows(), before + 2);
+    let unnamed = act(None).unwrap_err().to_string();
+    assert_eq!(unnamed, "Do it adds a row to gym/sets.csv, so name that table's version too, as into_version. read_table gives it.");
+    assert_eq!(rows(), before + 2);
+}
+
+#[test]
+fn an_action_begins_a_row_from_the_defaults_but_for_what_it_sets() {
+    let fixture = fixture();
+    let note = "---\ntable:\n    fields:\n        day: { type: date, default: =today }\n        food: text\n        amount: { type: number, default: 1 }\n        as noted: =amount\n    \
+        actions:\n        Plain:\n    row_actions:\n        Plain: {}\n        Shown: { edit: [food] }\n        Same day: { set: { day: =day } }\n        \
+        Again: { set: { food: =food, amount: =amount } }\n        Twice: { set: { food: =food, amount: =amount * 2 } }\n        Noted: { set: { food: '=`as noted`' } }\n---\n";
+    for (path, text) in [("t.md", note), ("t.csv", "day,food,amount\n2026-12-20,egg,3.50\n2026-12-21,rice,\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let today = at_present("=today");
+    for (action, row, begun) in [
+        ("Plain", None, format!("{today},,1")),
+        ("Plain", Some(0), format!("{today},,1")),
+        ("Shown", Some(0), format!("{today},,1")),
+        ("Same day", Some(0), "2026-12-20,,1".to_owned()),
+        ("Again", Some(0), format!("{today},egg,3.50")),
+        // A cell with nothing in it is what the row holds too, rather than the default.
+        ("Again", Some(1), format!("{today},rice,")),
+        ("Twice", Some(0), format!("{today},egg,7")),
+        ("Noted", Some(0), format!("{today},3.5,1")),
+    ] {
+        super::act(&fixture.repo, "t.md", Versions { own: &version(&fixture, "t.md"), into: None }, action, row, &values(&[]), None).unwrap().unwrap();
+        assert_eq!(text(&fixture, "t.csv").lines().last().unwrap(), begun, "{action} of {row:?}");
+    }
+}
+
+#[test]
+fn an_action_into_a_table_that_cannot_take_it_is_left_out() {
+    let fixture = training();
+    for (action, why) in [
+        ("{ into: none.csv }", ""),
+        ("{ into: none.csv, set: { a: 1 } }", "The row action X is not read: there is no table at none.csv."),
+        ("{ into: gym/sets.csv, set: { a: 1 } }", "The row action X is not read: gym/sets.csv has no column a."),
+        ("{ into: gym/sets.csv, set: { set: one } }", "The row action X is not read: set does not take \"one\"."),
+        ("{ into: gym/sets.csv, edit: [volume] }", "The row action X is not read: gym/sets.csv has no column volume to write."),
+        ("{ set: { a: =b * 2 } }", "The row action X is not read: a: b holds no number."),
+    ] {
+        let note = format!("---\ntable:\n    fields: {{ a: number, b: text }}\n    row_actions:\n        X: {action}\n---\n");
+        crate::models::commit_save(&fixture.repo, "t.md", note.as_bytes(), "Add").unwrap();
+        let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+        let why = if why.is_empty() { "The row action X is not read: there is no table at none.csv." } else { why };
+        assert_eq!(messages(&view), [why], "{action}");
+        assert!(view.row_actions.is_empty());
+    }
+}
+
+#[test]
+fn a_table_moved_is_followed_by_the_formulas_and_actions_that_name_it() {
+    let fixture = training();
+    commit_rename_in_place(&fixture.repo, "gym/sets.md", "all sets.md", None, false).unwrap();
+    let note = text(&fixture, "gym/exercise.md");
+    assert_eq!(note[note.find("table:").unwrap()..], EXERCISE_NOTE.replace("\"sets.csv\"", "\"all sets.csv\"").replace("into: sets.csv", "into: \"all sets.csv\"")["---\n".len()..]);
+    let view = read(&fixture.repo, "gym/exercise.md").unwrap().unwrap();
+    assert_eq!(messages(&view), Vec::<String>::new());
+    assert_eq!(column_of(&view, "sets"), ["3", "1", "0"]);
+
+    // The one that names it moved: the link is then written from there.
+    commit_note_move(&fixture.repo, "gym/exercise.md", Destination::Into(""), None, false).unwrap();
+    let view = read(&fixture.repo, "exercise.md").unwrap().unwrap();
+    assert_eq!(messages(&view), Vec::<String>::new());
+    assert!(text(&fixture, "exercise.md").contains("=max(\"gym/all sets.csv\", weight)"));
+    assert_eq!(column_of(&view, "best"), ["47.5", "20", ""]);
+}
+
+#[test]
+fn a_formula_follows_a_table_to_a_name_with_a_quote_in_it() {
+    for (to, linked) in [("Bob's sets.md", "\"Bob's sets.csv\""), ("5\" sets.md", "'5\" sets.csv'")] {
+        let fixture = training();
+        let formulas = EXERCISE_NOTE.replace("=count(\"sets.csv\")", "=count('sets.csv')");
+        crate::models::commit_save(&fixture.repo, "gym/exercise.md", formulas.as_bytes(), "Change").unwrap();
+        commit_rename_in_place(&fixture.repo, "gym/sets.md", to, None, false).unwrap();
+        assert!(text(&fixture, "gym/exercise.md").contains(&format!("        sets: =count({linked})\n")));
+        let view = read(&fixture.repo, "gym/exercise.md").unwrap().unwrap();
+        assert_eq!(messages(&view), Vec::<String>::new());
+        assert_eq!(column_of(&view, "total"), ["830", "480", "0"]);
+    }
+}
+
+#[test]
+fn a_formula_that_cannot_be_edited_in_place_keeps_no_other_from_following() {
+    let fixture = training();
+    let note = "---\ntable:\n    key: name\n    fields:\n        name: text\n        best: >-\n            =max(\"sets.csv\",\n            weight)\n        \
+        sets: =count(\"sets.csv\")\n        last: { type: relation, to: sets.csv }\n---\n# Exercises\n";
+    crate::models::commit_save(&fixture.repo, "gym/exercise.md", note.as_bytes(), "Change").unwrap();
+    commit_rename_in_place(&fixture.repo, "gym/sets.md", "all.md", None, false).unwrap();
+    let followed = note.replace("count(\"sets.csv\")", "count(\"all.csv\")").replace("to: sets.csv", "to: all.csv");
+    assert!(text(&fixture, "gym/exercise.md").ends_with(&followed["---\n".len()..]));
+}
+
+#[test]
+fn a_view_by_a_formula_that_holds_no_day_is_said_not_to_be_read() {
+    let fixture = training();
+    let note = SETS_NOTE.replace("{ group: day, sum: volume }", "{ where: { volume: last 10d } }\n        lately: { where: { last: last 10d } }")
+        .replace("        volume: =", "        last: =exercise.last\n        volume: =");
+    crate::models::commit_save(&fixture.repo, "gym/sets.md", note.as_bytes(), "Change").unwrap();
+    let view = read(&fixture.repo, "gym/sets.md").unwrap().unwrap();
+    assert_eq!(messages(&view), ["The view daily is not read: volume holds no day to look back to."]);
+    assert_eq!(view.views.iter().map(|view| view.name.as_str()).collect::<Vec<_>>(), ["lately"]);
+}
+
+/// `frontend/src/tables.spec.ts` holds the web app to the same views.
+#[test]
+fn views_show_what_the_fixture_says() {
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/tables/views.json")).unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+    let metadata: Value = serde_yaml::to_value(serde_json::json!({ "table": fixture["table"] })).unwrap();
+    let mut schema = schema_of("note.md", Some(&metadata)).unwrap();
+    // JSON as it is read here is in no order.
+    let columns = fixture["columns"].as_array().unwrap();
+    schema.columns.sort_by_key(|column| columns.iter().position(|known| known["name"] == column.name.as_str()));
+    assert_eq!(schema.problems, Vec::<String>::new());
+    let rows: Vec<Vec<String>> = serde_json::from_value(fixture["rows"].clone()).unwrap();
+    let today = fixture["today"].as_str().unwrap().parse().unwrap();
+    for expected in fixture["views"].as_array().unwrap() {
+        let view = schema.views.iter().find(|view| view.name == expected["given"]["name"]).unwrap();
+        assert_eq!(serde_json::to_value(view).unwrap(), expected["given"]);
+        let shown = arrangement::matching(&schema.columns, &rows, &view.filters, today);
+        assert_eq!(serde_json::json!(shown), expected["rows"], "{}", view.name);
+        assert_eq!(serde_json::json!(arrangement::sums(&schema.columns, &rows, &shown, &view.sum)), expected["sums"], "{}", view.name);
+        let groups = view.group.as_ref().map_or(Vec::new(), |group| arrangement::grouped(&schema.columns, &rows, &shown, group, &view.sum));
+        assert_eq!(serde_json::json!(groups), expected["groups"], "{}", view.name);
+    }
+    assert_eq!(schema.views.len(), fixture["views"].as_array().unwrap().len());
 }

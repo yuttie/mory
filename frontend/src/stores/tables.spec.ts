@@ -27,7 +27,7 @@ import { useTablesStore } from '@/stores/tables';
 
 function table(version: string, rows: string[][]): Table {
     return {
-        note: 'a.md', csv: 'a.csv', title: null, version, key: null, rows, problems: [], problem_count: 0,
+        note: 'a.md', csv: 'a.csv', title: null, version, key: null, rows, problems: [], problem_count: 0, views: [], actions: [], row_actions: [],
         columns: [{ name: 'x', type: 'text', required: false, declared: true }],
     };
 }

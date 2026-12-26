@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { type ColumnType, type TableColumn, datetimeText, faultOf, isTableNote, newTableNote, placesOf, widthsOf } from '@/tables';
+import {
+    type ColumnType, type Table, type TableArrangement, type TableColumn,
+    begunBy, begunFrom, datetimeText, faultOf, groupsOf, isTableNote, matching, needsWrittenRow, newTableNote, numberText, placeOf, placesOf, shownText, sumsOf, widthsOf,
+} from '@/tables';
+
+import viewCases from '../../fixtures/tables/views.json';
 import { metadataProblems } from '@/metadata-problems';
 import { metadataOf } from '@/frontmatter-help';
 
@@ -84,4 +89,101 @@ it('begins a table with a note that reads as one', () => {
     const metadata = metadataOf(newTableNote('Sets'));
     expect(isTableNote({ path: 'a.md', metadata })).toBe(true);
     expect(metadataProblems(metadata)).toEqual([]);
+});
+
+// `backend/src/tables/tests.rs` holds moried to the same views.
+describe('a view', () => {
+    const { columns, rows, today, views } = viewCases as unknown as {
+        today: string;
+        columns: TableColumn[];
+        rows: string[][];
+        views: { given: TableArrangement; rows: number[]; sums: Record<string, string>; groups: { value: string; count: number; sums?: Record<string, string> }[] }[];
+    };
+
+    it.each(views.map((view) => [view.given.name, view] as const))('shows, as "%s", what the fixture says', (_name, { given, ...expected }) => {
+        const table = { columns, rows };
+        const shown = matching(table, given.where, today);
+        expect(shown).toEqual(expected.rows);
+        expect(sumsOf(table, shown, given.sum)).toEqual(expected.sums);
+        const groups = given.group === undefined ? [] : groupsOf(table, shown, given.group);
+        expect(groups.map(({ value, places }) => ({ value, count: places.length, sums: sumsOf(table, places, given.sum) })))
+            .toEqual(expected.groups.map((group) => ({ sums: {}, ...group })));
+    });
+
+    it('is narrowed and put in order further', () => {
+        expect(placesOf({ columns, rows }, 'am', { column: 4, descending: false }, [0, 1, 5])).toEqual([5, 0]);
+    });
+});
+
+describe('numberText', () => {
+    it.each([
+        [0.1 + 0.2, '0.3'], [-0, '0'], [1 / 3, '0.3333333333'], [1e-7, '0.0000001'], [1.5e21, '1500000000000000000000'],
+        [-1234.5, '-1234.5'], [100, '100'], [123456789012, '123456789012'], [-1234567890.5, '-1234567891'], [4901234567894.25, '4901234567894'],
+        [916627456.25, '916627456.2'], [916627456.75, '916627456.8'],
+    ])('writes %d as moried does', (number, text) => {
+        expect(numberText(number)).toBe(text);
+    });
+});
+
+describe('shownText', () => {
+    const column = (rest: Partial<TableColumn>): TableColumn => ({ name: 'n', type: 'number', required: false, declared: true, ...rest });
+
+    it('rounds only what is worked out', () => {
+        expect(shownText(column({ unit: 'kg' }), '1.2345')).toBe('1.2345 kg');
+        expect(shownText(column({ formula: '=a' }), '1.2345')).toBe('1.23');
+        expect(shownText(column({ formula: '=a' }), '0.012345')).toBe('0.0123');
+        expect(shownText(column({ formula: '=a', decimals: 1, unit: 'g' }), '20')).toBe('20.0 g');
+        expect(shownText(column({ formula: '=a', unit: 'g' }), '')).toBe('');
+        expect(shownText(column({ formula: '=a', type: 'date' }), '2026-12-26')).toBe('2026-12-26');
+    });
+});
+
+describe('begunBy', () => {
+    const table = {
+        columns: ['day', 'set', 'weight', 'memo'].map((name) => ({ name, type: 'text', required: false, declared: true })),
+        rows: [['2026-12-20', '1', '45', '/a.md']],
+        derived: [['2']],
+    } as unknown as Table;
+
+    it('takes what the action sets of the row, and nothing else', () => {
+        const action = { name: 'Next', set: [{ column: 'set', derived: 0 }, { column: 'day', text: '=today' }, { column: 'weight', from: 'weight' }, { column: 'memo', from: 'day' }], edit: ['weight'] };
+        expect(begunBy(table, action, 0)).toEqual({ title: 'Next', values: { set: '2', weight: '45', memo: '2026-12-20' }, clock: { day: '=today' }, edit: ['weight'] });
+    });
+
+    it('takes an action of what is typed, or of no row', () => {
+        const action = { name: 'Another', set: [{ column: 'day', from: 'day' }, { column: 'memo', from: 'memo' }, { column: 'set', text: '1' }, { column: 'at', text: '=now' }], edit: [] };
+        expect(begunFrom(action, { day: '2026-12-26', set: '4', weight: '45' })).toEqual({ title: 'Another', values: { day: '2026-12-26', memo: '', set: '1' }, clock: { at: '=now' }, edit: [] });
+        expect(begunBy(table, { ...action, set: action.set.slice(2) }, null).values).toEqual({ set: '1' });
+    });
+});
+
+describe('needsWrittenRow', () => {
+    it('is so of what moried works out, and of what another table may name the row by', () => {
+        const action = { name: 'Next', set: [{ column: 'a', from: 'b' }, { column: 'c', text: '1' }], edit: [] };
+        expect(needsWrittenRow(action)).toBe(false);
+        expect(needsWrittenRow({ ...action, into: 'other.csv' })).toBe(true);
+        expect(needsWrittenRow({ ...action, into: 'other.csv', set: action.set.slice(1) })).toBe(false);
+        expect(needsWrittenRow({ ...action, set: [{ column: 'a', derived: 0 }] })).toBe(true);
+    });
+});
+
+describe('placeOf', () => {
+    const table = {
+        version: 'v2',
+        columns: ['day', 'set'].map((name) => ({ name, type: 'text' as const, required: false, declared: true })),
+        rows: [['1', 'a'], ['2', 'b'], ['1', 'a'], ['3', 'c']],
+    };
+
+    it('is last for a row added, while nothing else changed', () => {
+        expect(placeOf(table, { day: 'x', set: 'x' }, null, 'v2')).toBe(3);
+    });
+
+    it('is where a row changed reads so, though one above it was deleted since it was read', () => {
+        expect(placeOf(table, { day: '2', set: 'b' }, 2, 'v2')).toBe(1);
+    });
+
+    it('is the last that reads so once something did', () => {
+        expect(placeOf(table, { day: '1', set: 'a' }, null, 'v1')).toBe(2);
+        expect(placeOf(table, { day: '9', set: 'a' }, 0, 'v1')).toBeNull();
+    });
 });

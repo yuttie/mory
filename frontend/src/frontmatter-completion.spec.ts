@@ -162,6 +162,10 @@ describe('completionsAt, values', () => {
     it('offers what the schema lists', () => {
         expect(labels(inEvent('    repeat: { freq: |\n'))).toEqual(['daily', 'weekly', 'monthly', 'yearly']);
         expect(labels('---\ntask:\n  status:\n    kind: |\n---\n', false, task)).toHaveLength(8);
+        // The keys of the kind there was are still there as its reader gives the status another.
+        for (const held of ['waiting_for: a', 'completed_at: 2026-12-23', 'cancel_reason: a']) {
+            expect(labels(`---\ntask:\n  status:\n    kind: |\n    ${held}\n---\n`, false, task), held).toHaveLength(8);
+        }
         expect(labels('---\ntask:\n  importance: |\n---\n', false, task)).toEqual(['low', 'medium', 'high']);
         expect(labels(inEvent('    finished: |\n'))).toEqual(['true', 'false']);
     });
@@ -388,6 +392,7 @@ describe('completionsAt, a table', () => {
         expect(labels(table('    food: { type: | }\n'))).toEqual(expect.arrayContaining(['text', 'choice', 'relation']));
         expect(labels(table('    food: { type: relation, | }\n'), true)).toEqual(['to', 'required', 'default']);
         expect(labels(table('    kcal: { type: number, | }\n'), true)).toEqual(['required', 'default', 'unit', 'step']);
+        expect(labels(table('    kcal: { type: |, unit: kg }\n'))).toEqual(expect.arrayContaining(['text', 'choice', 'relation']));
     });
 
     it('offers the tables there are, as a link in the note names them', () => {
@@ -395,7 +400,8 @@ describe('completionsAt, a table', () => {
     });
 
     it('offers the columns for the key, and the options for a default', () => {
-        expect(labels(table('  key: |\n'))).toEqual(['name']);
+        // A row is named by a value recorded, never by one worked out.
+        expect(labels(table('    twice: =n * 2\n  key: |\n'))).toEqual(['name']);
         expect(labels(table('    slot: { type: choice, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
         expect(labels(table('    slot: { type: choices, options: [am, pm], default: | }\n'))).toEqual(['am', 'pm']);
         expect(labels(table('    slot: { type: choices, default: | }\n'))).toEqual([]);
@@ -428,5 +434,81 @@ describe('completionsAt, a table', () => {
     it('offers whole columns where one is to be named, when asked', () => {
         expect(labels(table('    |\n'))).toEqual([]);
         expect(labels(table('    |\n'), true)).toContain('A row of another table');
+    });
+
+    it('offers what goes with a formula', () => {
+        expect(labels(table('    twice: { formula: =n * 2, | }\n'), true)).toEqual(['unit', 'decimals']);
+        expect(labels(table('    twice: { formula: =n * 2, u| }\n'))).toEqual(['unit', 'decimals']);
+        expect(labels(table('    twice: { unit: g, | }\n'), true)).toEqual(expect.arrayContaining(['formula', 'type']));
+        expect(labels(table('    twice: { required: true, | }\n'), true)).not.toContain('formula');
+    });
+
+    it('offers the columns of the table in its views and its actions', () => {
+        const arranged = (lines: string) => table(`    n: number\n    twice: =n * 2\n${lines}`);
+        expect(labels(arranged('  views:\n    a: { | }\n'), true)).toEqual(['group', 'sum', 'sort', 'where', 'columns']);
+        expect(labels(arranged('  views:\n    a: { group: | }\n'))).toEqual(['name', 'n', 'twice']);
+        // A text adds up to nothing.
+        expect(labels(arranged('  views:\n    a: { sum: | }\n'))).toEqual(['n', 'twice']);
+        expect(labels(arranged('  views:\n    a: { sum: [n, |] }\n'))).toEqual(['twice']);
+        expect(labels(arranged('  views:\n    a: { sort: | }\n'))).toEqual(['name', 'n', 'twice']);
+        expect(labels(arranged('  views:\n    a: { sort: { | } }\n'), true)).toEqual(['by', 'descending']);
+        expect(labels(arranged('  views:\n    a: { sort: { by: | } }\n'))).toEqual(['name', 'n', 'twice']);
+        expect(labels(arranged('  views:\n    a: { sort: { by: n, descending: | } }\n'))).toEqual(['true', 'false']);
+        expect(labels(arranged('  views:\n    a: { where: { n: 1, | } }\n'), true)).toEqual(['name', 'twice']);
+        // Nothing is written where a value is worked out.
+        expect(labels(arranged('  actions:\n    a: { edit: | }\n'))).toEqual(['name', 'n']);
+        expect(labels(arranged('  row_actions:\n    a: { set: { | } }\n'), true)).toEqual(['name', 'n']);
+        // The columns of another table are not those of this one.
+        expect(labels(arranged('  row_actions:\n    a: { into: food.csv, set: { | } }\n'), true)).toEqual([]);
+        // What the row holds, whichever table it is for, in the column of the same name first.
+        for (const into of ['', 'into: food.csv, ']) {
+            expect(labels(arranged(`  row_actions:\n    a: { ${into}set: { n: | } }\n`))).toEqual(['=n', '=name', '=twice']);
+        }
+        expect(labels(arranged('  actions:\n    a: { set: { n: | } }\n'))).toEqual([]);
+        expect(labels(arranged('  row_actions:\n    a: { into: | }\n')).slice(0, 2)).toEqual(['/food.csv', 'set.csv']);
+    });
+
+    it('offers no column for a key anywhere else', () => {
+        for (const lines of ['    slot:\n      type: choice\n      options:\n        n|\n', '    slot: { type: number, unit: { | } }\n', '  views:\n    a: { sum: { | } }\n']) {
+            expect(labels(table(lines), true), lines).toEqual([]);
+        }
+    });
+
+    it('writes the name of a column as YAML reads it back', () => {
+        const columns = ['protein [g]', 'a: b', '#tag', '{x}', '0x10', 'null', 'it\'s', '"q"', 'a,b', '- a', '日付'];
+        const fields = `---\ntable:\n  fields: ${JSON.stringify(Object.fromEntries(columns.map((name) => [name, 'text'])))}\n`;
+        const under = {
+            'views, in a block': '  views:\n    a:\n      where:\n        |\n',
+            'views, in braces': '  views: { a: { where: { | } } }\n',
+            'actions, before a colon': '  actions:\n    a: { set: { x|: 1 } }\n',
+            'actions, in quotes': '  actions:\n    a: { set: { "x|": 1 } }\n',
+            'row actions, in single quotes': '  row_actions:\n    a: { set: { \'x|\': 1 } }\n',
+        };
+        for (const [place, lines] of Object.entries(under)) {
+            const written = `${fields}${lines}---\n`;
+            const { from, to, options } = complete(written, true)!;
+            expect(options.map(({ label }) => label), place).toEqual(columns);
+            for (const { label, insert } of options) {
+                const text = written.replace('|', '');
+                const { table } = YAML.parse(`${text.slice(0, from)}${insert.replace(/\\([{}])/g, '$1')}${text.slice(to)}`.slice(4, -4));
+                const { where, set } = Object.values<Record<string, Record<string, unknown>>>(table.views ?? table.actions ?? table.row_actions)[0];
+                expect(Object.keys(where ?? set), `${label} of ${place}`).toEqual([label]);
+            }
+        }
+    });
+
+    it('writes the name of a column as a formula and YAML read it back', () => {
+        const columns = ['protein [g]', '日付', '1rep', 'one side', 'it\'s', 'a: b', 'n_2', 'sum'];
+        const written = `---\ntable:\n  fields: ${JSON.stringify(Object.fromEntries([...columns, 'a`b'].map((name) => [name, 'text'])))}\n  row_actions:\n    a: { set: { x: | } }\n---\n`;
+        const { from, to, options } = complete(written)!;
+        const text = written.replace('|', '');
+        const read = options.map(({ insert }) =>
+            YAML.parse(`${text.slice(0, from)}${insert.replace(/\\([{}])/g, '$1')}${text.slice(to)}`.slice(4, -4)).table.row_actions.a.set.x);
+        expect(read).toEqual(['=`protein [g]`', '=日付', '=`1rep`', '=`one side`', '=`it\'s`', '=`a: b`', '=n_2', '=sum']);
+    });
+
+    it('offers whole views and actions where one is to be named, when asked', () => {
+        expect(labels(table('  views:\n    |\n'), true)).toContain('Sums of each day');
+        expect(labels(table('  row_actions:\n    |\n'), true)).toEqual(expect.arrayContaining(['One more that shares some of it', 'The row again, today']));
     });
 });

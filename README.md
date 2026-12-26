@@ -29,7 +29,9 @@ reads the same without the app.
 Records of one kind — meals, training sets — can be kept as a table: a CSV file
 with a row for each, and a note beside it that says what its columns hold. mory
 shows the rows under that note and asks for new ones with fields of the right
-type, while the file stays one that any spreadsheet or script opens.
+type, while the file stays one that any spreadsheet or script opens. The note
+may also have columns worked out from others, views that group the rows and add
+them up, and buttons that begin a new row from what is mostly the same.
 
 mory is a **personal tool for private use only**. It is intentionally designed
 without multi-user support or collaboration features. This single-user focus
