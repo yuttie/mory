@@ -1,6 +1,6 @@
 //! What the formulas of a table come to: a column at a time, over the tables they reach.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -53,6 +53,21 @@ pub(super) struct Calculation<'a> {
     cells: RefCell<HashMap<Place, Cells>>,
     /// The formulas being looked into, to find one that leads back to itself.
     under: RefCell<Vec<Place>>,
+    /// How many steps into a formula, and into those it names, the one being walked is.
+    depth: Cell<usize>,
+}
+
+/// More than any table takes. A formula is held to its own length and depth as it is read, but a chain
+/// of them is walked as one, and a stack that runs out takes the server with it.
+const MAX_STEPS: usize = 200;
+
+/// One step into a formula, until it is dropped.
+struct Step<'a>(&'a Cell<usize>);
+
+impl Drop for Step<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
+    }
 }
 
 fn is_numeric(kind: Kind) -> bool {
@@ -67,7 +82,16 @@ impl<'a> Calculation<'a> {
             kinds: RefCell::default(),
             cells: RefCell::default(),
             under: RefCell::default(),
+            depth: Cell::default(),
         }
+    }
+
+    fn step(&self) -> Result<Step<'_>, String> {
+        if self.depth.get() == MAX_STEPS {
+            return Err(format!("it is over {MAX_STEPS} steps deep, with the formulas it names"));
+        }
+        self.depth.set(self.depth.get() + 1);
+        Ok(Step(&self.depth))
     }
 
     pub fn table(&self, csv: &str) -> Result<Rc<Table>, String> {
@@ -112,6 +136,7 @@ impl<'a> Calculation<'a> {
     }
 
     pub fn kind_of(&self, csv: &str, expression: &Expression) -> Result<Kind, String> {
+        let _step = self.step()?;
         let number = |of: &Expression| -> Result<(), String> {
             let kind = self.kind_of(csv, of)?;
             match of {
@@ -218,6 +243,7 @@ impl<'a> Calculation<'a> {
     }
 
     fn cells_of(&self, csv: &str, expression: &Expression) -> Result<Cells, String> {
+        let _step = self.step()?;
         let numbers = |of: &Expression| -> Result<Vec<Option<f64>>, String> {
             Ok(self.cells_of(csv, of)?.iter().map(Value::number).collect())
         };
