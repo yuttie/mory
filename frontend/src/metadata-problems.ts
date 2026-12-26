@@ -268,9 +268,14 @@ function isDefaultRead(type: string, text: string, options: readonly string[] | 
     }
 }
 
-const isComputed = (field: unknown): boolean => (typeof field === 'string' && field.startsWith('=')) || (isMapping(field) && Object.hasOwn(field, 'formula'));
+/// Whether a column, as its table's `fields` say it, is worked out.
+export const isComputed = (field: unknown): boolean => (typeof field === 'string' && field.startsWith('=')) || (isMapping(field) && Object.hasOwn(field, 'formula'));
 
 const typeOf = (field: unknown): unknown => (Array.isArray(field) ? 'choice' : isMapping(field) ? field.type : field);
+
+/// Whether it may be added up, as far as its table's note says: what a formula comes to is moried's to
+/// say.
+export const isSummable = (field: unknown): boolean => isComputed(field) || ['integer', 'number'].includes(String(typeOf(field)));
 
 // A column worked out. Whether its formula reads, and leads to numbers, moried says of the table: the
 // formula is read there alone.
@@ -314,8 +319,7 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
         const at = `/table/views/${pointer(name)}`;
         for (const key of ['group', 'sum', 'sort', 'columns']) {
             for (const column of listed(view[key])) {
-                const field = fields[String(column)];
-                if (known(column, `${at}/${key}`) && key === 'sum' && !isComputed(field) && !['integer', 'number'].includes(String(typeOf(field)))) {
+                if (known(column, `${at}/${key}`) && key === 'sum' && !isSummable(fields[String(column)])) {
                     problems.push({ at: `${at}/${key}`, message: `names a column that holds no number to add up: "${describeValue(column)}"` });
                 }
             }
