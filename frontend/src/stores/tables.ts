@@ -78,6 +78,14 @@ export const useTablesStore = defineStore('tables', () => {
         return state.promise;
     }
 
+    /// The table at `path`, read first where it has not been, or `null` where it cannot be.
+    async function ready(path: string): Promise<Table | null> {
+        if (of(path).table === null) {
+            await load(path);
+        }
+        return of(path).table;
+    }
+
     async function read(csv: string): Promise<void> {
         const began = session;
         const before = left.get(csv);
@@ -85,7 +93,8 @@ export const useTablesStore = defineStore('tables', () => {
             const kept = await readRecord<Kept>(TABLE_KEY_PREFIX + csv);
             if (kept && began === session && of(csv).table === null) {
                 etags.set(csv, kept.etag);
-                put(csv, { table: kept.table });
+                // One kept by a mory that knew no views holds none.
+                put(csv, { table: { ...kept.table, views: kept.table.views ?? [], actions: kept.table.actions ?? [], row_actions: kept.table.row_actions ?? [] } });
             }
         }
         try {
@@ -217,5 +226,5 @@ export const useTablesStore = defineStore('tables', () => {
         }
     }, { flush: 'sync' });
 
-    return { of, load, change, add };
+    return { of, load, ready, change, add };
 });

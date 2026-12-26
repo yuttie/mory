@@ -549,10 +549,309 @@ fn a_table_whose_note_does_not_read_is_neither_changed_nor_left_behind() {
 fn schemas_read_as_the_fixture_says() {
     let cases = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/tables/schemas.yaml")).unwrap();
     let cases: Value = serde_yaml::from_str(&cases).unwrap();
-    for (key, reads) in [("read", true), ("refused", false)] {
+    for (key, reads) in [("read", true), ("refused", false), ("refused_by_moried", false)] {
         for case in cases[key].as_sequence().unwrap() {
             let schema = schema_of("dir/note.md", Some(case)).unwrap();
             assert_eq!(schema.problems.is_empty(), reads, "{}: {:?}", serde_yaml::to_string(case).unwrap(), schema.problems);
         }
     }
+}
+
+const DEPOT_NOTE: &str = "---\ntable:\n    key: name\n    fields:\n        name: text\n        area: [city, harbour]\n        typical: =average(\"loads.csv\", weight)\n        total: { formula: '=sum(\"loads.csv\", gross)', unit: kg, decimals: 1 }\n        loads: =count(\"loads.csv\")\n        first: =min(\"loads.csv\", day)\n    row_actions:\n        Send: { into: loads.csv, set: { day: =today, depot: =name, trip: 1, weight: =typical }, edit: [weight, boxes] }\n---\n# Depots\n";
+const DEPOTS: &str = "name,area\nnorth,city\neast,harbour\nsouth,city\n";
+const LOADS_NOTE: &str = "---\ntable:\n    fields:\n        day: date\n        depot: { type: relation, to: depot.csv }\n        trip: integer\n        weight: number\n        boxes: integer\n        on pallet: checkbox\n        memo: note\n        gross: =weight * boxes + 20 * `on pallet`\n        area: =depot.area\n    views:\n        daily: { group: day, sum: gross }\n    actions:\n        Begin: { set: { day: =today, trip: 1 }, edit: [depot] }\n    row_actions:\n        Next trip: { set: { day: =day, depot: =depot, trip: =trip + 1, weight: =weight, boxes: =boxes }, edit: [weight, boxes] }\n        Next depot: { set: { day: =day, trip: 1 } }\n---\n# Loads\n";
+const LOADS: &str = "day,depot,trip,weight,boxes,on pallet,memo\n2026-12-20,north,1,45,10,,/note.md\n2026-12-20,north,2,47.5,8,false,\n2026-12-21,east,1,20,12,true,\n2026-12-22,north,1,,5,,\n";
+
+fn shipping() -> RepoFixture {
+    let fixture = fixture();
+    for (path, text) in [("freight/depot.md", DEPOT_NOTE), ("freight/depot.csv", DEPOTS), ("freight/loads.md", LOADS_NOTE), ("freight/loads.csv", LOADS)] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    fixture
+}
+
+fn column_of(view: &View, name: &str) -> Vec<String> {
+    let at = view.columns.iter().position(|column| column.name == name).unwrap_or_else(|| panic!("no column {name}"));
+    view.rows.iter().map(|row| row[at].clone()).collect()
+}
+
+#[test]
+fn a_formula_is_worked_out_of_the_row_those_it_names_and_those_that_name_it() {
+    let fixture = shipping();
+    let loads = read(&fixture.repo, "freight/loads.md").unwrap().unwrap();
+    assert_eq!(messages(&loads), Vec::<String>::new());
+    // Nothing recorded comes to nothing, rather than to 0.
+    assert_eq!(column_of(&loads, "gross"), ["450", "380", "260", ""]);
+    assert_eq!(column_of(&loads, "area"), ["city", "city", "harbour", "city"]);
+    assert_eq!(loads.columns.iter().find(|column| column.name == "area").unwrap().kind, Kind::Choice);
+
+    let depots = read(&fixture.repo, "freight/depot.csv").unwrap().unwrap();
+    assert_eq!(messages(&depots), Vec::<String>::new());
+    assert_eq!(column_of(&depots, "typical"), ["46.25", "20", ""]);
+    assert_eq!(column_of(&depots, "total"), ["830", "260", "0"]);
+    assert_eq!(column_of(&depots, "loads"), ["3", "1", "0"]);
+    assert_eq!(column_of(&depots, "first"), ["2026-12-20", "2026-12-21", ""]);
+    let first = depots.columns.iter().find(|column| column.name == "first").unwrap();
+    assert_eq!((first.kind, first.formula.as_deref()), (Kind::Date, Some("=min(\"loads.csv\", day)")));
+}
+
+#[test]
+fn a_formula_that_cannot_be_worked_out_says_why_and_costs_nothing_else() {
+    let fixture = shipping();
+    let with = |fields: &str| {
+        let note = format!("---\ntable:\n    key: name\n    fields:\n        name: text\n        price: number\n        item: {{ type: relation, to: log/item.csv }}\n        {fields}\n---\n");
+        crate::models::commit_save(&fixture.repo, "t.md", note.as_bytes(), "Add").unwrap();
+        crate::models::commit_save(&fixture.repo, "t.csv", b"name,price,item\na,0,pen\n", "Add").unwrap_or(fixture.repo.head().unwrap().target().unwrap());
+        let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+        assert_eq!(view.rows[0][..2], ["a", "0"]);
+        (messages(&view), view.rows[0][3..].to_vec())
+    };
+    assert_eq!(with("x: =name * 2"), (vec!["x is not worked out: name holds no number.".to_owned()], vec![String::new()]));
+    assert_eq!(with("x: =price.name"), (vec!["x is not worked out: price of t.csv is no relation, so nothing follows it.".to_owned()], vec![String::new()]));
+    assert_eq!(with("x: =item.size"), (vec!["x is not worked out: log/item.csv has no column size.".to_owned()], vec![String::new()]));
+    assert_eq!(with("x: =count(\"log/item.csv\")"), (vec!["x is not worked out: no relation of log/item.csv names a row of t.csv.".to_owned()], vec![String::new()]));
+    let (messages, _) = with("x: =y + 1\n        y: =x + 1");
+    assert_eq!(messages, ["x is not worked out: x of t.csv is worked out from itself.", "y is not worked out: x of t.csv is worked out from itself."]);
+    // Neither is an error of the schema: the row is.
+    assert_eq!(with("x: =1 / price"), (vec![], vec![String::new()]));
+    assert_eq!(with("x: =item.price + 1"), (vec![], vec!["121".to_owned()]));
+}
+
+#[test]
+fn a_formula_is_worked_out_at_once_however_deep_it_names_rows_of_rows() {
+    let fixture = fixture();
+    let formula = (0..25).fold("n".to_owned(), |of, _| format!("max(\"t.csv\", {of})"));
+    let note = format!("---\ntable:\n    key: name\n    fields:\n        name: text\n        up: {{ type: relation, to: t.csv }}\n        n: number\n        x: ={formula}\n---\n");
+    for (path, text) in [("t.md", note.as_str()), ("t.csv", "name,up,n\na,a,3\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+    assert_eq!(messages(&view), Vec::<String>::new());
+    assert_eq!(column_of(&view, "x"), ["3"]);
+}
+
+#[test]
+fn a_chain_of_formulas_longer_than_the_stack_holds_is_said_to_be() {
+    let fixture = fixture();
+    // The last first, so that the first one asked for is worked out by way of all the others.
+    let chain: String = (1..=600).rev().map(|at| format!("        c{at}: =c{} + 1\n", at - 1)).collect();
+    let note = format!("---\ntable:\n    fields:\n{chain}        c0: number\n---\n");
+    for (path, text) in [("t.md", note.as_str()), ("t.csv", "c0\n1\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+    assert_eq!(messages(&view)[0], "c600 is not worked out: it is over 200 steps deep, with the formulas it names.");
+    assert_eq!(column_of(&view, "c50"), ["51"]);
+}
+
+#[test]
+fn a_column_worked_out_is_written_nowhere() {
+    let fixture = shipping();
+    let refusal = refused(&fixture, "freight/loads.csv", &version(&fixture, "freight/loads.csv"), &[update(0, &[("gross", "1")])]);
+    assert_eq!(refusal, "gross is worked out by its formula, so nothing is written there.");
+    make(&fixture, "freight/loads.csv", &[add(&[("depot", "north"), ("boxes", "3")])]);
+    assert!(text(&fixture, "freight/loads.csv").starts_with("day,depot,trip,weight,boxes,on pallet,memo\n"));
+    // One made by its first row is made without it, and a file holding one is told of.
+    crate::models::commit_save(&fixture.repo, "fresh.md", b"---\ntable:\n    fields:\n        a: number\n        b: =a * 2\n---\n", "Add").unwrap();
+    make(&fixture, "fresh.md", &[add(&[("a", "2")])]);
+    assert_eq!(text(&fixture, "fresh.csv"), "a\n2\n");
+    crate::models::commit_save(&fixture.repo, "fresh.csv", b"a,b\n2,9\n", "Add").unwrap();
+    let view = read(&fixture.repo, "fresh.md").unwrap().unwrap();
+    assert_eq!(view.rows, [["2", "4"]]);
+    assert_eq!(messages(&view), ["The file has a column b, which the schema works out: what it holds there is not read."]);
+}
+
+#[test]
+fn an_action_adds_the_row_it_begins() {
+    let fixture = shipping();
+    let act = |path: &str, action: &str, row: Option<usize>, given: &[(&str, &str)]| {
+        super::act(&fixture.repo, path, Versions { own: &version(&fixture, path), into: Some(&version(&fixture, "freight/loads.md")) }, action, row, &values(given), None)
+    };
+    act("freight/loads.md", "Next trip", Some(0), &[("boxes", "9")]).unwrap().unwrap();
+    // Nothing of the note about the row, which it does not set.
+    assert!(text(&fixture, "freight/loads.csv").ends_with("\n2026-12-20,north,2,45,9,,\n"));
+    act("freight/loads.md", "Next depot", Some(1), &[("depot", "east")]).unwrap().unwrap();
+    assert!(text(&fixture, "freight/loads.csv").ends_with("\n2026-12-20,east,1,,,,\n"));
+
+    let today = at_present("=today");
+    let changed = act("freight/depot.md", "Send", Some(2), &[("weight", "60")]).unwrap().unwrap();
+    assert_eq!(changed.csv, "freight/loads.csv");
+    assert!(text(&fixture, "freight/loads.csv").ends_with(&format!("\n{today},south,1,60,,,\n")));
+    act("freight/loads.md", "Begin", None, &[("depot", "north")]).unwrap().unwrap();
+    assert!(text(&fixture, "freight/loads.csv").ends_with(&format!("\n{today},north,1,,,,\n")));
+
+    let why = |result: Result<Option<Changed>>| result.unwrap_err().to_string();
+    assert_eq!(why(act("freight/loads.md", "Next trip", None, &[])), "freight/loads.md has no action Next trip. The ones taken with no row: Begin.");
+    assert_eq!(why(act("freight/loads.md", "Next trip", Some(99), &[])), "There is no row 99.");
+    let stale = super::act(&fixture.repo, "freight/loads.md", Versions { own: "0", into: None }, "Begin", None, &values(&[]), None);
+    assert!(why(stale).starts_with("The table is no longer at 0"));
+
+    // A version names the table however it is spelt, as it does for the rows a tool adds itself.
+    let spellings: [fn(String) -> String; 3] = [|id| format!("W/\"{id}\""), |id| id.to_uppercase(), |id| format!(" \"{id}\" ")];
+    for spelt in spellings {
+        let named = spelt(version(&fixture, "freight/loads.md"));
+        assert!(super::act(&fixture.repo, "freight/loads.md", Versions { own: &named, into: None }, "Begin", None, &values(&[]), None).is_ok(), "{named}");
+    }
+    let blank = super::act(&fixture.repo, "freight/loads.md", Versions { own: " ", into: None }, "Begin", None, &values(&[]), None);
+    assert!(why(blank).starts_with("The table is no longer at"));
+}
+
+#[test]
+fn a_number_named_alone_is_given_as_it_was_recorded() {
+    let fixture = fixture();
+    let note = |rest: &str| format!("---\ntable:\n    fields:\n        code: integer\n        place: number\n{rest}---\n");
+    for (path, text) in [
+        ("shelf.md", note("    row_actions:\n        Take: { into: taken.csv, set: { code: =code, place: =place } }\n")),
+        ("shelf.csv", "code,place\n4901234567894,139.7671248301\n".to_owned()),
+        ("taken.md", note("")),
+    ] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    act(&fixture.repo, "shelf.md", Versions { own: &version(&fixture, "shelf.md"), into: Some("absent") }, "Take", Some(0), &values(&[]), None).unwrap().unwrap();
+    assert_eq!(text(&fixture, "taken.csv"), "code,place\n4901234567894,139.7671248301\n");
+}
+
+/// The table that declares it stays as it was, so its version tells nothing of a row added already.
+#[test]
+fn an_action_into_another_table_made_again_adds_its_row_once() {
+    let fixture = shipping();
+    let own = version(&fixture, "freight/depot.md");
+    let act = |into: Option<&str>| super::act(&fixture.repo, "freight/depot.md", Versions { own: &own, into }, "Send", Some(2), &values(&[]), None);
+    let rows = || text(&fixture, "freight/loads.csv").lines().count();
+    let before = rows();
+    let read = version(&fixture, "freight/loads.md");
+    let added = act(Some(&read)).unwrap().unwrap();
+    let again = act(Some(&read)).unwrap().unwrap();
+    assert_eq!((again.commit, again.version, rows()), (None, added.version.clone(), before + 1));
+    // Asked for of the table as the first left it, it is a second one.
+    assert!(act(Some(&added.version)).unwrap().unwrap().commit.is_some());
+    assert_eq!(rows(), before + 2);
+    let unnamed = act(None).unwrap_err().to_string();
+    assert_eq!(unnamed, "Send adds a row to freight/loads.csv, so name that table's version too, as into_version. read_table gives it.");
+    assert_eq!(rows(), before + 2);
+}
+
+#[test]
+fn an_action_begins_a_row_from_the_defaults_but_for_what_it_sets() {
+    let fixture = fixture();
+    let note = "---\ntable:\n    fields:\n        day: { type: date, default: =today }\n        item: text\n        amount: { type: number, default: 1 }\n        as noted: =amount\n    \
+        actions:\n        Plain:\n    row_actions:\n        Plain: {}\n        Shown: { edit: [item] }\n        Same day: { set: { day: =day } }\n        \
+        Again: { set: { item: =item, amount: =amount } }\n        Twice: { set: { item: =item, amount: =amount * 2 } }\n        Noted: { set: { item: '=`as noted`' } }\n---\n";
+    for (path, text) in [("t.md", note), ("t.csv", "day,item,amount\n2026-12-20,pen,3.50\n2026-12-21,paper,\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    let today = at_present("=today");
+    for (action, row, begun) in [
+        ("Plain", None, format!("{today},,1")),
+        ("Plain", Some(0), format!("{today},,1")),
+        ("Shown", Some(0), format!("{today},,1")),
+        ("Same day", Some(0), "2026-12-20,,1".to_owned()),
+        ("Again", Some(0), format!("{today},pen,3.50")),
+        // A cell with nothing in it is what the row holds too, rather than the default.
+        ("Again", Some(1), format!("{today},paper,")),
+        ("Twice", Some(0), format!("{today},pen,7")),
+        ("Noted", Some(0), format!("{today},3.5,1")),
+    ] {
+        super::act(&fixture.repo, "t.md", Versions { own: &version(&fixture, "t.md"), into: None }, action, row, &values(&[]), None).unwrap().unwrap();
+        assert_eq!(text(&fixture, "t.csv").lines().last().unwrap(), begun, "{action} of {row:?}");
+    }
+}
+
+#[test]
+fn an_action_into_a_table_that_cannot_take_it_is_left_out() {
+    let fixture = shipping();
+    for (action, why) in [
+        ("{ into: none.csv }", ""),
+        ("{ into: none.csv, set: { a: 1 } }", "The row action X is not read: there is no table at none.csv."),
+        ("{ into: freight/loads.csv, set: { a: 1 } }", "The row action X is not read: freight/loads.csv has no column a."),
+        ("{ into: freight/loads.csv, set: { trip: one } }", "The row action X is not read: trip does not take \"one\"."),
+        ("{ into: freight/loads.csv, edit: [gross] }", "The row action X is not read: freight/loads.csv has no column gross to write."),
+        ("{ set: { a: =b * 2 } }", "The row action X is not read: a: b holds no number."),
+    ] {
+        let note = format!("---\ntable:\n    fields: {{ a: number, b: text }}\n    row_actions:\n        X: {action}\n---\n");
+        crate::models::commit_save(&fixture.repo, "t.md", note.as_bytes(), "Add").unwrap();
+        let view = read(&fixture.repo, "t.md").unwrap().unwrap();
+        let why = if why.is_empty() { "The row action X is not read: there is no table at none.csv." } else { why };
+        assert_eq!(messages(&view), [why], "{action}");
+        assert!(view.row_actions.is_empty());
+    }
+}
+
+#[test]
+fn a_table_moved_is_followed_by_the_formulas_and_actions_that_name_it() {
+    let fixture = shipping();
+    commit_rename_in_place(&fixture.repo, "freight/loads.md", "all loads.md", None, false).unwrap();
+    let note = text(&fixture, "freight/depot.md");
+    assert_eq!(note[note.find("table:").unwrap()..], DEPOT_NOTE.replace("\"loads.csv\"", "\"all loads.csv\"").replace("into: loads.csv", "into: \"all loads.csv\"")["---\n".len()..]);
+    let view = read(&fixture.repo, "freight/depot.md").unwrap().unwrap();
+    assert_eq!(messages(&view), Vec::<String>::new());
+    assert_eq!(column_of(&view, "loads"), ["3", "1", "0"]);
+
+    // The one that names it moved: the link is then written from there.
+    commit_note_move(&fixture.repo, "freight/depot.md", Destination::Into(""), None, false).unwrap();
+    let view = read(&fixture.repo, "depot.md").unwrap().unwrap();
+    assert_eq!(messages(&view), Vec::<String>::new());
+    assert!(text(&fixture, "depot.md").contains("=average(\"freight/all loads.csv\", weight)"));
+    assert_eq!(column_of(&view, "typical"), ["46.25", "20", ""]);
+}
+
+#[test]
+fn a_formula_follows_a_table_to_a_name_with_a_quote_in_it() {
+    for (to, linked) in [("Bob's loads.md", "\"Bob's loads.csv\""), ("5\" loads.md", "'5\" loads.csv'")] {
+        let fixture = shipping();
+        let formulas = DEPOT_NOTE.replace("=count(\"loads.csv\")", "=count('loads.csv')");
+        crate::models::commit_save(&fixture.repo, "freight/depot.md", formulas.as_bytes(), "Change").unwrap();
+        commit_rename_in_place(&fixture.repo, "freight/loads.md", to, None, false).unwrap();
+        assert!(text(&fixture, "freight/depot.md").contains(&format!("        loads: =count({linked})\n")));
+        let view = read(&fixture.repo, "freight/depot.md").unwrap().unwrap();
+        assert_eq!(messages(&view), Vec::<String>::new());
+        assert_eq!(column_of(&view, "total"), ["830", "260", "0"]);
+    }
+}
+
+#[test]
+fn a_formula_that_cannot_be_edited_in_place_keeps_no_other_from_following() {
+    let fixture = shipping();
+    let note = "---\ntable:\n    key: name\n    fields:\n        name: text\n        typical: >-\n            =average(\"loads.csv\",\n            weight)\n        \
+        loads: =count(\"loads.csv\")\n        first: { type: relation, to: loads.csv }\n---\n# Depots\n";
+    crate::models::commit_save(&fixture.repo, "freight/depot.md", note.as_bytes(), "Change").unwrap();
+    commit_rename_in_place(&fixture.repo, "freight/loads.md", "all.md", None, false).unwrap();
+    let followed = note.replace("count(\"loads.csv\")", "count(\"all.csv\")").replace("to: loads.csv", "to: all.csv");
+    assert!(text(&fixture, "freight/depot.md").ends_with(&followed["---\n".len()..]));
+}
+
+#[test]
+fn a_view_by_a_formula_that_holds_no_day_is_said_not_to_be_read() {
+    let fixture = shipping();
+    let note = LOADS_NOTE.replace("{ group: day, sum: gross }", "{ where: { gross: last 10d } }\n        lately: { where: { first: last 10d } }")
+        .replace("        gross: =", "        first: =depot.first\n        gross: =");
+    crate::models::commit_save(&fixture.repo, "freight/loads.md", note.as_bytes(), "Change").unwrap();
+    let view = read(&fixture.repo, "freight/loads.md").unwrap().unwrap();
+    assert_eq!(messages(&view), ["The view daily is not read: gross holds no day to look back to."]);
+    assert_eq!(view.views.iter().map(|view| view.name.as_str()).collect::<Vec<_>>(), ["lately"]);
+}
+
+/// `frontend/src/tables.spec.ts` holds the web app to the same views.
+#[test]
+fn views_show_what_the_fixture_says() {
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/tables/views.json")).unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+    let metadata: Value = serde_yaml::to_value(serde_json::json!({ "table": fixture["table"] })).unwrap();
+    let mut schema = schema_of("note.md", Some(&metadata)).unwrap();
+    // JSON as it is read here is in no order.
+    let columns = fixture["columns"].as_array().unwrap();
+    schema.columns.sort_by_key(|column| columns.iter().position(|known| known["name"] == column.name.as_str()));
+    assert_eq!(schema.problems, Vec::<String>::new());
+    let rows: Vec<Vec<String>> = serde_json::from_value(fixture["rows"].clone()).unwrap();
+    let today = fixture["today"].as_str().unwrap().parse().unwrap();
+    for expected in fixture["views"].as_array().unwrap() {
+        let view = schema.views.iter().find(|view| view.name == expected["given"]["name"]).unwrap();
+        assert_eq!(serde_json::to_value(view).unwrap(), expected["given"]);
+        let shown = arrangement::matching(&schema.columns, &rows, &view.filters, today);
+        assert_eq!(serde_json::json!(shown), expected["rows"], "{}", view.name);
+        assert_eq!(serde_json::json!(arrangement::sums(&schema.columns, &rows, &shown, &view.sum)), expected["sums"], "{}", view.name);
+        let groups = view.group.as_ref().map_or(Vec::new(), |group| arrangement::grouped(&schema.columns, &rows, &shown, group, &view.sum));
+        assert_eq!(serde_json::json!(groups), expected["groups"], "{}", view.name);
+    }
+    assert_eq!(schema.views.len(), fixture["views"].as_array().unwrap().len());
 }

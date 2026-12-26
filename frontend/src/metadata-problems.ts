@@ -231,6 +231,7 @@ const fieldTypes = new Map((definitions['table-field'].oneOf ?? []).flatMap(({ $
     return type === undefined ? [] : [[type, { properties: properties!, validate: ajv.compile({ definitions, $ref }) }] as const];
 }));
 const validateOptions = ajv.compile({ definitions, $ref: '#/definitions/table-options' });
+const validateComputed = ajv.compile({ definitions, $ref: '#/definitions/table-computed' });
 
 const pointer = (key: string): string => key.replace(/~/g, '~0').replace(/\//g, '~1');
 
@@ -238,9 +239,12 @@ const pointer = (key: string): string => key.replace(/~/g, '~0').replace(/\//g, 
 // as: what `field` and `Column::fault` in `backend/src/tables.rs` say, and an address as the row's
 // form takes one.
 function isDefaultRead(type: string, text: string, options: readonly string[] | null): boolean {
-    if (text.startsWith('=')) {
-        return (type === 'date' && text === '=today') || (type === 'datetime' && text === '=now');
-    }
+    return text.startsWith('=')
+        ? (type === 'date' && text === '=today') || (type === 'datetime' && text === '=now')
+        : isCellRead(type, text, options);
+}
+
+function isCellRead(type: string, text: string, options: readonly string[] | null): boolean {
     switch (type) {
         case 'integer':
             return /^-?[0-9]{1,16}$/.test(text);
@@ -267,6 +271,137 @@ function isDefaultRead(type: string, text: string, options: readonly string[] | 
     }
 }
 
+/// Whether a column, as its table's `fields` say it, is worked out.
+export const isComputed = (field: unknown): boolean => (typeof field === 'string' && field.startsWith('=')) || (isMapping(field) && Object.hasOwn(field, 'formula'));
+
+const typeOf = (field: unknown): unknown => (Array.isArray(field) ? 'choice' : isMapping(field) ? field.type : field);
+
+/// Whether it may be added up, as far as its table's note says: what a formula comes to is moried's to
+/// say.
+export const isSummable = (field: unknown): boolean => isComputed(field) || ['integer', 'number'].includes(String(typeOf(field)));
+
+// A column worked out. Whether its formula reads, and leads to numbers, moried says of the table: the
+// formula is read there alone.
+function computedErrors(field: unknown, at: string): MetadataProblem[] {
+    const written = isMapping(field)
+        ? Object.fromEntries(Object.entries(field).filter(([property, value]) => value !== null || !['unit', 'decimals'].includes(property)))
+        : { formula: field };
+    return validateComputed(written)
+        ? []
+        : readableErrors(validateComputed.errors as DefinedError[]).map((error) => ({ ...error, at: isMapping(field) ? at + error.at : at }));
+}
+
+// What the views and the actions of a table say of its columns: that they are there, and take what is
+// asked of them. `arrangement.rs` in `backend/src/tables/` says the same, and what of another table.
+function arrangementErrors(table: Record<string, unknown>, fields: Record<string, unknown>): MetadataProblem[] {
+    const problems: MetadataProblem[] = [];
+    const entriesOf = (value: unknown) => (isMapping(value) ? Object.entries(value) : []);
+    const listed = (value: unknown): unknown[] => (value === null || value === undefined || isMapping(value) ? [] : Array.isArray(value) ? value : [value]);
+    const optionsOf = (field: unknown) => {
+        const options = isMapping(field) ? field.options : field;
+        return Array.isArray(options) ? options.map(String) : null;
+    };
+    // Of one that chooses among all the columns, which it is left out for: an empty list would read as none.
+    const chosen = (value: unknown, at: string): void => {
+        if (Array.isArray(value) && value.length === 0) {
+            problems.push({ at, message: 'must name a column, or be left out for all of them' });
+        }
+    };
+    const known = (name: unknown, at: string): boolean => {
+        const isThere = Object.hasOwn(fields, String(name));
+        if (!isThere) {
+            problems.push({ at, message: `names no field of the table: "${describeValue(name)}"` });
+        }
+        return isThere;
+    };
+    const writable = (name: unknown, at: string): boolean => {
+        if (!known(name, at)) {
+            return false;
+        }
+        if (isComputed(fields[String(name)])) {
+            problems.push({ at, message: `names a column that is worked out, so nothing is written there: "${describeValue(name)}"` });
+            return false;
+        }
+        return true;
+    };
+    for (const [key, what] of [['views', 'view'], ['actions', 'action'], ['row_actions', 'row action']]) {
+        for (const [name] of entriesOf(table[key]).filter(([name]) => name.trim() === '')) {
+            problems.push({ at: `/table/${key}`, key: name, message: `has a ${what} without a name` });
+        }
+    }
+    for (const [name, view] of entriesOf(table.views).filter(([, view]) => isMapping(view)) as [string, Record<string, unknown>][]) {
+        const at = `/table/views/${pointer(name)}`;
+        if (isMapping(view.sort) && view.sort.by !== undefined && view.sort.by !== null) {
+            known(view.sort.by, `${at}/sort/by`);
+        }
+        for (const key of ['group', 'sum', 'sort', 'columns']) {
+            for (const column of listed(view[key])) {
+                if (known(column, `${at}/${key}`) && key === 'sum' && !isSummable(fields[String(column)])) {
+                    problems.push({ at: `${at}/${key}`, message: `names a column that holds no number to add up: "${describeValue(column)}"` });
+                }
+            }
+        }
+        chosen(view.columns, `${at}/columns`);
+        const shown = listed(view.columns).map(String);
+        for (const column of shown.length === 0 ? [] : listed(view.sum).filter((column) => Object.hasOwn(fields, String(column)) && !shown.includes(String(column)))) {
+            problems.push({ at: `${at}/sum`, message: `adds up a column that is not among those shown, under columns: "${describeValue(column)}"` });
+        }
+        for (const [column, wanted] of entriesOf(view.where)) {
+            const there = `${at}/where/${pointer(column)}`;
+            const field = fields[column];
+            if (!known(column, there)) {
+                continue;
+            }
+            // A list of one is as that one alone.
+            const values = listed(wanted);
+            const [text] = values;
+            if (typeof text === 'string' && values.length === 1 && text.startsWith('last ')
+                && (isComputed(field) || ['date', 'datetime'].includes(String(typeOf(field))))) {
+                if (lastDaysOf(text) === null) {
+                    problems.push({ at: there, message: `must be a time such as last 10d or last 2w, not "${text}"` });
+                }
+                continue;
+            }
+            const never = isComputed(field) ? undefined : values.find((value) =>
+                value !== null && value !== '' && typeof value !== 'object' && !isCellRead(String(typeOf(field)), String(value), optionsOf(field)));
+            if (never !== undefined) {
+                problems.push({ at: there, message: `asks for what its column does not take: "${describeValue(never)}"` });
+            }
+        }
+    }
+    for (const [key, name, action] of ['actions', 'row_actions'].flatMap((key) => entriesOf(table[key]).map(([name, action]) => [key, name, action] as const))) {
+        // What another table has is moried's to look for.
+        if (!isMapping(action)) {
+            continue;
+        }
+        const at = `/table/${key}/${pointer(name)}`;
+        const isInto = key === 'row_actions' && action.into !== undefined && action.into !== null;
+        chosen(action.edit, `${at}/edit`);
+        for (const column of isInto ? [] : listed(action.edit)) {
+            writable(column, `${at}/edit`);
+        }
+        for (const [column, value] of entriesOf(action.set)) {
+            const there = `${at}/set/${pointer(column)}`;
+            const text = value === null ? '' : String(value);
+            const isFormula = text.startsWith('=') && text !== '=today' && text !== '=now';
+            if (isFormula && key === 'actions') {
+                problems.push({ at: there, message: `must be a value, =today or =now, as the action is taken of no row, not "${text}"` });
+            }
+            else if (!isInto && writable(column, there) && !isFormula && text !== '' && typeof value !== 'object'
+                && !isDefaultRead(String(typeOf(fields[column])), text, optionsOf(fields[column]))) {
+                problems.push({ at: there, message: `is no value of its column: "${text}"` });
+            }
+        }
+    }
+    return problems;
+}
+
+/// How many days `last 10d` or `last 2w` goes back, or `null` for what is neither.
+function lastDaysOf(text: string): number | null {
+    const [, count, unit] = /^last\s+(\d{1,4})([dw])\s*$/.exec(text) ?? [];
+    return count === undefined || Number(count) === 0 ? null : Number(count) * (unit === 'w' ? 7 : 1);
+}
+
 // The fields of a table, each checked against the schema its type names.
 function fieldErrors(metadata: unknown): MetadataProblem[] {
     const { fields, key } = Object(Object(metadata).table) as { fields?: unknown; key?: unknown };
@@ -278,11 +413,14 @@ function fieldErrors(metadata: unknown): MetadataProblem[] {
         if (name === '') {
             return [{ at: '/table/fields', key: '', message: 'has a field without a name' }];
         }
-        const type = Array.isArray(field) ? 'choice' : isMapping(field) ? field.type : field;
+        if (isComputed(field)) {
+            return computedErrors(field, at);
+        }
+        const type = typeOf(field);
         const known = typeof type === 'string' ? fieldTypes.get(type) : undefined;
         if (known === undefined) {
             const where = isMapping(field) && Object.hasOwn(field, 'type') ? `${at}/type` : at;
-            return [{ at: where, message: isMapping(field) && field.type === undefined ? 'must have a type' : `must be one of ${[...fieldTypes.keys()].join(', ')}` }];
+            return [{ at: where, message: isMapping(field) && field.type === undefined ? 'must have a type' : `must be one of ${[...fieldTypes.keys()].join(', ')}, or a formula beginning with =` }];
         }
         // A type alone is a mapping of nothing else, which says what a choice or a relation lacks. A key
         // left empty is not set, and the default is read by its text.
@@ -304,8 +442,20 @@ function fieldErrors(metadata: unknown): MetadataProblem[] {
         }
         return found;
     });
-    const isKeyed = key === undefined || key === null || Object.hasOwn(fields, String(key));
-    return isKeyed ? problems : [...problems, { at: '/table/key', message: `names no field of the table: "${describeValue(key)}"` }];
+    if (key !== undefined && key !== null && !Object.hasOwn(fields, String(key))) {
+        problems.push({ at: '/table/key', message: `names no field of the table: "${describeValue(key)}"` });
+    }
+    else if (isComputed(fields[String(key)])) {
+        problems.push({ at: '/table/key', message: `names a column that is worked out, where a row is named by one recorded: "${describeValue(key)}"` });
+    }
+    else if (key !== undefined && key !== null && Object(fields[String(key)]).required === false) {
+        problems.push({ at: `/table/fields/${pointer(String(key))}/required`, message: 'must not be false for the key of the table, which every row has' });
+    }
+    const all = Object.values(fields);
+    if (all.length > 0 && all.every(isComputed)) {
+        problems.push({ at: '/table/fields', message: 'must have a field to record, not only ones worked out' });
+    }
+    return [...problems, ...arrangementErrors((metadata as { table: Record<string, unknown> }).table, fields)];
 }
 
 function isLegacyTaskKey(error: DefinedError): boolean {
