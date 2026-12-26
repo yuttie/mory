@@ -278,7 +278,13 @@ pub fn schema_of(note: &str, metadata: Option<&Value>) -> Option<Schema> {
             Some(key) if schema.columns.iter().any(|column| column.name == key && column.formula.is_some()) => {
                 schema.problems.push(format!("The key {key} is worked out, where one is recorded: another row could come to be named so."));
             },
-            Some(key) => schema.key = Some(key),
+            Some(key) => {
+                // Still the key: what names its rows is not lost with it.
+                if fields.iter().any(|(name, field)| scalar(name).as_ref() == Some(&key) && field.get("required") == Some(&Value::Bool(false))) {
+                    schema.problems.push(format!("The field {key} says it is not required, but it is the key, which every row has."));
+                }
+                schema.key = Some(key);
+            },
             None => schema.problems.push("The key names no field of the table.".to_owned()),
         },
     }
@@ -358,6 +364,9 @@ fn field(note: &str, name: &str, declared: &Value) -> Result<Column, String> {
             column.unit = text("unit")?;
             if let Some(step) = declared.get("step").filter(|step| !step.is_null()) {
                 column.step = Some(step.as_f64().filter(|step| step.is_finite() && *step > 0.0).ok_or("its step is not a number above 0")?);
+                if column.kind == Kind::Integer && column.step.is_some_and(|step| step.fract() != 0.0) {
+                    return Err("its step is no whole number, as what it steps through is".to_owned());
+                }
             }
             if let Some(options) = declared.get("options").filter(|options| !options.is_null()) {
                 column.options = options_of(options)?;

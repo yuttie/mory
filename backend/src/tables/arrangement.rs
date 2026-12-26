@@ -125,6 +125,15 @@ fn names(declared: &Value, key: &str) -> Result<Vec<String>, String> {
     names.ok_or_else(|| format!("its {key} names no columns"))
 }
 
+/// The columns `key` chooses among all, which it is left out for: a list of none would read as none.
+fn chosen(declared: &Value, key: &str) -> Result<Vec<String>, String> {
+    let chosen = names(declared, key)?;
+    if chosen.is_empty() && declared.get(key).is_some_and(Value::is_sequence) {
+        return Err(format!("its {key} is an empty list: leave it out for all the columns"));
+    }
+    Ok(chosen)
+}
+
 fn only(declared: &Value, known: &[&str]) -> Result<(), String> {
     let keys = match declared {
         Value::Null => return Ok(()),
@@ -153,13 +162,17 @@ fn view(name: &str, declared: &Value, schema: &Schema) -> Result<Arrangement, St
         sum: names(declared, "sum")?,
         sort: declared.get("sort").filter(|sort| !sort.is_null()).map(sort).transpose()?,
         filters: Vec::new(),
-        columns: names(declared, "columns")?,
+        columns: chosen(declared, "columns")?,
     };
     for name in view.group.iter().chain(&view.sum).chain(view.sort.as_ref().map(|sort| &sort.key)).chain(&view.columns) {
         column(schema, name)?;
     }
     for name in &view.sum {
         summed(column(schema, name)?)?;
+        // A sum is shown under its column.
+        if !view.columns.is_empty() && !view.columns.contains(name) {
+            return Err(format!("its sum of {name} has no place to be shown: add {name} to its columns too"));
+        }
     }
     match declared.get("where") {
         None | Some(Value::Null) => {},
@@ -241,7 +254,7 @@ fn action(note: &str, name: &str, declared: &Value, schema: &Schema, of_row: boo
             None => Ok(()),
         }
     };
-    let edit = names(declared, "edit")?;
+    let edit = chosen(declared, "edit")?;
     if into.is_none() {
         edit.iter().try_for_each(|name| writable(name))?;
     }
