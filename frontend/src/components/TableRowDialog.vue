@@ -16,11 +16,14 @@
             v-bind:subtitle="begun === undefined ? undefined : `Add to ${name}`"
         >
             <v-card-text>
-                <!-- Drawn anew for each row an action goes on to, for the focus to begin in it. -->
+                <!-- Drawn anew for each row an action goes on to, for the focus to begin in it. What is
+                     typed while moried is waited for would be in no row, so none is taken then; a
+                     disabled form would lose the focus as well. -->
                 <v-form
                     v-bind:id="formId"
                     v-bind:key="round"
                     ref="form"
+                    v-bind:readonly="busy"
                     v-on:submit.prevent="save"
                     v-on:focusin="onFocus"
                 >
@@ -81,7 +84,7 @@
                             v-bind:rules="rulesOf(column)"
                             v-bind:disabled="column.unread"
                             v-bind:autofocus="index === firstTyped"
-                            clearable
+                            v-bind:clearable="!busy"
                             auto-select-first
                             hide-details="auto"
                             v-on:update:model-value="set(column, $event ?? '')"
@@ -542,6 +545,10 @@ function set(column: TableColumn, value: string): void {
 }
 
 function setChoice(column: TableColumn, value: string | string[] | undefined): void {
+    // The chips of a read-only form can be pressed all the same.
+    if (busy.value) {
+        return;
+    }
     set(column, Array.isArray(value) ? value.map((part) => part.trim()).filter((part) => part !== '').join(SEPARATOR) : value ?? '');
 }
 
