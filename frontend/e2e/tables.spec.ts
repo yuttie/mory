@@ -670,3 +670,31 @@ test('stays with a row where something was typed to pick by and not picked, thou
     await next.getByRole('button', { name: 'Show all fields' }).click();
     await expect(next.getByRole('combobox', { name: 'food' })).toHaveValue('rice');
 });
+
+for (const { note, what } of [
+    { note: SETS.replace('    row_actions:\n', '    row_actions:\n        Heavier: { set: { weight: =weight + 100 } }\n'), what: 'as it is by then' },
+    { note: SETS.replace(/ {8}Next set: .*\n/, ''), what: 'no longer there, the row saved and closed' },
+]) {
+    test(`goes on with an action ${what}, its note changed elsewhere meanwhile`, async ({ context, page }) => {
+        const repository = await mockBackend(context, TRAINING);
+        await page.goto('/note/sets.md');
+        await rows(page).filter({ hasText: '42.5 kg' }).click();
+        const form = page.getByRole('dialog');
+        await form.getByLabel('weight').fill('50');
+        await page.evaluate(([url, content]) => fetch(url, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ Save: { content, message: 'Changed elsewhere' } }),
+        }), [`${API_URL}notes/sets.md`, note]);
+        await form.getByRole('button', { name: 'Next set' }).click();
+        if (note.includes('Next set')) {
+            await form.getByRole('button', { name: 'Show all fields' }).click();
+            await expect(form.getByLabel('set')).toHaveValue('2');
+        }
+        else {
+            await expect(form).toBeHidden();
+            await expect(page.getByText('The row of Sets was saved, but there is no action Next set any more')).toBeVisible();
+        }
+        expect(repository.tableChanges.map(({ changes }) => changes)).toEqual([[{ kind: 'update', row: 3, values: { weight: '50' } }]]);
+    });
+}

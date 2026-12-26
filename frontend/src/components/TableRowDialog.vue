@@ -625,9 +625,18 @@ async function goOnWith(action: TableAction): Promise<void> {
             return;
         }
         const place = row === null || isTouched.value ? await writtenAt(written) : row;
-        if (place !== null && open.value) {
-            emit('next', begunBy(made.value!, action, place), into);
+        if (place === null || !open.value) {
+            return;
         }
+        // As the table read with the row has it: what a formula comes to is known by a number of its own
+        // in each reading, which changes with the actions.
+        const known = made.value!.row_actions.find((one) => one.name === action.name && one.into === action.into);
+        if (known === undefined) {
+            appStore.tellLate(`The row of ${name.value} was saved, but there is no action ${action.name} any more to go on with.`);
+            open.value = false;
+            return;
+        }
+        emit('next', begunBy(made.value!, known, place), into);
     }
     finally {
         busy.value = false;
