@@ -48,7 +48,7 @@ export interface TableFilter {
 }
 
 /// What a new row is begun with, for its reader to go over the fields of `edit`: all, where none is
-/// named.
+/// named. A column neither `set` nor under `copy` has its default, or nothing.
 export interface TableAction {
     name: string;
     into?: string;

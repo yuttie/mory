@@ -100,9 +100,9 @@ test('opens as text a file named in capitals, which no table is read from', asyn
     await expect(page.locator('.cm-content').getByText('pen,130')).toBeVisible();
 });
 
-test('begins each row after another with the time it is by then, where an action says so', async ({ context, page }) => {
+test('begins each row after another with the time it is by then, unless its action copies it', async ({ context, page }) => {
     const repository = await mockBackend(context, {
-        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n    row_actions:\n        Lap: { set: { at: =now } }\n---\n\n# Runs\n',
+        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n    row_actions:\n        Lap: { copy: lap }\n---\n\n# Runs\n',
     });
     await page.clock.install({ time: new Date('2026-12-20T00:00:00Z') });
     await page.goto('/note/run.md');
@@ -427,8 +427,8 @@ table:
     actions:
         South: { set: { day: =today, depot: south, trip: 1 }, edit: [weight, boxes] }
     row_actions:
-        Next trip: { set: { trip: =trip + 1 }, edit: [boxes] }
-        Same today: { set: { day: =today } }
+        Next trip: { copy: [day, depot, weight, boxes], set: { trip: =trip + 1 }, edit: [boxes] }
+        Same today: { copy: [depot, trip, weight, boxes], set: { day: =today } }
 ---
 
 # Loads
