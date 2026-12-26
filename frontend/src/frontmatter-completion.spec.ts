@@ -450,6 +450,7 @@ describe('completionsAt, a table', () => {
         // A text adds up to nothing.
         expect(labels(arranged('  views:\n    a: { sum: | }\n'))).toEqual(['n', 'twice']);
         expect(labels(arranged('  views:\n    a: { sum: [n, |] }\n'))).toEqual(['twice']);
+        expect(labels(arranged('  views:\n    a: { descending: | }\n'))).toEqual(['true', 'false']);
         expect(labels(arranged('  views:\n    a: { where: { n: 1, | } }\n'), true)).toEqual(['name', 'twice']);
         // Nothing is written where a value is worked out.
         expect(labels(arranged('  actions:\n    a: { edit: | }\n'))).toEqual(['name', 'n']);

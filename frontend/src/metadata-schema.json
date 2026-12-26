@@ -790,7 +790,10 @@
                     "description": "The column the rows are in the order of: the last recorded first, unless said.",
                     "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-key" }]
                 },
-                "descending": { "description": "Whether the greatest, or the latest, comes first.", "type": ["boolean", "null"] },
+                "descending": {
+                    "description": "Whether the greatest, or the latest, comes first.",
+                    "oneOf": [{ "type": "null" }, { "type": "boolean" }]
+                },
                 "where": {
                     "description": "What the rows listed hold: under each column a value, or a list of those it may be. For a date, last 10d or last 2w too.",
                     "oneOf": [
