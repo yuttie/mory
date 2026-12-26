@@ -135,10 +135,12 @@ impl<'a> Calculation<'a> {
             Expression::Call(_, of) => of.iter().try_for_each(number).map(|()| Kind::Number),
             Expression::Rows(function, link, of) => {
                 let (there, _) = self.naming(csv, link)?;
-                match (function, of) {
-                    (Function::Count, _) | (_, None) => Ok(Kind::Integer),
-                    (Function::Min | Function::Max, Some(of)) if self.kind_of(&there, of)? == Kind::Date => Ok(Kind::Date),
-                    (_, Some(of)) if is_numeric(self.kind_of(&there, of)?) => Ok(Kind::Number),
+                // Asked once: asked again, each function within another would double what is asked.
+                let taken = of.as_ref().map(|of| self.kind_of(&there, of)).transpose()?;
+                match (function, taken) {
+                    (_, None) => Ok(Kind::Integer),
+                    (Function::Min | Function::Max, Some(Kind::Date)) => Ok(Kind::Date),
+                    (_, Some(kind)) if is_numeric(kind) => Ok(Kind::Number),
                     _ => Err(format!("what is taken of the rows of {there} is no number")),
                 }
             },
