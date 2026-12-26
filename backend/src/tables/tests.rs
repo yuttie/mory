@@ -665,7 +665,7 @@ fn a_column_worked_out_is_written_nowhere() {
 fn an_action_adds_the_row_it_begins() {
     let fixture = shipping();
     let act = |path: &str, action: &str, row: Option<usize>, given: &[(&str, &str)]| {
-        super::act(&fixture.repo, path, &version(&fixture, path), action, row, &values(given), None)
+        super::act(&fixture.repo, path, Versions { own: &version(&fixture, path), into: Some(&version(&fixture, "freight/loads.md")) }, action, row, &values(given), None)
     };
     act("freight/loads.md", "Next trip", Some(0), &[("boxes", "9")]).unwrap().unwrap();
     // Nothing of the note about the row, which it does not copy.
@@ -683,16 +683,16 @@ fn an_action_adds_the_row_it_begins() {
     let why = |result: Result<Option<Changed>>| result.unwrap_err().to_string();
     assert_eq!(why(act("freight/loads.md", "Next trip", None, &[])), "freight/loads.md has no action Next trip. The ones taken with no row: Begin.");
     assert_eq!(why(act("freight/loads.md", "Next trip", Some(99), &[])), "There is no row 99.");
-    let stale = super::act(&fixture.repo, "freight/loads.md", "0", "Begin", None, &values(&[]), None);
+    let stale = super::act(&fixture.repo, "freight/loads.md", Versions { own: "0", into: None }, "Begin", None, &values(&[]), None);
     assert!(why(stale).starts_with("The table is no longer at 0"));
 
     // A version names the table however it is spelt, as it does for the rows a tool adds itself.
     let spellings: [fn(String) -> String; 3] = [|id| format!("W/\"{id}\""), |id| id.to_uppercase(), |id| format!(" \"{id}\" ")];
     for spelt in spellings {
         let named = spelt(version(&fixture, "freight/loads.md"));
-        assert!(super::act(&fixture.repo, "freight/loads.md", &named, "Begin", None, &values(&[]), None).is_ok(), "{named}");
+        assert!(super::act(&fixture.repo, "freight/loads.md", Versions { own: &named, into: None }, "Begin", None, &values(&[]), None).is_ok(), "{named}");
     }
-    let blank = super::act(&fixture.repo, "freight/loads.md", " ", "Begin", None, &values(&[]), None);
+    let blank = super::act(&fixture.repo, "freight/loads.md", Versions { own: " ", into: None }, "Begin", None, &values(&[]), None);
     assert!(why(blank).starts_with("The table is no longer at"));
 }
 
@@ -707,8 +707,28 @@ fn a_number_named_alone_is_given_as_it_was_recorded() {
     ] {
         crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
     }
-    act(&fixture.repo, "shelf.md", &version(&fixture, "shelf.md"), "Take", Some(0), &values(&[]), None).unwrap().unwrap();
+    act(&fixture.repo, "shelf.md", Versions { own: &version(&fixture, "shelf.md"), into: Some("absent") }, "Take", Some(0), &values(&[]), None).unwrap().unwrap();
     assert_eq!(text(&fixture, "taken.csv"), "code,place\n4901234567894,139.7671248301\n");
+}
+
+/// The table that declares it stays as it was, so its version tells nothing of a row added already.
+#[test]
+fn an_action_into_another_table_made_again_adds_its_row_once() {
+    let fixture = shipping();
+    let own = version(&fixture, "freight/depot.md");
+    let act = |into: Option<&str>| super::act(&fixture.repo, "freight/depot.md", Versions { own: &own, into }, "Send", Some(2), &values(&[]), None);
+    let rows = || text(&fixture, "freight/loads.csv").lines().count();
+    let before = rows();
+    let read = version(&fixture, "freight/loads.md");
+    let added = act(Some(&read)).unwrap().unwrap();
+    let again = act(Some(&read)).unwrap().unwrap();
+    assert_eq!((again.commit, again.version, rows()), (None, added.version.clone(), before + 1));
+    // Asked for of the table as the first left it, it is a second one.
+    assert!(act(Some(&added.version)).unwrap().unwrap().commit.is_some());
+    assert_eq!(rows(), before + 2);
+    let unnamed = act(None).unwrap_err().to_string();
+    assert_eq!(unnamed, "Send adds a row to freight/loads.csv, so name that table's version too, as into_version. read_table gives it.");
+    assert_eq!(rows(), before + 2);
 }
 
 #[test]
@@ -731,7 +751,7 @@ fn an_action_begins_a_row_from_the_defaults_and_copies_only_what_it_names() {
         ("Again", Some(1), format!("{today},paper,")),
         ("Twice", Some(0), format!("{today},pen,6")),
     ] {
-        super::act(&fixture.repo, "t.md", &version(&fixture, "t.md"), action, row, &values(&[]), None).unwrap().unwrap();
+        super::act(&fixture.repo, "t.md", Versions { own: &version(&fixture, "t.md"), into: None }, action, row, &values(&[]), None).unwrap().unwrap();
         assert_eq!(text(&fixture, "t.csv").lines().last().unwrap(), begun, "{action} of {row:?}");
     }
 }
