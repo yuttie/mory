@@ -651,3 +651,22 @@ test('shows a field an action passes over where what it holds is not taken', asy
     await added.getByRole('button', { name: 'Add', exact: true }).click();
     await expect.poll(() => lastAdded(repository)).toEqual({ n: '7', m: '5' });
 });
+
+test('stays with a row where something was typed to pick by and not picked, though it reads as it did', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { copy: [day, food], edit: [amount] }\n---\n\n# Meals'),
+    });
+    await page.goto('/note/log/meals.md');
+    await rows(page).filter({ hasText: 'egg' }).click();
+    const form = page.getByRole('dialog').filter({ hasText: 'Change a row of Meals' });
+    await page.getByRole('combobox', { name: 'food' }).fill('ri');
+    await form.getByRole('button', { name: 'Another' }).click();
+    await expect(form.getByText('“ri” was typed here')).toBeVisible();
+    // Picked, it is saved, and the next begun from it.
+    await pickFood(page, 'rice');
+    await form.getByRole('group', { name: 'Save, then' }).getByRole('button', { name: 'Another' }).click();
+    const next = page.getByRole('dialog').filter({ hasText: 'Add to Meals' });
+    await next.getByRole('button', { name: 'Show all fields' }).click();
+    await expect(next.getByRole('combobox', { name: 'food' })).toHaveValue('rice');
+});
