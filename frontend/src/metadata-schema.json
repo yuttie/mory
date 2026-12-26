@@ -489,8 +489,8 @@
                     "examples": ["kg", "cm"]
                 },
                 "step": {
-                    "description": "What the arrows of its field add and take away.",
-                    "type": "number",
+                    "description": "What the arrows of its field add and take away: a whole number too.",
+                    "type": "integer",
                     "exclusiveMinimum": 0,
                     "examples": [1, 5]
                 }
@@ -785,7 +785,7 @@
                     "description": "The column whose rows alike go together, a datetime's by its day.",
                     "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-key" }]
                 },
-                "sum": { "description": "The columns of numbers to add up, for each group and for all.", "$ref": "#/definitions/table-names" },
+                "sum": { "description": "The columns of numbers to add up, for each group and for all: of those under columns, where it is there.", "$ref": "#/definitions/table-names" },
                 "sort": {
                     "description": "The column the rows are in the order of, or a mapping of it and which way: the last recorded first, unless said.",
                     "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-key" }, { "$ref": "#/definitions/table-sort" }]

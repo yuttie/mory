@@ -301,6 +301,12 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
         const options = isMapping(field) ? field.options : field;
         return Array.isArray(options) ? options.map(String) : null;
     };
+    // Of one that chooses among all the columns, which it is left out for: an empty list would read as none.
+    const chosen = (value: unknown, at: string): void => {
+        if (Array.isArray(value) && value.length === 0) {
+            problems.push({ at, message: 'must name a column, or be left out for all of them' });
+        }
+    };
     const known = (name: unknown, at: string): boolean => {
         const isThere = Object.hasOwn(fields, String(name));
         if (!isThere) {
@@ -335,6 +341,11 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
                 }
             }
         }
+        chosen(view.columns, `${at}/columns`);
+        const shown = listed(view.columns).map(String);
+        for (const column of shown.length === 0 ? [] : listed(view.sum).filter((column) => Object.hasOwn(fields, String(column)) && !shown.includes(String(column)))) {
+            problems.push({ at: `${at}/sum`, message: `adds up a column that is not among those shown, under columns: "${describeValue(column)}"` });
+        }
         for (const [column, wanted] of entriesOf(view.where)) {
             const there = `${at}/where/${pointer(column)}`;
             const field = fields[column];
@@ -365,6 +376,7 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
         }
         const at = `/table/${key}/${pointer(name)}`;
         const isInto = key === 'row_actions' && action.into !== undefined && action.into !== null;
+        chosen(action.edit, `${at}/edit`);
         for (const column of isInto ? [] : listed(action.edit)) {
             writable(column, `${at}/edit`);
         }
@@ -435,6 +447,9 @@ function fieldErrors(metadata: unknown): MetadataProblem[] {
     }
     else if (isComputed(fields[String(key)])) {
         problems.push({ at: '/table/key', message: `names a column that is worked out, where a row is named by one recorded: "${describeValue(key)}"` });
+    }
+    else if (key !== undefined && key !== null && Object(fields[String(key)]).required === false) {
+        problems.push({ at: `/table/fields/${pointer(String(key))}/required`, message: 'must not be false for the key of the table, which every row has' });
     }
     const all = Object.values(fields);
     if (all.length > 0 && all.every(isComputed)) {
