@@ -316,6 +316,10 @@ pub struct ActionArgs {
     pub path: String,
     /// The `version` read_table gave with the row numbers.
     pub version: String,
+    /// For an action with `into`, and needed there: the `version` read_table gave of the table it adds
+    /// the row to, or the one the last change of that table answered with.
+    #[serde(default)]
+    pub into_version: Option<String>,
     /// The name of one of the table's `actions`, or of its `row_actions` with `row`.
     pub action: String,
     /// The number of the row a row action is taken of.
@@ -335,7 +339,8 @@ pub async fn act(state: &AppState, args: ActionArgs) -> Result<CallToolResult, E
         Ok(path) => path,
         Err(message) => return Ok(tool_error(message)),
     };
-    match state.act_on_table(&path, &args.version, &args.action, args.row, &args.values.unwrap_or_default(), args.message.as_deref()).await {
+    let versions = crate::tables::Versions { own: &args.version, into: args.into_version.as_deref() };
+    match state.act_on_table(&path, versions, &args.action, args.row, &args.values.unwrap_or_default(), args.message.as_deref()).await {
         Ok(Some(changed)) => json_result(&answer(&changed)),
         Ok(None) => Ok(no_table(&path)),
         Err(e) => Ok(failed(&format!("take the action {} of {path}", args.action), e)),

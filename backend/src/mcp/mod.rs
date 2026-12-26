@@ -932,9 +932,11 @@ impl Mory {
                        exercise. Either begins the new row with the default of each column, as \
                        add_table_rows does: those under `copy` take what row `row` holds instead, \
                        and those under `set` what is given there. One with `into` adds the row to \
-                       that table. `values` go before all of these: give those of the columns \
-                       under `edit`, which are the ones to be gone over each time. Nothing is \
-                       added where the table changed since `version`.",
+                       that table, and asks for its version as `into_version`: a call made again \
+                       with the same one, as after an answer that was lost, adds the row once. \
+                       `values` go before all of these: give those of the columns under `edit`, \
+                       which are the ones to be gone over each time. Nothing is added where the \
+                       table changed since `version`.",
         annotations(title = "Run a table's action", read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
     )]
     pub async fn run_table_action(

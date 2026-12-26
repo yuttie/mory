@@ -1087,13 +1087,21 @@ fn making(index: &Index, path: &str) -> Result<()> {
     }
 }
 
+/// The versions an action is taken over: of the table that declares it, whose row it may be of, and
+/// of the one it adds the row to, where that is another.
+#[derive(Debug, Clone, Copy)]
+pub struct Versions<'a> {
+    pub own: &'a str,
+    pub into: Option<&'a str>,
+}
+
 /// Add the row an action begins, as the web app's reader who changes nothing but `values` of it
 /// would: one of `actions`, or a row action of the row at `row` in the version named. `None` where
 /// there is no table.
 pub(crate) fn act(
     repo: &Repository,
     path: &str,
-    version: &str,
+    versions: Versions,
     action: &str,
     row: Option<usize>,
     values: &Values,
@@ -1109,9 +1117,17 @@ pub(crate) fn act(
         let known = if known.is_empty() { "none".to_owned() } else { known.join(", ") };
         return Err(Refused(format!("{path} has no {kind} {action}. The ones taken with {of}: {known}.")).into());
     };
-    if !models::same_version(version, &table.version) {
-        return Err(Refused(format!("The table is no longer at {version}, so nothing was added. Read it again.")).into());
+    if !models::same_version(versions.own, &table.version) {
+        return Err(Refused(format!("The table is no longer at {}, so nothing was added. Read it again.", versions.own)).into());
     }
+    let to = taken.into.as_ref().unwrap_or(&table.csv);
+    // Another table's is for whoever asks to name, as for any row added there: this one stays at its
+    // version, so a call made again after its answer was lost could not be told from a second row.
+    let version = match versions.into {
+        _ if *to == table.csv => &table.version,
+        Some(version) => version,
+        None => return Err(Refused(format!("{action} adds a row to {to}, so name that table's version too, as into_version. read_table gives it.")).into()),
+    };
     let mut begun = Values::new();
     if let Some(row) = row {
         let cells = table.rows.get(row).ok_or_else(|| Refused(format!("There is no row {row}.")))?;
@@ -1128,9 +1144,7 @@ pub(crate) fn act(
     }
     begun.extend(values.clone());
     // A column it says nothing of takes its default, as in any row added.
-    let to = taken.into.as_ref().unwrap_or(&table.csv);
-    let version = if *to == table.csv { table.version.clone() } else { read(repo, to)?.map_or("absent".to_owned(), |there| there.version) };
-    commit(repo, to, &version, &[Change::Add { values: begun }], message)
+    commit(repo, to, version, &[Change::Add { values: begun }], message)
 }
 
 fn message_for(csv: &str, changes: &[Change]) -> String {
@@ -1746,8 +1760,8 @@ impl models::AppState {
     }
 
     /// Take an action of a table as `act` does.
-    pub async fn act_on_table(&self, path: &str, version: &str, action: &str, row: Option<usize>, values: &Values, message: Option<&str>) -> Result<Option<Changed>> {
-        let changed = act(&self.repo.lock().unwrap(), path, version, action, row, values, message)?;
+    pub async fn act_on_table(&self, path: &str, versions: Versions<'_>, action: &str, row: Option<usize>, values: &Values, message: Option<&str>) -> Result<Option<Changed>> {
+        let changed = act(&self.repo.lock().unwrap(), path, versions, action, row, values, message)?;
         if changed.as_ref().is_some_and(|changed| changed.commit.is_some()) {
             self.nudge_cache().await;
         }
