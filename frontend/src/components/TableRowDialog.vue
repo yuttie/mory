@@ -377,6 +377,7 @@ watch([open, () => props.begun], ([isOpen, begun], [wasOpen, before]) => {
     }
     else if (isOpen && begun !== before) {
         begin();
+        passOverLeft();
         void nextTick(focusFirst);
     }
 }, { immediate: true });
@@ -400,6 +401,43 @@ function begin(): void {
         }
     }
     isToSelect = props.begun !== undefined && firstTyped.value >= 0;
+}
+
+// What is left of a double click on the action gone on with comes where something of the next row is by
+// then, as another action or Add, and beside a dialog that is less high: it presses nothing. It ends with
+// the next press, so nothing is to be undone as the dialog goes.
+const PRESSES = ['pointerdown', 'mousedown', 'click'] as const;
+let wentOnAt = 0;
+let isLeft = false;
+
+function passOverLeft(): void {
+    wentOnAt = performance.now();
+    isLeft = true;
+    for (const type of PRESSES) {
+        window.addEventListener(type, passOver, true);
+    }
+}
+
+function passOver(event: MouseEvent): void {
+    if (event.type === 'pointerdown') {
+        // A browser may count each tap of two as the first. Nobody has seen the row this soon.
+        isLeft = (event as PointerEvent).pointerType !== 'mouse' && performance.now() - wentOnAt < 300;
+        return;
+    }
+    // One of a key is of no press.
+    if (event.detail === 0) {
+        return;
+    }
+    isLeft ||= event.detail > 1;
+    if (isLeft) {
+        // Of the button going down too, which would take the focus from the field.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+    }
+    for (const type of PRESSES) {
+        window.removeEventListener(type, passOver, true);
+    }
 }
 
 // Vuetify's autofocus goes to the first input of a field, which is a hidden one in a field to pick by

@@ -820,3 +820,71 @@ for (const [type, name] of [['choices', 'of several values'], ['{ type: relation
         await expect(what).toBeFocused();
     });
 }
+
+const PRESSED_TWICE = {
+    'log.md': '---\ntable:\n    fields:\n        a: text\n        b: text\n        n: number\n    row_actions:\n        Again: { copy: [a, n] }\n        Count: { copy: [a, n], edit: [n] }\n---\n\n# Log\n',
+    'log.csv': 'a,b,n\nx,y,1\n',
+};
+
+for (const hasTouch of [false, true]) {
+    test.describe(hasTouch ? 'by touch' : 'with a mouse', () => {
+        test.use({ hasTouch });
+
+        test('adds nothing by the second press of a double one on an action', async ({ context, page }) => {
+            const repository = await mockBackend(context, PRESSED_TWICE);
+            await page.goto('/note/log.md');
+            const form = page.getByRole('dialog');
+            // Both at one place, whatever is there by the second.
+            const pressTwice = async (name: string) => {
+                const { x, y, width, height } = (await form.getByRole('button', { name, exact: true }).boundingBox())!;
+                const [left, top] = [x + width / 2, y + height / 2];
+                if (hasTouch) {
+                    await page.touchscreen.tap(left, top);
+                    await page.waitForTimeout(100);
+                    await page.touchscreen.tap(left, top);
+                }
+                else {
+                    await page.mouse.dblclick(left, top, { delay: 50 });
+                }
+            };
+            // A dialog moves as it opens.
+            const settled = () => page.waitForTimeout(400);
+            await rows(page).first().click();
+            await expect(form.getByText('From this row')).toBeVisible();
+            await settled();
+            await pressTwice('Again');
+            await expect(form.getByLabel('b', { exact: true })).toBeFocused();
+            await settled();
+            expect(repository.tableChanges).toEqual([]);
+            await pressTwice('Again');
+            await expect(form.getByText('1 added')).toBeVisible();
+            await settled();
+            expect(repository.tableChanges).toHaveLength(1);
+            // The dialog is less high for a single field, and something else is there.
+            await pressTwice('Count');
+            await expect(form.getByText('2 added')).toBeVisible();
+            await expect(form.getByLabel('n', { exact: true })).toBeFocused();
+            await settled();
+            await expect(form.getByLabel('n', { exact: true })).toBeFocused();
+            expect(repository.tableChanges).toHaveLength(2);
+        });
+
+        test('goes on at each press of an action made after another', async ({ context, page }) => {
+            const repository = await mockBackend(context, PRESSED_TWICE);
+            await page.goto('/note/log.md');
+            await rows(page).first().click();
+            const form = page.getByRole('dialog');
+            const action = form.getByRole('button', { name: 'Again' });
+            await expect(form.getByText('From this row')).toBeVisible();
+            for (let times = 0; times < 4; times += 1) {
+                await (hasTouch ? action.tap() : action.click());
+                await page.waitForTimeout(600);
+            }
+            await action.press('Enter');
+            await expect(form.getByText('4 added')).toBeVisible();
+            await action.press(' ');
+            await expect(form.getByText('5 added')).toBeVisible();
+            await expect.poll(() => repository.tableChanges.length).toBe(5);
+        });
+    });
+}
