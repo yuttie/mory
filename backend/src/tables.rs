@@ -1544,8 +1544,8 @@ pub(crate) fn carried(repo: &Repository, index: &Index, renames: &mut Vec<(Strin
 }
 
 /// Have the tables go on naming what `renames` moved, in `index`, which holds it moved already:
-/// the file a relation names, and the note a row does. One whose schema cannot be edited in place
-/// is left, and says itself that it names no table.
+/// the file a relation names, and the note a row does. What of a schema cannot be edited in place is
+/// left, and says itself that it names no table.
 pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, String)]) -> Result<()> {
     let files = Files::new(repo, index);
     // A table without a row yet has no CSV file to be moved or found by, but it names others and is
@@ -1612,10 +1612,12 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
         }
         if !edits.is_empty() {
             if let Some(Ok(text)) = files.text(&note) {
-                match edits.iter().try_fold(text, |text, (place, from, to)| respelt_in(&text, place, from, to)) {
-                    Some(text) => written.push((note.clone(), text)),
-                    None => tracing::warn!("The table of {} was left naming where another was", note),
-                }
+                // Each by itself: a formula over several lines is found nowhere, and keeps no relation back.
+                let edited = edits.iter().fold(text, |text, (place, from, to)| respelt_in(&text, place, from, to).unwrap_or_else(|| {
+                    tracing::warn!("The table of {} was left naming where another was, at {}", note, place.join("."));
+                    text
+                }));
+                written.push((note.clone(), edited));
             }
         }
         if schema.columns.iter().any(|column| column.kind == Kind::Note) {

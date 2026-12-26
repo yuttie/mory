@@ -747,6 +747,17 @@ fn a_table_moved_is_followed_by_the_formulas_and_actions_that_name_it() {
     assert_eq!(column_of(&view, "typical"), ["46.25", "20", ""]);
 }
 
+#[test]
+fn a_formula_that_cannot_be_edited_in_place_keeps_no_other_from_following() {
+    let fixture = shipping();
+    let note = "---\ntable:\n    key: name\n    fields:\n        name: text\n        typical: >-\n            =average(\"loads.csv\",\n            weight)\n        \
+        loads: =count(\"loads.csv\")\n        first: { type: relation, to: loads.csv }\n---\n# Depots\n";
+    crate::models::commit_save(&fixture.repo, "freight/depot.md", note.as_bytes(), "Change").unwrap();
+    commit_rename_in_place(&fixture.repo, "freight/loads.md", "all.md", None, false).unwrap();
+    let followed = note.replace("count(\"loads.csv\")", "count(\"all.csv\")").replace("to: loads.csv", "to: all.csv");
+    assert!(text(&fixture, "freight/depot.md").ends_with(&followed["---\n".len()..]));
+}
+
 /// `frontend/src/tables.spec.ts` holds the web app to the same views.
 #[test]
 fn views_show_what_the_fixture_says() {
