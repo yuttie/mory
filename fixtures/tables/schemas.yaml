@@ -65,6 +65,10 @@ read:
               copy:
     # A mapping left empty is not set.
     - table: { fields: { day: date }, views: , actions: , row_actions: }
+    - table:
+          fields: { day: date, at: datetime, slot: [am, pm], tags: { type: choices, options: [x, y] }, done: checkbox, name: text, n: number, twice: =n * 2 }
+          views:
+              one: { where: { day: [2026-12-20, 2026-12-21], at: '2026-12-20 08:00:00+09:00', slot: [am, ''], tags: x;y, done: false, name: =x, n: 1.5, twice: three } }
     # White space around what quotes hold is no part of it.
     - table: { fields: { a: number, b: { formula: ' =a + 1 ' }, day: date }, views: { x: { where: { day: ['last 10d '] } } } }
 refused:
@@ -88,6 +92,15 @@ refused:
     - table: { fields: { a: number }, views: { x: { where: [a] } } }
     - table: { fields: { a: date }, views: { x: { where: { a: last month } } } }
     - table: { fields: { a: date }, views: { x: { where: { a: [last month] } } } }
+    # What no cell of the column holds, for which the view would list nothing.
+    - table: { fields: { a: date }, views: { x: { where: { a: last10d } } } }
+    - table: { fields: { a: date }, views: { x: { where: { a: =today } } } }
+    - table: { fields: { a: date }, views: { x: { where: { a: [2026-12-20, last 10d] } } } }
+    - table: { fields: { a: datetime }, views: { x: { where: { a: 2026-12-20 } } } }
+    - table: { fields: { a: checkbox }, views: { x: { where: { a: 'yes' } } } }
+    - table: { fields: { a: [am, pm] }, views: { x: { where: { a: [am, noon] } } } }
+    - table: { fields: { a: { type: choices, options: [x, y] } }, views: { x: { where: { a: z } } } }
+    - table: { fields: { a: number }, views: { x: { where: { a: three } } } }
     - table: { fields: { a: number }, views: { '': { sum: a } } }
     - table: { fields: { a: number }, actions: { ' ': { edit: a } } }
     - table: { fields: { a: number }, row_actions: { "\t": { copy: a } } }
