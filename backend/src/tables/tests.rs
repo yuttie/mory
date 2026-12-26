@@ -670,6 +670,21 @@ fn an_action_adds_the_row_it_begins() {
 }
 
 #[test]
+fn a_number_named_alone_is_given_as_it_was_recorded() {
+    let fixture = fixture();
+    let note = |rest: &str| format!("---\ntable:\n    fields:\n        code: integer\n        place: number\n{rest}---\n");
+    for (path, text) in [
+        ("shelf.md", note("    row_actions:\n        Take: { into: taken.csv, set: { code: =code, place: =place } }\n")),
+        ("shelf.csv", "code,place\n4901234567894,139.7671248301\n".to_owned()),
+        ("taken.md", note("")),
+    ] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
+    }
+    act(&fixture.repo, "shelf.md", &version(&fixture, "shelf.md"), "Take", Some(0), &values(&[]), None).unwrap().unwrap();
+    assert_eq!(text(&fixture, "taken.csv"), "code,place\n4901234567894,139.7671248301\n");
+}
+
+#[test]
 fn an_action_begins_a_row_from_the_defaults_and_copies_only_what_it_names() {
     let fixture = fixture();
     let note = "---\ntable:\n    fields:\n        day: { type: date, default: =today }\n        food: text\n        amount: { type: number, default: 1 }\n    \
