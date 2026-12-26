@@ -200,6 +200,14 @@ pub fn summed(column: &Column) -> Result<(), String> {
     }
 }
 
+/// Whether a column holds the days `last 10d` looks back over, asked of a formula as `summed` is.
+pub fn dated(column: &Column) -> Result<(), String> {
+    match column.kind {
+        Kind::Date | Kind::Datetime => Ok(()),
+        _ => Err(format!("{} holds no day to look back to", column.name)),
+    }
+}
+
 fn action(note: &str, name: &str, declared: &Value, schema: &Schema, of_row: bool) -> Result<Action, String> {
     only(declared, if of_row { &["into", "copy", "set", "edit"] } else { &["set", "edit"] })?;
     let into = match declared.get("into") {

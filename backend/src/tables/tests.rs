@@ -799,6 +799,17 @@ fn a_formula_that_cannot_be_edited_in_place_keeps_no_other_from_following() {
     assert!(text(&fixture, "gym/exercise.md").ends_with(&followed["---\n".len()..]));
 }
 
+#[test]
+fn a_view_by_a_formula_that_holds_no_day_is_said_not_to_be_read() {
+    let fixture = training();
+    let note = SETS_NOTE.replace("{ group: day, sum: volume }", "{ where: { volume: last 10d } }\n        lately: { where: { last: last 10d } }")
+        .replace("        volume: =", "        last: =exercise.last\n        volume: =");
+    crate::models::commit_save(&fixture.repo, "gym/sets.md", note.as_bytes(), "Change").unwrap();
+    let view = read(&fixture.repo, "gym/sets.md").unwrap().unwrap();
+    assert_eq!(messages(&view), ["The view daily is not read: volume holds no day to look back to."]);
+    assert_eq!(view.views.iter().map(|view| view.name.as_str()).collect::<Vec<_>>(), ["lately"]);
+}
+
 /// `frontend/src/tables.spec.ts` holds the web app to the same views.
 #[test]
 fn views_show_what_the_fixture_says() {

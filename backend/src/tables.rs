@@ -776,8 +776,10 @@ fn arranged(table: &Table, columns: &[(Column, Option<usize>)], calculation: &Ca
         return arranged;
     };
     for view in &schema.views {
-        let mut summed = view.sum.iter().filter_map(|name| columns.iter().find(|(column, _)| column.name == *name));
-        match summed.try_for_each(|(column, _)| arrangement::summed(column)) {
+        let held = |name: &String| columns.iter().map(|(column, _)| column).find(|column| column.name == *name);
+        let summed = view.sum.iter().filter_map(held).try_for_each(arrangement::summed);
+        let mut dated = view.filters.iter().filter(|filter| filter.last_days.is_some()).filter_map(|filter| held(&filter.column));
+        match summed.and_then(|()| dated.try_for_each(arrangement::dated)) {
             Ok(()) => arranged.views.push(view.clone()),
             Err(why) => found(None, None, format!("The view {} is not read: {why}.", view.name)),
         }
