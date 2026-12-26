@@ -1107,7 +1107,7 @@ pub(crate) fn act(
         let known = if known.is_empty() { "none".to_owned() } else { known.join(", ") };
         return Err(Refused(format!("{path} has no {kind} {action}. The ones taken with {of}: {known}.")).into());
     };
-    if table.version != version.trim().trim_matches('"') {
+    if !models::same_version(version, &table.version) {
         return Err(Refused(format!("The table is no longer at {version}, so nothing was added. Read it again.")).into());
     }
     let mut begun = Values::new();

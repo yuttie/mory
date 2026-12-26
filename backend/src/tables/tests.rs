@@ -658,6 +658,15 @@ fn an_action_adds_the_row_it_begins() {
     assert_eq!(why(act("gym/sets.md", "Next set", Some(99), &[])), "There is no row 99.");
     let stale = super::act(&fixture.repo, "gym/sets.md", "0", "Begin", None, &values(&[]), None);
     assert!(why(stale).starts_with("The table is no longer at 0"));
+
+    // A version names the table however it is spelt, as it does for the rows a tool adds itself.
+    let spellings: [fn(String) -> String; 3] = [|id| format!("W/\"{id}\""), |id| id.to_uppercase(), |id| format!(" \"{id}\" ")];
+    for spelt in spellings {
+        let named = spelt(version(&fixture, "gym/sets.md"));
+        assert!(super::act(&fixture.repo, "gym/sets.md", &named, "Begin", None, &values(&[]), None).is_ok(), "{named}");
+    }
+    let blank = super::act(&fixture.repo, "gym/sets.md", " ", "Begin", None, &values(&[]), None);
+    assert!(why(blank).starts_with("The table is no longer at"));
 }
 
 #[test]
