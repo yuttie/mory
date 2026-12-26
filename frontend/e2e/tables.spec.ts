@@ -698,3 +698,29 @@ for (const { note, what } of [
         expect(repository.tableChanges.map(({ changes }) => changes)).toEqual([[{ kind: 'update', row: 3, values: { weight: '50' } }]]);
     });
 }
+
+test('leaves a dialog opened while the table of an action was being read', async ({ context, page }) => {
+    await mockBackend(context, {
+        ...NOTES,
+        'log/food.md': FOOD.replace('---\n\n# Foods', '    row_actions:\n        Eat: { into: meals.csv, set: { food: =name }, edit: [amount] }\n---\n\n# Foods'),
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(`${API_URL}v2/tables/log/meals.csv`, async (route) => {
+        await held;
+        await route.fallback();
+    });
+    await page.goto('/note/log/food.md');
+    await rows(page).filter({ hasText: 'rice' }).getByRole('button', { name: 'Eat' }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = page.getByRole('dialog');
+    await expect(form.getByLabel('name')).toBeFocused();
+    await form.getByLabel('name').fill('tofu');
+    const answered = page.waitForResponse(`${API_URL}v2/tables/log/meals.csv`);
+    release();
+    await (await answered).finished();
+    await form.getByLabel('kcal').fill('70');
+    await expect(form.getByLabel('name')).toHaveValue('tofu');
+});

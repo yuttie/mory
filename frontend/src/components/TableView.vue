@@ -703,7 +703,8 @@ async function take(action: TableAction, place: number | null): Promise<void> {
         appStore.tellLate(`${action.name}: ${other} could not be read${tables.of(other).error === null ? '' : `: ${tables.of(other).error}`}`);
         return;
     }
-    if (table.csv === csv.value) {
+    // Another may have been opened while that was read, and hold what was typed.
+    if (table.csv === csv.value && !dialogIsOpen.value) {
         begin(row, other);
     }
 }
