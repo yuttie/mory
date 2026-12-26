@@ -56,13 +56,13 @@
                                     v-on:update:model-value="setChoice(column, $event)"
                                 >
                                     <v-chip
-                                        v-for="option of chipsOf(column)"
-                                        v-bind:key="option"
-                                        v-bind:value="option"
+                                        v-for="{ value, title } of chipsOf(column)"
+                                        v-bind:key="value"
+                                        v-bind:value="value"
                                         filter
                                         variant="outlined"
                                     >
-                                        {{ option }}
+                                        {{ title }}
                                     </v-chip>
                                 </v-chip-group>
                             </div>
@@ -473,8 +473,7 @@ function fill(row: RowValues): void {
     Object.assign(values, before.value);
 }
 
-// As moried works them out for a row added without them, so that its reader sees them first. A
-// checkbox shows no difference between unticked and not said, so one that must say is `false`.
+// As moried works them out for a row added without them, so that its reader sees them first.
 function defaults(): RowValues {
     const { today, now, zone } = presentIn(zones.zone);
     return Object.fromEntries(columns.value.map((column) => {
@@ -483,7 +482,7 @@ function defaults(): RowValues {
             column.name,
             written === '=today' ? today
                 : written === '=now' ? withOffset(now, zone)
-                : written ?? (column.type === 'checkbox' && column.required ? 'false' : ''),
+                : written ?? '',
         ];
     }));
 }
@@ -496,11 +495,24 @@ function isKey(column: TableColumn): boolean {
     return made.value?.key === column.name;
 }
 
-function chipsOf(column: TableColumn): string[] | null {
+interface Chip {
+    value: string;
+    title: string;
+}
+const ANSWERS: Chip[] = [{ value: 'true', title: 'Yes' }, { value: 'false', title: 'No' }];
+
+function chipsOf(column: TableColumn): Chip[] | null {
     const { options } = column;
+    // One left unticked would not tell a no from one forgotten, so a checkbox that must say, and is given
+    // nothing to say by itself, is asked.
+    if (column.type === 'checkbox') {
+        return column.required && column.default === undefined ? ANSWERS : null;
+    }
     // A value that is no option, as one written by hand, needs a field that can show it.
     const isKnown = options !== undefined && choicesOf(before.value[column.name] ?? '').every((value) => options.includes(value));
-    return (column.type === 'choice' || column.type === 'choices') && isKnown && options.length <= MAX_CHIPS ? options : null;
+    return (column.type === 'choice' || column.type === 'choices') && isKnown && options.length <= MAX_CHIPS
+        ? options.map((option) => ({ value: option, title: option }))
+        : null;
 }
 
 function itemsOf(column: TableColumn): string[] {

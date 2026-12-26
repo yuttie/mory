@@ -202,18 +202,46 @@ test('takes a datetime typed a digit at a time', async ({ context, page }) => {
     expect(repository.tableChanges[0].changes).toMatchObject([{ kind: 'update', values: { at: expect.stringMatching(/^2025-03-04 \d\d:15:30[+-]\d\d:\d\d$/) } }]);
 });
 
-test('records a checkbox that must say as unticked where it is left so', async ({ context, page }) => {
+test('asks for a checkbox that must say, and adds no row until it is answered', async ({ context, page }) => {
     const repository = await mockBackend(context, {
-        'pay.md': '---\ntable:\n    fields:\n        what: text\n        paid: { type: checkbox, required: true }\n        home: checkbox\n---\n\n# Payments\n',
+        'pay.md': '---\ntable:\n    fields:\n        paid: { type: checkbox, required: true }\n        what: text\n        home: checkbox\n        cash: { type: checkbox, required: true, default: false }\n    row_actions:\n        Next: { set: { what: =what }, edit: what }\n---\n\n# Payments\n',
     });
     await page.goto('/note/pay.md');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
-    const form = dialog(page, 'Add to Payments');
+    const form = page.getByRole('dialog');
+    const paid = (answer: string) => form.locator('.v-chip', { hasText: answer });
     await expect(form.getByLabel('what')).toBeFocused();
+    await expect(paid('Yes')).not.toHaveClass(/text-primary/);
+    await expect(paid('No')).not.toHaveClass(/text-primary/);
+    await expect(form.getByLabel('cash')).not.toBeChecked();
+
     await form.getByLabel('what').fill('rent');
     await form.getByRole('button', { name: 'Add', exact: true }).click();
-    await expect(rows(page)).toHaveCount(1);
-    expect(repository.tableChanges[0].changes).toEqual([{ kind: 'add', values: { what: 'rent', paid: 'false', home: '' } }]);
+    await expect(form.getByText('Required')).toBeVisible();
+    await paid('No').click();
+    await form.getByRole('button', { name: 'Next' }).click();
+    await expect(form.getByText('1 added')).toBeVisible();
+
+    // Asked again for the next, which the action neither answers nor shows.
+    await expect(paid('No')).toHaveCount(0);
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form.getByText('Required')).toBeVisible();
+    await expect(paid('No')).not.toHaveClass(/text-primary/);
+    await paid('Yes').click();
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(form).toBeHidden();
+    await expect.poll(() => repository.tableChanges.flatMap(({ changes }) => changes)).toEqual([
+        { kind: 'add', values: { paid: 'false', what: 'rent', home: '', cash: 'false' } },
+        { kind: 'add', values: { paid: 'true', what: 'rent', home: '', cash: 'false' } },
+    ]);
+
+    // One there already is changed as it was answered.
+    await rows(page).first().click();
+    await expect(paid('Yes')).toHaveClass(/text-primary/);
+    await paid('No').click();
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+    expect(repository.tableChanges.at(-1)?.changes).toMatchObject([{ kind: 'update', values: { paid: 'false' } }]);
 });
 
 test('says what was typed to pick by and not picked, rather than add the row without it', async ({ context, page }) => {
