@@ -220,8 +220,13 @@ function toTenDigits(number: number): string {
 }
 
 /// A number to ten digits, as moried gives one it worked out (`number_text` in
-/// `backend/src/tables/formula.rs`): what is left of 0.1 + 0.2 beyond them was recorded by nobody.
+/// `backend/src/tables/formula.rs`): what is left of 0.1 + 0.2 beyond them was recorded by nobody. A
+/// greater one keeps every digit before its point.
 export function numberText(number: number): string {
+    // Beyond 1e21 JavaScript would write an exponent.
+    if (Math.abs(number) >= 1e9 && Math.abs(number) < 1e21) {
+        return String(Math.sign(number) * Math.round(Math.abs(number)));
+    }
     const [, sign, whole, fraction = '', exponent] = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(toTenDigits(number)) ?? [];
     if (whole === undefined) {
         return String(number);
