@@ -110,6 +110,7 @@
                             v-bind:label="labelOf(column)"
                             v-bind:rules="rulesOf(column)"
                             v-bind:disabled="column.unread"
+                            v-bind:autofocus="index === firstTyped"
                             v-bind:delimiters="[SEPARATOR]"
                             multiple
                             chips

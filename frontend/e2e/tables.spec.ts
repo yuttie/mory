@@ -773,3 +773,22 @@ test('lists a row added past midnight in a view of the last days, on a page left
     await added.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(rows(page)).toHaveText([/2026-12-23/, /2026-12-22/]);
 });
+
+test('goes on to a field of several values that is typed in, as to any other', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'log.md': '---\ntable:\n    fields:\n        tags: choices\n        n: number\n    row_actions:\n        Another: { copy: [n] }\n---\n\n# Log\n',
+        'log.csv': 'tags,n\na,1\n',
+    });
+    await page.goto('/note/log.md');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = page.getByRole('dialog');
+    for (const [added, tag] of ['b', 'c'].entries()) {
+        if (added > 0) {
+            await expect(form.getByText(`${added} added`)).toBeVisible();
+        }
+        await expect(form.getByRole('combobox', { name: 'tags' })).toBeFocused();
+        await page.keyboard.type(tag);
+        await form.getByRole('button', { name: 'Another' }).click();
+    }
+    await expect.poll(() => repository.tableChanges.map(({ changes: [change] }) => (change as { values: Record<string, string> }).values)).toEqual([{ tags: 'b', n: '' }, { tags: 'c', n: '' }]);
+});
