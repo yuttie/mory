@@ -454,6 +454,12 @@ const isTold = computed({
         addedElsewhere.value.isToTell = isShown;
     },
 });
+// Told again after a dialog that was only looked at, it would be taken for that one's.
+watch(dialogIsOpen, (isOpen) => {
+    if (isOpen) {
+        addedElsewhere.value.isToTell = false;
+    }
+});
 
 // The view chosen, or `null` until one is: the first the table lists is then the one shown.
 const chosen = ref<string | null>(null);
