@@ -355,10 +355,10 @@
         >
             <v-list density="compact">
                 <v-list-item
-                    v-for="action of held.table?.row_actions ?? []"
+                    v-for="action of menuTable?.row_actions ?? []"
                     v-bind:key="action.name"
                     v-bind:title="action.name"
-                    v-on:click="takeOfRow(action, menuPlace)"
+                    v-on:click="takeOfRow(action, menuPlace, menuTable!)"
                 />
             </v-list>
         </v-menu>
@@ -390,7 +390,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useRouter, type RouteLocationRaw } from 'vue-router';
 
 import {
@@ -406,7 +406,7 @@ import { useAppStore } from '@/stores/app';
 import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
 import {
-    type BegunRow, type Ordering, type TableAction, type TableColumn, type TableGroup,
+    type BegunRow, type Ordering, type Table, type TableAction, type TableColumn, type TableGroup,
     begunBy, choicesOf, csvPathOf, datetimeText, groupsOf, isNumeric, matching, placesOf, shownText, sumsOf, widthsOf,
 } from '@/tables';
 
@@ -442,7 +442,9 @@ const begun = ref<BegunRow | null>(null);
 const into = ref('');
 const menuIsOpen = ref(false);
 const menuTarget = ref<HTMLElement | null>(null);
+// The row the menu is of, with the table as it was then: read again meanwhile, another may be there.
 const menuPlace = ref(0);
+const menuTable = shallowRef<Table | null>(null);
 // Where a row was last added other than here. It is told once the dialog is gone, which goes on to the
 // next row in the same place, and says itself how many were added.
 const addedElsewhere = ref({ isToTell: false, title: '', csv: '' });
@@ -676,26 +678,26 @@ function edit(place: number | null): void {
 }
 
 function onRowActions(event: MouseEvent, place: number): void {
-    const { row_actions: actions } = held.value.table!;
+    const table = held.value.table!;
     menuTarget.value = event.currentTarget as HTMLElement;
-    menuPlace.value = place;
-    if (actions.length === 1) {
-        takeOfRow(actions[0], place);
+    if (table.row_actions.length === 1) {
+        takeOfRow(table.row_actions[0], place, table);
         return;
     }
+    menuPlace.value = place;
+    menuTable.value = table;
     menuIsOpen.value = true;
 }
 
-function takeOfRow(action: TableAction, place: number): void {
+function takeOfRow(action: TableAction, place: number, table: Table): void {
     menuIsOpen.value = false;
     // Where the dialog gives the focus back to; the menu's item is gone by then.
     menuTarget.value?.focus({ preventScroll: true });
-    void take(action, place);
+    void take(action, place, table);
 }
 
-/// Opens the dialog on the row an action begins, of the row at `place` where it is taken of one.
-async function take(action: TableAction, place: number | null): Promise<void> {
-    const table = held.value.table!;
+/// Opens the dialog on the row an action of `table` begins, of the row at `place` where it is taken of one.
+async function take(action: TableAction, place: number | null, table = held.value.table!): Promise<void> {
     // Of the row as it is now: the table may be read again while the other one is.
     const row = begunBy(table, action, place);
     const other = action.into ?? table.csv;

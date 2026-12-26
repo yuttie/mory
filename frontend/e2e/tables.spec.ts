@@ -724,3 +724,24 @@ test('leaves a dialog opened while the table of an action was being read', async
     await form.getByLabel('price').fill('70');
     await expect(form.getByLabel('name')).toHaveValue('ruler');
 });
+
+test('takes an action of the row its menu was opened on, though the rows are read anew', async ({ context, page }) => {
+    await mockBackend(context, SHIPPING);
+    await page.goto('/note/loads.md');
+    await rows(page).filter({ hasText: '42.5 kg' }).getByRole('button', { name: 'Actions of the row' }).click();
+    const item = page.locator('.v-menu .v-list-item', { hasText: 'Next trip' });
+    await expect(item).toBeVisible();
+    // The first row is deleted on another device, which the page is told of as it is come back to.
+    await page.evaluate(([url, content]) => fetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ Save: { content, message: 'Deleted elsewhere' } }),
+    }), [`${API_URL}notes/loads.csv`, SHIPPING['loads.csv'].replace(/^2026-12-20.*\n/m, '')]);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(rows(page)).toHaveCount(3);
+    await item.click();
+    const added = dialog(page, 'Add to Loads');
+    await added.getByRole('button', { name: 'Show all fields' }).click();
+    await expect(added.getByLabel('weight')).toHaveValue('42.5');
+    await expect(added.getByLabel('trip')).toHaveValue('2');
+});
