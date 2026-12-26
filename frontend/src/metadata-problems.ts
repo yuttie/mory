@@ -365,13 +365,8 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
         }
         const at = `/table/${key}/${pointer(name)}`;
         const isInto = key === 'row_actions' && action.into !== undefined && action.into !== null;
-        if (isInto && action.copy !== undefined && action.copy !== null) {
-            problems.push({ at: `${at}/copy`, message: 'must be left out beside into: say what each column is under set' });
-        }
-        for (const list of isInto ? [] : ['copy', 'edit']) {
-            for (const column of listed(action[list])) {
-                writable(column, `${at}/${list}`);
-            }
+        for (const column of isInto ? [] : listed(action.edit)) {
+            writable(column, `${at}/edit`);
         }
         for (const [column, value] of entriesOf(action.set)) {
             const there = `${at}/set/${pointer(column)}`;

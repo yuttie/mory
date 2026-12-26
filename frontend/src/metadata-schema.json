@@ -856,14 +856,13 @@
             "additionalProperties": false
         },
         "table-row-action": {
-            "description": "What begins a new row from one that is there: each column has its default, or nothing, unless copy takes it from that row or set gives it another.",
+            "description": "What begins a new row from one that is there: each column has its default, or nothing, unless set gives it another, such as what that row holds.",
             "type": "object",
             "properties": {
-                "set": { "description": "What columns of the new row hold: a value, =today, =now, or a formula of the row it is taken of, as =set + 1.", "$ref": "#/definitions/table-given" },
+                "set": { "description": "What columns of the new row hold: a value, =today, =now, or a formula of the row it is taken of, as =set + 1. A column alone, as =weight, is what that row holds.", "$ref": "#/definitions/table-given" },
                 "edit": { "description": "The columns shown to be filled in before it is added: all of them, unless said. What a column begins with is the same either way.", "$ref": "#/definitions/table-names" },
-                "copy": { "description": "The columns that begin with what the row it is taken of holds: none of them, unless said.", "$ref": "#/definitions/table-names" },
                 "into": {
-                    "description": "The .csv file of another table to add the row to. Its columns are not this table's, so copy has no place beside it: set gives them what this row holds, as =name.",
+                    "description": "The .csv file of another table to add the row to. The columns set and edit name are that table's, and those in a formula this one's.",
                     "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/table-file" }]
                 }
             },

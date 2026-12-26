@@ -61,13 +61,16 @@ export function tableOf(files: Files, path: string, etagOf: (content: string) =>
     });
     const derived: string[][] = [];
     const actionsUnder = (key: string): TableAction[] => Object.entries(declared?.[key] ?? {}).map(([name, value]) => {
-        const { into, copy, set, edit } = Object(value);
+        const { into, set, edit } = Object(value);
         return {
             name,
             ...(into === undefined ? {} : { into: beside(into) }),
-            copy: listOf(copy),
             set: Object.entries(set ?? {}).map(([column, given]) => {
                 const text = given === null ? '' : String(given);
+                const from = /^=\s*(\w+)$/.exec(text)?.[1];
+                if (columns.some((one) => one.name === from && one.formula === undefined)) {
+                    return { column, from };
+                }
                 return !text.startsWith('=') || text === '=today' || text === '=now'
                     ? { column, text }
                     : { column, derived: derived.push(rows.map((line) => workedOut(text, recorded, cellsOf(line)))) - 1 };

@@ -206,6 +206,14 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
     if (kinds.includes('table-key')) {
         return columnsAt(place).map((value) => ({ value }));
     }
+    // What the row an action is taken of holds, first in the column of the same name.
+    if (place.path[0] === 'table' && place.path[1] === 'row_actions' && place.path[3] === 'set' && place.path.length === 5) {
+        const fields = valueAt(['table', 'fields'], place.metadata);
+        const names = isMapping(fields) ? Object.keys(fields).filter((name) => !name.includes('`')) : [];
+        const own = String(place.path[4]);
+        return [...names.filter((name) => name === own), ...names.filter((name) => name !== own)]
+            .map((name) => ({ value: `=${inFormula(name)}`, info: 'What the row it is taken of holds.' }));
+    }
     if (kinds.includes('table-default-choice') || kinds.includes('table-default-choices')) {
         const options = valueAt([...place.path.slice(0, -1), 'options'], place.metadata);
         if (Array.isArray(options)) {
@@ -244,6 +252,9 @@ function columnsAt({ path, metadata }: FrontmatterPlace): string[] {
     const isSummed = path[1] === 'views' && path[3] === 'sum';
     return Object.keys(fields).filter((name) => !(isRecorded && isComputed(fields[name])) && !(isSummed && !isSummable(fields[name])));
 }
+
+// The name of a column as a formula reads one: `tokens` in `backend/src/tables/formula.rs`.
+const inFormula = (name: string): string => (/^[\p{Alphabetic}_][\p{Alphabetic}\p{N}_]*$/u.test(name) ? name : `\`${name}\``);
 
 // The tables a relation may name, each as a link in the note would: by its path from the note's own
 // directory where it is under it, and from the repository's root otherwise.

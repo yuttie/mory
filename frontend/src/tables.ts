@@ -47,12 +47,13 @@ export interface TableFilter {
 }
 
 /// What a new row is begun with, for its reader to go over the fields of `edit`: all, where none is
-/// named. A column neither `set` nor under `copy` has its default, or nothing.
+/// named. A column not `set` has its default, or nothing.
 export interface TableAction {
     name: string;
     into?: string;
-    copy: string[];
-    set: { column: string; text?: string; derived?: number }[];
+    /// Each a text, the cell of the column `from` in the row the action is taken of, or what a formula
+    /// comes to there.
+    set: { column: string; text?: string; from?: string; derived?: number }[];
     edit: string[];
 }
 
@@ -284,13 +285,15 @@ export function begunBy(table: Table, action: TableAction, row: number | null): 
 }
 
 /// The row `action` begins from what a row holds, or from none. What a formula sets is moried's to work
-/// out, so `derivedAt` is asked for it: an action that `isWorkedOut` is taken only of a row moried has.
+/// out, so `derivedAt` is asked for it: an action that `needsWrittenRow` is taken only of a row moried has.
 export function begunFrom(action: TableAction, row: RowValues | null, derivedAt: (derived: number) => string = () => ''): BegunRow {
-    const values: RowValues = row === null ? {} : Object.fromEntries(action.copy.map((name) => [name, row[name] ?? '']));
+    const values: RowValues = {};
     const clock: BegunRow['clock'] = {};
-    for (const { column, text = '', derived } of action.set) {
-        delete values[column];
-        if (derived === undefined && (text === '=today' || text === '=now')) {
+    for (const { column, text = '', from, derived } of action.set) {
+        if (from !== undefined) {
+            values[column] = row?.[from] ?? '';
+        }
+        else if (derived === undefined && (text === '=today' || text === '=now')) {
             clock[column] = text;
         }
         else {
@@ -300,8 +303,10 @@ export function begunFrom(action: TableAction, row: RowValues | null, derivedAt:
     return { title: action.name, values, clock, edit: action.edit };
 }
 
-export function isWorkedOut(action: TableAction): boolean {
-    return action.set.some(({ derived }) => derived !== undefined);
+/// Whether an action is taken only of a row moried has: one that sets what a formula comes to, or a row
+/// of another table from what this one holds, which may name the row and is refused before it is there.
+export function needsWrittenRow(action: TableAction): boolean {
+    return action.set.some(({ derived, from }) => derived !== undefined || (from !== undefined && action.into !== undefined));
 }
 
 /// A row by its columns, those worked out included.

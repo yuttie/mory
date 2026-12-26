@@ -1128,16 +1128,13 @@ pub(crate) fn act(
         Some(version) => version,
         None => return Err(Refused(format!("{action} adds a row to {to}, so name that table's version too, as into_version. read_table gives it.")).into()),
     };
+    let cells = row.map(|row| table.rows.get(row).ok_or_else(|| Refused(format!("There is no row {row}.")))).transpose()?;
     let mut begun = Values::new();
-    if let Some(row) = row {
-        let cells = table.rows.get(row).ok_or_else(|| Refused(format!("There is no row {row}.")))?;
-        for (column, cell) in table.columns.iter().zip(cells).filter(|(column, _)| taken.copy.contains(&column.name)) {
-            begun.insert(column.name.clone(), Cell(cell.clone()));
-        }
-    }
     for setting in &taken.set {
-        let text = match (setting.derived, row) {
-            (Some(derived), Some(row)) => table.derived[derived][row].clone(),
+        let held = |name: &String| table.columns.iter().zip(cells?).find(|(column, _)| column.name == *name).map(|(_, cell)| cell.clone());
+        let text = match (&setting.from, setting.derived, row) {
+            (Some(from), ..) => held(from).unwrap_or_default(),
+            (_, Some(derived), Some(row)) => table.derived[derived][row].clone(),
             _ => at_present(setting.text.as_deref().unwrap_or_default()),
         };
         begun.insert(setting.column.clone(), Cell(text));

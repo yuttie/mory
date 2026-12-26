@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     type ColumnType, type Table, type TableArrangement, type TableColumn,
-    begunBy, begunFrom, datetimeText, faultOf, groupsOf, isTableNote, matching, newTableNote, numberText, placeOf, placesOf, shownText, sumsOf, widthsOf,
+    begunBy, begunFrom, datetimeText, faultOf, groupsOf, isTableNote, matching, needsWrittenRow, newTableNote, numberText, placeOf, placesOf, shownText, sumsOf, widthsOf,
 } from '@/tables';
 
 import viewCases from '../../fixtures/tables/views.json';
@@ -145,15 +145,25 @@ describe('begunBy', () => {
         derived: [['2']],
     } as unknown as Table;
 
-    it('copies what the action copies, and sets over it', () => {
-        const action = { name: 'Next', copy: ['day', 'set', 'weight'], set: [{ column: 'set', derived: 0 }, { column: 'day', text: '=today' }, { column: 'memo', text: 'x' }], edit: ['weight'] };
-        expect(begunBy(table, action, 0)).toEqual({ title: 'Next', values: { set: '2', weight: '45', memo: 'x' }, clock: { day: '=today' }, edit: ['weight'] });
+    it('takes what the action sets of the row, and nothing else', () => {
+        const action = { name: 'Next', set: [{ column: 'set', derived: 0 }, { column: 'day', text: '=today' }, { column: 'weight', from: 'weight' }, { column: 'memo', from: 'day' }], edit: ['weight'] };
+        expect(begunBy(table, action, 0)).toEqual({ title: 'Next', values: { set: '2', weight: '45', memo: '2026-12-20' }, clock: { day: '=today' }, edit: ['weight'] });
     });
 
     it('takes an action of what is typed, or of no row', () => {
-        const action = { name: 'Another', copy: ['day', 'memo'], set: [{ column: 'set', text: '1' }, { column: 'at', text: '=now' }], edit: [] };
+        const action = { name: 'Another', set: [{ column: 'day', from: 'day' }, { column: 'memo', from: 'memo' }, { column: 'set', text: '1' }, { column: 'at', text: '=now' }], edit: [] };
         expect(begunFrom(action, { day: '2026-12-26', set: '4', weight: '45' })).toEqual({ title: 'Another', values: { day: '2026-12-26', memo: '', set: '1' }, clock: { at: '=now' }, edit: [] });
-        expect(begunBy(table, { ...action, copy: [] }, null).values).toEqual({ set: '1' });
+        expect(begunBy(table, { ...action, set: action.set.slice(2) }, null).values).toEqual({ set: '1' });
+    });
+});
+
+describe('needsWrittenRow', () => {
+    it('is so of what moried works out, and of what another table may name the row by', () => {
+        const action = { name: 'Next', set: [{ column: 'a', from: 'b' }, { column: 'c', text: '1' }], edit: [] };
+        expect(needsWrittenRow(action)).toBe(false);
+        expect(needsWrittenRow({ ...action, into: 'other.csv' })).toBe(true);
+        expect(needsWrittenRow({ ...action, into: 'other.csv', set: action.set.slice(1) })).toBe(false);
+        expect(needsWrittenRow({ ...action, set: [{ column: 'a', derived: 0 }] })).toBe(true);
     });
 });
 

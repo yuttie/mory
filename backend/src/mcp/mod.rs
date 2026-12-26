@@ -931,10 +931,11 @@ impl Mory {
                        notes:write scope. read_table lists the `actions`, taken of no row, and the \
                        `row_actions`, taken of the row numbered `row`, such as the next set of an \
                        exercise. Either begins the new row with the default of each column, as \
-                       add_table_rows does: those under `copy` take what row `row` holds instead, \
-                       and those under `set` what is given there. One with `into` adds the row to \
-                       that table, and asks for its version as `into_version`: a call made again \
-                       with the same one, as after an answer that was lost, adds the row once. \
+                       add_table_rows does, but for those under `set`, which take what is given \
+                       there: a `text`, or as `from` a column whose cell of row `row` it is. One \
+                       with `into` adds the row to that table, and asks for its version as \
+                       `into_version`: a call made again with the same one, as after an answer \
+                       that was lost, adds the row once. \
                        `values` go before all of these: give those of the columns under `edit`, \
                        which are the ones to be gone over each time. Nothing is added where the \
                        table changed since `version`.",

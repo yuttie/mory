@@ -460,6 +460,11 @@ describe('completionsAt, a table', () => {
         expect(labels(arranged('  row_actions:\n    a: { set: { | } }\n'), true)).toEqual(['name', 'n']);
         // The columns of another table are not those of this one.
         expect(labels(arranged('  row_actions:\n    a: { into: food.csv, set: { | } }\n'), true)).toEqual([]);
+        // What the row holds, whichever table it is for, in the column of the same name first.
+        for (const into of ['', 'into: food.csv, ']) {
+            expect(labels(arranged(`  row_actions:\n    a: { ${into}set: { n: | } }\n`))).toEqual(['=n', '=name', '=twice']);
+        }
+        expect(labels(arranged('  actions:\n    a: { set: { n: | } }\n'))).toEqual([]);
         expect(labels(arranged('  row_actions:\n    a: { into: | }\n')).slice(0, 2)).toEqual(['/food.csv', 'set.csv']);
     });
 
@@ -490,6 +495,16 @@ describe('completionsAt, a table', () => {
                 expect(Object.keys(where ?? set), `${label} of ${place}`).toEqual([label]);
             }
         }
+    });
+
+    it('writes the name of a column as a formula and YAML read it back', () => {
+        const columns = ['protein [g]', '日付', '1rep', 'one side', 'it\'s', 'a: b', 'n_2', 'sum'];
+        const written = `---\ntable:\n  fields: ${JSON.stringify(Object.fromEntries([...columns, 'a`b'].map((name) => [name, 'text'])))}\n  row_actions:\n    a: { set: { x: | } }\n---\n`;
+        const { from, to, options } = complete(written)!;
+        const text = written.replace('|', '');
+        const read = options.map(({ insert }) =>
+            YAML.parse(`${text.slice(0, from)}${insert.replace(/\\([{}])/g, '$1')}${text.slice(to)}`.slice(4, -4)).table.row_actions.a.set.x);
+        expect(read).toEqual(['=`protein [g]`', '=日付', '=`1rep`', '=`one side`', '=`it\'s`', '=`a: b`', '=n_2', '=sum']);
     });
 
     it('offers whole views and actions where one is to be named, when asked', () => {

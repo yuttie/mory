@@ -100,9 +100,9 @@ test('opens as text a file named in capitals, which no table is read from', asyn
     await expect(page.locator('.cm-content').getByText('egg,151')).toBeVisible();
 });
 
-test('begins each row after another with the time it is by then, unless its action copies it', async ({ context, page }) => {
+test('begins each row after another with the time it is by then, unless its action sets it', async ({ context, page }) => {
     const repository = await mockBackend(context, {
-        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n    row_actions:\n        Lap: { copy: lap }\n---\n\n# Runs\n',
+        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n    row_actions:\n        Lap: { set: { lap: =lap } }\n---\n\n# Runs\n',
     });
     await page.clock.install({ time: new Date('2026-12-20T00:00:00Z') });
     await page.goto('/note/run.md');
@@ -427,8 +427,8 @@ table:
     actions:
         Press: { set: { day: =today, exercise: press, set: 1 }, edit: [weight, reps] }
     row_actions:
-        Next set: { copy: [day, exercise, weight, reps], set: { set: =set + 1 }, edit: [reps] }
-        Same today: { copy: [exercise, set, weight, reps], set: { day: =today } }
+        Next set: { set: { day: =day, exercise: =exercise, set: =set + 1, weight: =weight, reps: =reps }, edit: [reps] }
+        Same today: { set: { day: =today, exercise: =exercise, set: =set, weight: =weight, reps: =reps } }
 ---
 
 # Sets
@@ -548,7 +548,7 @@ test('goes on from a row left as it is without writing it, and stays with one th
 test('goes on at once with an action that has nothing worked out', async ({ context, page }) => {
     const repository = await mockBackend(context, {
         ...NOTES,
-        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { copy: [day, slot], edit: [food, amount] }\n---\n\n# Meals'),
+        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { set: { day: =day, slot: =slot }, edit: [food, amount] }\n---\n\n# Meals'),
     });
     // Held until both rows are on the screen.
     let release!: () => void;
@@ -583,7 +583,7 @@ test('adds a row that is then named in another table, and says so once the dialo
     const repository = await mockBackend(context, {
         ...NOTES,
         'log/food.md': FOOD.replace('---\n\n# Foods', '    row_actions:\n        Eat: { into: meals.csv, set: { food: =name, slot: lunch }, edit: [food, amount] }\n---\n\n# Foods'),
-        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { copy: [day, slot], edit: [food, amount] }\n---\n\n# Meals'),
+        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { set: { day: =day, slot: =slot }, edit: [food, amount] }\n---\n\n# Meals'),
     });
     await page.goto('/note/log/food.md');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -668,7 +668,7 @@ test('shows a field an action passes over where what it holds is not taken', asy
 test('stays with a row where something was typed to pick by and not picked, though it reads as it did', async ({ context, page }) => {
     await mockBackend(context, {
         ...NOTES,
-        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { copy: [day, food], edit: [amount] }\n---\n\n# Meals'),
+        'log/meals.md': MEALS.replace('---\n\n# Meals', '    row_actions:\n        Another: { set: { day: =day, food: =food }, edit: [amount] }\n---\n\n# Meals'),
     });
     await page.goto('/note/log/meals.md');
     await rows(page).filter({ hasText: 'egg' }).click();
@@ -776,7 +776,7 @@ test('lists a row added past midnight in a view of the last days, on a page left
 
 test('goes on to a field of several values that is typed in, as to any other', async ({ context, page }) => {
     const repository = await mockBackend(context, {
-        'log.md': '---\ntable:\n    fields:\n        tags: choices\n        n: number\n    row_actions:\n        Another: { copy: [n] }\n---\n\n# Log\n',
+        'log.md': '---\ntable:\n    fields:\n        tags: choices\n        n: number\n    row_actions:\n        Another: { set: { n: =n } }\n---\n\n# Log\n',
         'log.csv': 'tags,n\na,1\n',
     });
     await page.goto('/note/log.md');
@@ -798,7 +798,7 @@ for (const [type, name] of [['choices', 'of several values'], ['{ type: relation
         await mockBackend(context, {
             'food.md': FOOD,
             'food.csv': 'name,kcal\negg,142\n',
-            'log.md': `---\ntable:\n    fields:\n        what: ${type}\n        n: number\n    actions:\n        Usual: { set: { what: egg, n: 1 } }\n    row_actions:\n        Again: { copy: [what, n] }\n---\n\n# Log\n`,
+            'log.md': `---\ntable:\n    fields:\n        what: ${type}\n        n: number\n    actions:\n        Usual: { set: { what: egg, n: 1 } }\n    row_actions:\n        Again: { set: { what: =what, n: =n } }\n---\n\n# Log\n`,
             'log.csv': 'what,n\negg,1\n',
         });
         await page.goto('/note/log.md');
@@ -822,7 +822,7 @@ for (const [type, name] of [['choices', 'of several values'], ['{ type: relation
 }
 
 const PRESSED_TWICE = {
-    'log.md': '---\ntable:\n    fields:\n        a: text\n        b: text\n        n: number\n    row_actions:\n        Again: { copy: [a, n] }\n        Count: { copy: [a, n], edit: [n] }\n---\n\n# Log\n',
+    'log.md': '---\ntable:\n    fields:\n        a: text\n        b: text\n        n: number\n    row_actions:\n        Again: { set: { a: =a, n: =n } }\n        Count: { set: { a: =a, n: =n }, edit: [n] }\n---\n\n# Log\n',
     'log.csv': 'a,b,n\nx,y,1\n',
 };
 
@@ -893,7 +893,7 @@ test('takes nothing in the fields while an action waits for moried, and keeps th
     const repository = await mockBackend(context, {
         'food.md': FOOD,
         'food.csv': 'name,kcal\negg,142\n',
-        'log.md': '---\ntable:\n    fields:\n        note: text\n        kind: [cut, fill]\n        food: { type: relation, to: food.csv }\n        done: checkbox\n        set: integer\n    row_actions:\n        Next: { copy: [note, kind, food, done], set: { set: =set + 1 } }\n---\n\n# Log\n',
+        'log.md': '---\ntable:\n    fields:\n        note: text\n        kind: [cut, fill]\n        food: { type: relation, to: food.csv }\n        done: checkbox\n        set: integer\n    row_actions:\n        Next: { set: { note: =note, kind: =kind, food: =food, done: =done, set: =set + 1 } }\n---\n\n# Log\n',
         'log.csv': 'note,kind,food,done,set\nx,cut,egg,true,1\n',
     });
     let answer!: () => void;

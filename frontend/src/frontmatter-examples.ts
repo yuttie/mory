@@ -146,9 +146,9 @@ export function tableExamplesAt(key: string, taken: readonly string[]): Frontmat
             return [example('A row with some of it filled in', 'Breakfast', '{ set: { ${Date}: =today, ${Slot}: ${morning} }, edit: [${Food, Amount}] }')];
         case 'row_actions':
             return [
-                example('One more that shares some of it', 'Another', '{ copy: [${Date, Slot}], edit: [${Food, Amount}] }'),
-                example('The next one of a kind', 'Next', '{ copy: [${Exercise}, ${Weight, Reps}], set: { ${Set}: =${Set} + 1 }, edit: [${Weight, Reps}] }'),
-                example('The row again, today', 'Again today', '{ copy: [${Food, Amount}], set: { ${Date}: =today } }'),
+                example('One more that shares some of it', 'Another', '{ set: { ${Date}: =${Date}, ${Slot}: =${Slot} }, edit: [${Food, Amount}] }'),
+                example('The next one of a kind', 'Next', '{ set: { ${Exercise}: =${Exercise}, ${Set}: =${Set} + 1, ${Weight}: =${Weight} }, edit: [${Weight}, ${Reps}] }'),
+                example('The row again, today', 'Again today', '{ set: { ${Date}: =today, ${Food}: =${Food}, ${Amount}: =${Amount} } }'),
                 example('A row of another table that names it', 'Add to meals', '{ into: ${meals.csv}, set: { ${Date}: =today, ${Food}: =${Name} }, edit: [${Amount}] }'),
             ];
         default:

@@ -49,16 +49,13 @@ pub struct Filter {
 }
 
 /// What a new row is begun with, for its reader to go over the fields of `edit`. Every action begins
-/// it as one: a column under `set` holds what is given there, one under `copy` what the row the action
-/// is taken of holds, and any other its default, or nothing.
+/// it as one: a column under `set` holds what is given there, and any other its default, or nothing.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Action {
     pub name: String,
     /// The table the row is added to, where it is another than the action's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub into: Option<String>,
-    /// The columns whose values are the row's the action is taken of: none, where none is named.
-    pub copy: Vec<String>,
     pub set: Vec<Setting>,
     /// The columns to go over before it is added: all, where none is named.
     pub edit: Vec<String>,
@@ -71,6 +68,9 @@ pub struct Setting {
     /// row it is taken of.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Or the column whose cell it is in that row, as it is recorded there: what `=weight` alone asks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     /// Which of the table's `derived` holds it for each row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub derived: Option<usize>,
@@ -227,7 +227,7 @@ pub fn dated(column: &Column) -> Result<(), String> {
 }
 
 fn action(note: &str, name: &str, declared: &Value, schema: &Schema, of_row: bool) -> Result<Action, String> {
-    only(declared, if of_row { &["into", "copy", "set", "edit"] } else { &["set", "edit"] })?;
+    only(declared, if of_row { &["into", "set", "edit"] } else { &["set", "edit"] })?;
     let into = match declared.get("into") {
         None | Some(Value::Null) => None,
         Some(link) => {
@@ -241,14 +241,9 @@ fn action(note: &str, name: &str, declared: &Value, schema: &Schema, of_row: boo
             None => Ok(()),
         }
     };
-    // The columns of another table are not the row's, though one may be named alike.
-    if into.is_some() && declared.get("copy").is_some_and(|copy| !copy.is_null()) {
-        return Err("it copies nothing into another table: say what each column is under set".to_owned());
-    }
-    let copy = names(declared, "copy")?;
     let edit = names(declared, "edit")?;
     if into.is_none() {
-        copy.iter().chain(&edit).try_for_each(|name| writable(name))?;
+        edit.iter().try_for_each(|name| writable(name))?;
     }
     let mut set = Vec::new();
     match declared.get("set") {
@@ -263,15 +258,24 @@ fn action(note: &str, name: &str, declared: &Value, schema: &Schema, of_row: boo
                     Value::Null => String::new(),
                     value => scalar(value).ok_or_else(|| format!("what it sets {name} to is no value"))?,
                 };
-                let mut setting = Setting { column: name.clone(), text: None, derived: None, expression: None };
+                let mut setting = Setting { column: name.clone(), text: None, from: None, derived: None, expression: None };
                 if text.starts_with('=') && text != "=today" && text != "=now" {
                     if !of_row {
                         return Err(format!("{name}: only =today and =now are worked out for an action of no row"));
                     }
                     let expression = Expression::parse(&text).map_err(|why| format!("{name}: {why}"))?;
                     known(&expression, schema).map_err(|why| format!("{name}: {why}"))?;
-                    setting.expression = Some(expression);
-                    setting.text = Some(text);
+                    match &expression {
+                        // Not worked out, so that the cell keeps its spelling, as `1.50`, and whoever has the
+                        // row needs no moried to begin the next.
+                        Expression::Name(path) if path.len() == 1 && column(schema, &path[0]).is_ok_and(|column| column.formula.is_none() && !column.unread) => {
+                            setting.from = Some(path[0].clone());
+                        },
+                        _ => {
+                            setting.expression = Some(expression);
+                            setting.text = Some(text);
+                        },
+                    }
                 }
                 else {
                     if into.is_none() {
@@ -284,7 +288,7 @@ fn action(note: &str, name: &str, declared: &Value, schema: &Schema, of_row: boo
         },
         Some(_) => return Err("its set is no mapping of columns to values".to_owned()),
     }
-    Ok(Action { name: name.to_owned(), into, copy, set, edit })
+    Ok(Action { name: name.to_owned(), into, set, edit })
 }
 
 /// Whether a column takes the text an action sets, by its form alone.
