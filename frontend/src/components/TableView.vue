@@ -494,7 +494,7 @@ const visible = computed(() => {
 // As a column pressed says, or else as the view does.
 const shownOrdering = computed<Ordering | null>(() => {
     const { sort } = view.value ?? {};
-    const column = held.value.table?.columns.findIndex((one) => one.name === sort?.key) ?? -1;
+    const column = held.value.table?.columns.findIndex((one) => one.name === sort?.by) ?? -1;
     return ordering.value ?? (sort === undefined || column < 0 ? null : { column, descending: sort.descending });
 });
 const among = computed(() => (held.value.table === null || view.value === null || view.value.where.length === 0
