@@ -421,7 +421,7 @@ table:
         reps: integer
         volume: { formula: =weight * reps, unit: kg }
     views:
-        Daily: { group: day, sum: volume, sort: day, descending: true }
+        Daily: { group: day, sum: volume, sort: { key: day, descending: true } }
         Presses: { where: { exercise: press }, columns: [day, weight] }
         Lately: { where: { day: last 2d } }
     actions:

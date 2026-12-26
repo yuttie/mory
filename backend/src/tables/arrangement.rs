@@ -21,13 +21,20 @@ pub struct Arrangement {
     /// The columns added up, for each group and for all.
     pub sum: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sort: Option<String>,
-    pub descending: bool,
+    pub sort: Option<Sort>,
     /// What the rows shown hold: all of these.
     #[serde(rename = "where")]
     pub filters: Vec<Filter>,
     /// The columns shown, in order: all, where none is named.
     pub columns: Vec<String>,
+}
+
+/// The order of the rows: which way it goes is said within it, so that it cannot be said of none.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sort {
+    /// The column it goes by.
+    pub key: String,
+    pub descending: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -135,7 +142,7 @@ fn column<'a>(schema: &'a Schema, name: &str) -> Result<&'a Column, String> {
 }
 
 fn view(name: &str, declared: &Value, schema: &Schema) -> Result<Arrangement, String> {
-    only(declared, &["group", "sum", "sort", "descending", "where", "columns"])?;
+    only(declared, &["group", "sum", "sort", "where", "columns"])?;
     let one = |key: &str| match declared.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => scalar(value).map(Some).ok_or_else(|| format!("its {key} names no column")),
@@ -144,15 +151,11 @@ fn view(name: &str, declared: &Value, schema: &Schema) -> Result<Arrangement, St
         name: name.to_owned(),
         group: one("group")?,
         sum: names(declared, "sum")?,
-        sort: one("sort")?,
-        descending: match declared.get("descending") {
-            None | Some(Value::Null) => false,
-            Some(value) => value.as_bool().ok_or("its descending is neither true nor false")?,
-        },
+        sort: declared.get("sort").filter(|sort| !sort.is_null()).map(sort).transpose()?,
         filters: Vec::new(),
         columns: names(declared, "columns")?,
     };
-    for name in view.group.iter().chain(&view.sum).chain(&view.sort).chain(&view.columns) {
+    for name in view.group.iter().chain(&view.sum).chain(view.sort.as_ref().map(|sort| &sort.key)).chain(&view.columns) {
         column(schema, name)?;
     }
     for name in &view.sum {
@@ -189,6 +192,21 @@ fn view(name: &str, declared: &Value, schema: &Schema) -> Result<Arrangement, St
         Some(_) => return Err("its where is no mapping of columns to values".to_owned()),
     }
     Ok(view)
+}
+
+/// The order a view's `sort` asks for: a column alone, from the least, or a mapping of it and which way.
+fn sort(declared: &Value) -> Result<Sort, String> {
+    if let Some(key) = scalar(declared) {
+        return Ok(Sort { key, descending: false });
+    }
+    only(declared, &["key", "descending"]).map_err(|why| format!("in its sort, {why}"))?;
+    Ok(Sort {
+        key: declared.get("key").and_then(scalar).ok_or("its sort names no column under key")?,
+        descending: match declared.get("descending") {
+            None | Some(Value::Null) => false,
+            Some(value) => value.as_bool().ok_or("the descending of its sort is neither true nor false")?,
+        },
+    })
 }
 
 /// Whether a column can be added up. What a formula holds is known only with the tables it reaches,

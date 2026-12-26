@@ -33,8 +33,7 @@ export interface TableArrangement {
     name: string;
     group?: string;
     sum: string[];
-    sort?: string;
-    descending: boolean;
+    sort?: { key: string; descending: boolean };
     where: TableFilter[];
     /// The columns shown, in order: all, where none is named.
     columns: string[];

@@ -12,14 +12,14 @@
             "double": "=amount * 2"
         },
         "views": {
-            "by day": { "group": "day", "sum": ["amount", "double"], "sort": "day", "descending": true },
+            "by day": { "group": "day", "sum": ["amount", "double"], "sort": { "key": "day", "descending": true } },
             "by clock": { "group": "at" },
             "lately": { "where": { "day": "last 2d" }, "sum": "amount" },
             "a week": { "where": { "at": "last 1w", "slot": ["am", "pm"] } },
             "tagged": { "where": { "tags": "b" }, "columns": ["day", "tags"] },
             "no slot": { "where": { "slot": null } },
             "not done": { "where": { "done": false } },
-            "by done": { "group": "done" }
+            "by done": { "group": "done", "sort": "done" }
         }
     },
     "columns": [
@@ -42,7 +42,7 @@
     ],
     "views": [
         {
-            "given": { "name": "by day", "group": "day", "sum": ["amount", "double"], "sort": "day", "descending": true, "where": [], "columns": [] },
+            "given": { "name": "by day", "group": "day", "sum": ["amount", "double"], "sort": { "key": "day", "descending": true }, "where": [], "columns": [] },
             "rows": [0, 1, 2, 3, 4, 5, 6],
             "sums": { "amount": "416627455.2", "double": "833254910.5" },
             "groups": [
@@ -55,7 +55,7 @@
             ]
         },
         {
-            "given": { "name": "by clock", "group": "at", "sum": [], "descending": false, "where": [], "columns": [] },
+            "given": { "name": "by clock", "group": "at", "sum": [], "where": [], "columns": [] },
             "rows": [0, 1, 2, 3, 4, 5, 6],
             "sums": {},
             "groups": [
@@ -68,37 +68,37 @@
             ]
         },
         {
-            "given": { "name": "lately", "sum": ["amount"], "descending": false, "where": [{ "column": "day", "last_days": 2 }], "columns": [] },
+            "given": { "name": "lately", "sum": ["amount"], "where": [{ "column": "day", "last_days": 2 }], "columns": [] },
             "rows": [0, 1, 2],
             "sums": { "amount": "0.5" },
             "groups": []
         },
         {
-            "given": { "name": "a week", "sum": [], "descending": false, "where": [{ "column": "at", "last_days": 7 }, { "column": "slot", "any": ["am", "pm"] }], "columns": [] },
+            "given": { "name": "a week", "sum": [], "where": [{ "column": "at", "last_days": 7 }, { "column": "slot", "any": ["am", "pm"] }], "columns": [] },
             "rows": [0, 1, 5],
             "sums": {},
             "groups": []
         },
         {
-            "given": { "name": "tagged", "sum": [], "descending": false, "where": [{ "column": "tags", "any": ["b"] }], "columns": ["day", "tags"] },
+            "given": { "name": "tagged", "sum": [], "where": [{ "column": "tags", "any": ["b"] }], "columns": ["day", "tags"] },
             "rows": [0, 2],
             "sums": {},
             "groups": []
         },
         {
-            "given": { "name": "no slot", "sum": [], "descending": false, "where": [{ "column": "slot", "any": [""] }], "columns": [] },
+            "given": { "name": "no slot", "sum": [], "where": [{ "column": "slot", "any": [""] }], "columns": [] },
             "rows": [2],
             "sums": {},
             "groups": []
         },
         {
-            "given": { "name": "not done", "sum": [], "descending": false, "where": [{ "column": "done", "any": ["false"] }], "columns": [] },
+            "given": { "name": "not done", "sum": [], "where": [{ "column": "done", "any": ["false"] }], "columns": [] },
             "rows": [1, 2],
             "sums": {},
             "groups": []
         },
         {
-            "given": { "name": "by done", "group": "done", "sum": [], "descending": false, "where": [], "columns": [] },
+            "given": { "name": "by done", "group": "done", "sum": [], "sort": { "key": "done", "descending": false }, "where": [], "columns": [] },
             "rows": [0, 1, 2, 3, 4, 5, 6],
             "sums": {},
             "groups": [
