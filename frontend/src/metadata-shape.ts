@@ -67,6 +67,22 @@ function isAnother(schema: Schema, value: unknown): boolean {
         only !== undefined && typeof value[key] === 'string' && value[key] !== only);
 }
 
+// Whether one of the alternatives is told by a value of its own for a key, as each status is by `kind`.
+const isTold = ({ properties = {} }: Schema): boolean => Object.values(properties).some((property) => property.const !== undefined);
+
+// Whether the keys of a mapping leave no place for an alternative, where one of them is told by its keys
+// alone, as a column worked out is by `formula`: that one takes no other key than its own, and the
+// rest none that it has to have. What else a mapping holds says nothing of those told by a value: a
+// status keeps the keys of its kind until its reader has given it another.
+function isLeftOut(schema: Schema, alternatives: readonly MetadataShape[], value: unknown): boolean {
+    const refused = !isMapping(value) || schema.additionalProperties !== false
+        ? []
+        : Object.keys(value).filter((key) => !Object.hasOwn(schema.properties ?? {}, key));
+    return isTold(schema)
+        ? alternatives.some(({ schema: other }) => !isTold(other) && refused.some((key) => other.required?.includes(key)))
+        : refused.length > 0;
+}
+
 function expand(schema: Schema, value: unknown, kinds: readonly string[] = [], description?: string): MetadataShape[] {
     const said = description ?? schema.description;
     if (schema.$ref !== undefined) {
@@ -75,12 +91,7 @@ function expand(schema: Schema, value: unknown, kinds: readonly string[] = [], d
         return expand(definition, value, [...kinds, kind], said);
     }
     const alternatives = (schema.oneOf ?? []).flatMap((alternative) => expand(alternative, value, kinds, said));
-    const same = alternatives.filter((shape) => !isAnother(shape.schema, value));
-    // Nor is it one that does not take every key it has, while another does: `unit` beside `formula`
-    // is a column worked out's.
-    const takes = same.filter(({ schema: { properties, additionalProperties } }) =>
-        !isMapping(value) || (properties !== undefined && (additionalProperties !== false || Object.keys(value).every((key) => Object.hasOwn(properties, key)))));
-    const others = takes.length > 0 ? takes : same;
+    const others = alternatives.filter((shape) => !isAnother(shape.schema, value) && !isLeftOut(shape.schema, alternatives, value));
     return [
         ...(schema.type === undefined && schema.enum === undefined && schema.const === undefined
             ? []

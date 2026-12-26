@@ -162,6 +162,10 @@ describe('completionsAt, values', () => {
     it('offers what the schema lists', () => {
         expect(labels(inEvent('    repeat: { freq: |\n'))).toEqual(['daily', 'weekly', 'monthly', 'yearly']);
         expect(labels('---\ntask:\n  status:\n    kind: |\n---\n', false, task)).toHaveLength(8);
+        // The keys of the kind there was are still there as its reader gives the status another.
+        for (const held of ['waiting_for: a', 'completed_at: 2026-12-23', 'cancel_reason: a']) {
+            expect(labels(`---\ntask:\n  status:\n    kind: |\n    ${held}\n---\n`, false, task), held).toHaveLength(8);
+        }
         expect(labels('---\ntask:\n  importance: |\n---\n', false, task)).toEqual(['low', 'medium', 'high']);
         expect(labels(inEvent('    finished: |\n'))).toEqual(['true', 'false']);
     });
@@ -388,6 +392,7 @@ describe('completionsAt, a table', () => {
         expect(labels(table('    food: { type: | }\n'))).toEqual(expect.arrayContaining(['text', 'choice', 'relation']));
         expect(labels(table('    food: { type: relation, | }\n'), true)).toEqual(['to', 'required', 'default']);
         expect(labels(table('    kcal: { type: number, | }\n'), true)).toEqual(['required', 'default', 'unit', 'step']);
+        expect(labels(table('    kcal: { type: |, unit: kg }\n'))).toEqual(expect.arrayContaining(['text', 'choice', 'relation']));
     });
 
     it('offers the tables there are, as a link in the note names them', () => {
@@ -432,6 +437,9 @@ describe('completionsAt, a table', () => {
 
     it('offers what goes with a formula', () => {
         expect(labels(table('    twice: { formula: =n * 2, | }\n'), true)).toEqual(['unit', 'decimals']);
+        expect(labels(table('    twice: { formula: =n * 2, u| }\n'))).toEqual(['unit', 'decimals']);
+        expect(labels(table('    twice: { unit: g, | }\n'), true)).toEqual(expect.arrayContaining(['formula', 'type']));
+        expect(labels(table('    twice: { required: true, | }\n'), true)).not.toContain('formula');
     });
 
     it('offers the columns of the table in its views and its actions', () => {
