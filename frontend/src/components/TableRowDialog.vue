@@ -288,7 +288,7 @@ import { isPlanDate } from '@/plans';
 import { presentIn } from '@/present';
 import {
     type BegunRow, type ColumnType, type RowValues, type Table, type TableAction, type TableChange, type TableColumn,
-    begunBy, begunFrom, choicesOf, faultOf, isWorkedOut, placeOf, rowAt, SEPARATOR,
+    begunBy, begunFrom, choicesOf, faultOf, needsWrittenRow, placeOf, rowAt, SEPARATOR,
 } from '@/tables';
 import { taskInstant, withOffset } from '@/urgency';
 
@@ -675,7 +675,7 @@ async function goOnWith(action: TableAction): Promise<void> {
             failure.value = `${into} could not be read${tables.of(into).error === null ? '' : `: ${tables.of(into).error}`}.`;
             return;
         }
-        if (row === null && !isWorkedOut(action)) {
+        if (row === null && !needsWrittenRow(action)) {
             addBehind(written);
             added.value += 1;
             emit('next', begunFrom(action, written), into);

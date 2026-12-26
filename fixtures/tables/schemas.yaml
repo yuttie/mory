@@ -48,6 +48,8 @@ read:
               at: { type: datetime }
               item: { type: relation, to: item.csv }
               tags: choices
+              price kept: number
+              paid back: checkbox
               gross: =weight * boxes
               price: { formula: =item.price * weight, unit: yen, decimals: 0 }
               '1/3 price[yen]': =`price` / 3
@@ -63,7 +65,7 @@ read:
               online: { set: { day: =today, at: =now, tags: a;b }, edit: [weight, boxes] }
           row_actions:
               next: { set: { boxes: =boxes + 1, weight: 12 }, edit: weight }
-              again: { copy: [day, item], set: { name: '' } }
+              again: { set: { day: =day, item: =item, name: '', price kept: =price, paid back: '=`paid back`' } }
               buy: { into: /log/purchases.csv, set: { item: =name, any: =today }, edit: [slot] }
               copy:
     # A mapping left empty is not set.
@@ -106,7 +108,7 @@ refused:
     - table: { fields: { a: number }, views: { x: { where: { a: three } } } }
     - table: { fields: { a: number }, views: { '': { sum: a } } }
     - table: { fields: { a: number }, actions: { ' ': { edit: a } } }
-    - table: { fields: { a: number }, row_actions: { "\t": { copy: a } } }
+    - table: { fields: { a: number }, row_actions: { "\t": { edit: a } } }
     - table: { fields: { a: number }, views: { x: { order: a } } }
     # Which way is said of an order, so not where there is none.
     - table: { fields: { a: number }, views: { x: { descending: true } } }
@@ -126,8 +128,8 @@ refused:
     - table: { fields: { a: number, b: =a }, actions: { x: { set: { b: 1 } } } }
     - table: { fields: { a: number, b: =a }, actions: { x: { edit: [b] } } }
     - table: { fields: { a: number }, row_actions: { x: { edit: [b] } } }
-    - table: { fields: { a: number }, row_actions: { x: { copy: [b] } } }
-    - table: { fields: { a: number }, row_actions: { x: { into: b.csv, copy: [a] } } }
+    - table: { fields: { a: number }, row_actions: { x: { copy: [a] } } }
+    - table: { fields: { a: number }, row_actions: { x: { set: { b: =a } } } }
     - table: { fields: { a: number }, row_actions: { x: { into: b.md } } }
     - table: { fields: { a: number }, row_actions: { x: { set: [a] } } }
     - table:

@@ -100,9 +100,9 @@ test('opens as text a file named in capitals, which no table is read from', asyn
     await expect(page.locator('.cm-content').getByText('pen,130')).toBeVisible();
 });
 
-test('begins each row after another with the time it is by then, unless its action copies it', async ({ context, page }) => {
+test('begins each row after another with the time it is by then, unless its action sets it', async ({ context, page }) => {
     const repository = await mockBackend(context, {
-        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n    row_actions:\n        Lap: { copy: lap }\n---\n\n# Runs\n',
+        'run.md': '---\ntable:\n    fields:\n        lap: integer\n        at: { type: datetime, default: =now }\n    row_actions:\n        Lap: { set: { lap: =lap } }\n---\n\n# Runs\n',
     });
     await page.clock.install({ time: new Date('2026-12-20T00:00:00Z') });
     await page.goto('/note/run.md');
@@ -427,8 +427,8 @@ table:
     actions:
         South: { set: { day: =today, depot: south, trip: 1 }, edit: [weight, boxes] }
     row_actions:
-        Next trip: { copy: [day, depot, weight, boxes], set: { trip: =trip + 1 }, edit: [boxes] }
-        Same today: { copy: [depot, trip, weight, boxes], set: { day: =today } }
+        Next trip: { set: { day: =day, depot: =depot, trip: =trip + 1, weight: =weight, boxes: =boxes }, edit: [boxes] }
+        Same today: { set: { day: =today, depot: =depot, trip: =trip, weight: =weight, boxes: =boxes } }
 ---
 
 # Loads
@@ -548,7 +548,7 @@ test('goes on from a row left as it is without writing it, and stays with one th
 test('goes on at once with an action that has nothing worked out', async ({ context, page }) => {
     const repository = await mockBackend(context, {
         ...NOTES,
-        'log/purchases.md': PURCHASES.replace('---\n\n# Purchases', '    row_actions:\n        Another: { copy: [day, shop], edit: [item, amount] }\n---\n\n# Purchases'),
+        'log/purchases.md': PURCHASES.replace('---\n\n# Purchases', '    row_actions:\n        Another: { set: { day: =day, shop: =shop }, edit: [item, amount] }\n---\n\n# Purchases'),
     });
     // Held until both rows are on the screen.
     let release!: () => void;
@@ -583,7 +583,7 @@ test('adds a row that is then named in another table, and says so once the dialo
     const repository = await mockBackend(context, {
         ...NOTES,
         'log/item.md': ITEMS.replace('---\n\n# Items', '    row_actions:\n        Buy: { into: purchases.csv, set: { item: =name, shop: online }, edit: [item, amount] }\n---\n\n# Items'),
-        'log/purchases.md': PURCHASES.replace('---\n\n# Purchases', '    row_actions:\n        Another: { copy: [day, shop], edit: [item, amount] }\n---\n\n# Purchases'),
+        'log/purchases.md': PURCHASES.replace('---\n\n# Purchases', '    row_actions:\n        Another: { set: { day: =day, shop: =shop }, edit: [item, amount] }\n---\n\n# Purchases'),
     });
     await page.goto('/note/log/item.md');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -668,7 +668,7 @@ test('shows a field an action passes over where what it holds is not taken', asy
 test('stays with a row where something was typed to pick by and not picked, though it reads as it did', async ({ context, page }) => {
     await mockBackend(context, {
         ...NOTES,
-        'log/purchases.md': PURCHASES.replace('---\n\n# Purchases', '    row_actions:\n        Another: { copy: [day, item], edit: [amount] }\n---\n\n# Purchases'),
+        'log/purchases.md': PURCHASES.replace('---\n\n# Purchases', '    row_actions:\n        Another: { set: { day: =day, item: =item }, edit: [amount] }\n---\n\n# Purchases'),
     });
     await page.goto('/note/log/purchases.md');
     await rows(page).filter({ hasText: 'pen' }).click();
@@ -776,7 +776,7 @@ test('lists a row added past midnight in a view of the last days, on a page left
 
 test('goes on to a field of several values that is typed in, as to any other', async ({ context, page }) => {
     const repository = await mockBackend(context, {
-        'log.md': '---\ntable:\n    fields:\n        tags: choices\n        n: number\n    row_actions:\n        Another: { copy: [n] }\n---\n\n# Log\n',
+        'log.md': '---\ntable:\n    fields:\n        tags: choices\n        n: number\n    row_actions:\n        Another: { set: { n: =n } }\n---\n\n# Log\n',
         'log.csv': 'tags,n\na,1\n',
     });
     await page.goto('/note/log.md');
@@ -798,7 +798,7 @@ for (const [type, name] of [['choices', 'of several values'], ['{ type: relation
         await mockBackend(context, {
             'item.md': ITEMS,
             'item.csv': 'name,price\npen,120\n',
-            'log.md': `---\ntable:\n    fields:\n        what: ${type}\n        n: number\n    actions:\n        Usual: { set: { what: pen, n: 1 } }\n    row_actions:\n        Again: { copy: [what, n] }\n---\n\n# Log\n`,
+            'log.md': `---\ntable:\n    fields:\n        what: ${type}\n        n: number\n    actions:\n        Usual: { set: { what: pen, n: 1 } }\n    row_actions:\n        Again: { set: { what: =what, n: =n } }\n---\n\n# Log\n`,
             'log.csv': 'what,n\npen,1\n',
         });
         await page.goto('/note/log.md');
@@ -822,7 +822,7 @@ for (const [type, name] of [['choices', 'of several values'], ['{ type: relation
 }
 
 const PRESSED_TWICE = {
-    'log.md': '---\ntable:\n    fields:\n        a: text\n        b: text\n        n: number\n    row_actions:\n        Again: { copy: [a, n] }\n        Count: { copy: [a, n], edit: [n] }\n---\n\n# Log\n',
+    'log.md': '---\ntable:\n    fields:\n        a: text\n        b: text\n        n: number\n    row_actions:\n        Again: { set: { a: =a, n: =n } }\n        Count: { set: { a: =a, n: =n }, edit: [n] }\n---\n\n# Log\n',
     'log.csv': 'a,b,n\nx,y,1\n',
 };
 
@@ -893,7 +893,7 @@ test('takes nothing in the fields while an action waits for moried, and keeps th
     const repository = await mockBackend(context, {
         'item.md': ITEMS,
         'item.csv': 'name,price\npen,120\n',
-        'log.md': '---\ntable:\n    fields:\n        note: text\n        kind: [cut, fill]\n        item: { type: relation, to: item.csv }\n        done: checkbox\n        trip: integer\n    row_actions:\n        Next: { copy: [note, kind, item, done], set: { trip: =trip + 1 } }\n---\n\n# Log\n',
+        'log.md': '---\ntable:\n    fields:\n        note: text\n        kind: [cut, fill]\n        item: { type: relation, to: item.csv }\n        done: checkbox\n        trip: integer\n    row_actions:\n        Next: { set: { note: =note, kind: =kind, item: =item, done: =done, trip: =trip + 1 } }\n---\n\n# Log\n',
         'log.csv': 'note,kind,item,done,trip\nx,cut,pen,true,1\n',
     });
     let answer!: () => void;

@@ -559,7 +559,7 @@ fn schemas_read_as_the_fixture_says() {
 
 const DEPOT_NOTE: &str = "---\ntable:\n    key: name\n    fields:\n        name: text\n        area: [city, harbour]\n        typical: =average(\"loads.csv\", weight)\n        total: { formula: '=sum(\"loads.csv\", gross)', unit: kg, decimals: 1 }\n        loads: =count(\"loads.csv\")\n        first: =min(\"loads.csv\", day)\n    row_actions:\n        Send: { into: loads.csv, set: { day: =today, depot: =name, trip: 1, weight: =typical }, edit: [weight, boxes] }\n---\n# Depots\n";
 const DEPOTS: &str = "name,area\nnorth,city\neast,harbour\nsouth,city\n";
-const LOADS_NOTE: &str = "---\ntable:\n    fields:\n        day: date\n        depot: { type: relation, to: depot.csv }\n        trip: integer\n        weight: number\n        boxes: integer\n        on pallet: checkbox\n        memo: note\n        gross: =weight * boxes + 20 * `on pallet`\n        area: =depot.area\n    views:\n        daily: { group: day, sum: gross }\n    actions:\n        Begin: { set: { day: =today, trip: 1 }, edit: [depot] }\n    row_actions:\n        Next trip: { copy: [day, depot, weight, boxes], set: { trip: =trip + 1 }, edit: [weight, boxes] }\n        Next depot: { copy: [day], set: { trip: 1 } }\n---\n# Loads\n";
+const LOADS_NOTE: &str = "---\ntable:\n    fields:\n        day: date\n        depot: { type: relation, to: depot.csv }\n        trip: integer\n        weight: number\n        boxes: integer\n        on pallet: checkbox\n        memo: note\n        gross: =weight * boxes + 20 * `on pallet`\n        area: =depot.area\n    views:\n        daily: { group: day, sum: gross }\n    actions:\n        Begin: { set: { day: =today, trip: 1 }, edit: [depot] }\n    row_actions:\n        Next trip: { set: { day: =day, depot: =depot, trip: =trip + 1, weight: =weight, boxes: =boxes }, edit: [weight, boxes] }\n        Next depot: { set: { day: =day, trip: 1 } }\n---\n# Loads\n";
 const LOADS: &str = "day,depot,trip,weight,boxes,on pallet,memo\n2026-12-20,north,1,45,10,,/note.md\n2026-12-20,north,2,47.5,8,false,\n2026-12-21,east,1,20,12,true,\n2026-12-22,north,1,,5,,\n";
 
 fn shipping() -> RepoFixture {
@@ -668,7 +668,7 @@ fn an_action_adds_the_row_it_begins() {
         super::act(&fixture.repo, path, Versions { own: &version(&fixture, path), into: Some(&version(&fixture, "freight/loads.md")) }, action, row, &values(given), None)
     };
     act("freight/loads.md", "Next trip", Some(0), &[("boxes", "9")]).unwrap().unwrap();
-    // Nothing of the note about the row, which it does not copy.
+    // Nothing of the note about the row, which it does not set.
     assert!(text(&fixture, "freight/loads.csv").ends_with("\n2026-12-20,north,2,45,9,,\n"));
     act("freight/loads.md", "Next depot", Some(1), &[("depot", "east")]).unwrap().unwrap();
     assert!(text(&fixture, "freight/loads.csv").ends_with("\n2026-12-20,east,1,,,,\n"));
@@ -732,12 +732,12 @@ fn an_action_into_another_table_made_again_adds_its_row_once() {
 }
 
 #[test]
-fn an_action_begins_a_row_from_the_defaults_and_copies_only_what_it_names() {
+fn an_action_begins_a_row_from_the_defaults_but_for_what_it_sets() {
     let fixture = fixture();
-    let note = "---\ntable:\n    fields:\n        day: { type: date, default: =today }\n        item: text\n        amount: { type: number, default: 1 }\n    \
-        actions:\n        Plain:\n    row_actions:\n        Plain: {}\n        Shown: { edit: [item] }\n        Same day: { copy: [day] }\n        \
-        Again: { copy: [item, amount] }\n        Twice: { copy: [item, amount], set: { amount: =amount * 2 } }\n---\n";
-    for (path, text) in [("t.md", note), ("t.csv", "day,item,amount\n2026-12-20,pen,3\n2026-12-21,paper,\n")] {
+    let note = "---\ntable:\n    fields:\n        day: { type: date, default: =today }\n        item: text\n        amount: { type: number, default: 1 }\n        as noted: =amount\n    \
+        actions:\n        Plain:\n    row_actions:\n        Plain: {}\n        Shown: { edit: [item] }\n        Same day: { set: { day: =day } }\n        \
+        Again: { set: { item: =item, amount: =amount } }\n        Twice: { set: { item: =item, amount: =amount * 2 } }\n        Noted: { set: { item: '=`as noted`' } }\n---\n";
+    for (path, text) in [("t.md", note), ("t.csv", "day,item,amount\n2026-12-20,pen,3.50\n2026-12-21,paper,\n")] {
         crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "Add").unwrap();
     }
     let today = at_present("=today");
@@ -746,10 +746,11 @@ fn an_action_begins_a_row_from_the_defaults_and_copies_only_what_it_names() {
         ("Plain", Some(0), format!("{today},,1")),
         ("Shown", Some(0), format!("{today},,1")),
         ("Same day", Some(0), "2026-12-20,,1".to_owned()),
-        ("Again", Some(0), format!("{today},pen,3")),
-        // A cell with nothing in it is copied too, rather than take the default.
+        ("Again", Some(0), format!("{today},pen,3.50")),
+        // A cell with nothing in it is what the row holds too, rather than the default.
         ("Again", Some(1), format!("{today},paper,")),
-        ("Twice", Some(0), format!("{today},pen,6")),
+        ("Twice", Some(0), format!("{today},pen,7")),
+        ("Noted", Some(0), format!("{today},3.5,1")),
     ] {
         super::act(&fixture.repo, "t.md", Versions { own: &version(&fixture, "t.md"), into: None }, action, row, &values(&[]), None).unwrap().unwrap();
         assert_eq!(text(&fixture, "t.csv").lines().last().unwrap(), begun, "{action} of {row:?}");
