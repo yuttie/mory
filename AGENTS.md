@@ -198,7 +198,9 @@ Note the PIDs `ss -ltnp` shows for the two ports, and stop the servers by those 
 The architecture decisions below say what holds now. Why one was chosen over others is recorded in `docs/decisions/`, one Markdown file a decision, in English, numbered in order (`0001-short-name.md`), with the sections Status, Context, Options, Decision and Consequences, each kept short.
 
 - Write one only for a decision made by comparing several options, or one whose reasons are likely to be asked for later. Commit it on the branch that carries the decision out, and link it from the bullet below that states the rule.
+- Keep each record to one decision, so that one can be superseded whole while those beside it stand.
 - When a decision changes, leave the text of its record as it is: add a new record, and set the Status of the old one to `Superseded by` with a link to it.
+- Until the branch that carries a record is merged, the record may be rewritten instead, as nothing was held to it yet. What was built and given up on the way is then one of its Options, with why.
 - Past decisions need not be written up in bulk. One that is being reconsidered, or whose reasons are likely to be asked for, may be recorded afterwards. Its Status then gives the date it was decided and the date it was recorded separately, and a reason that cannot be confirmed is said to be unknown, never guessed.
 
 ## Architecture decisions
