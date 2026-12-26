@@ -888,3 +888,52 @@ for (const hasTouch of [false, true]) {
         });
     });
 }
+
+test('takes nothing in the fields while an action waits for moried, and keeps the focus where it is refused', async ({ context, page }) => {
+    const repository = await mockBackend(context, {
+        'food.md': FOOD,
+        'food.csv': 'name,kcal\negg,142\n',
+        'log.md': '---\ntable:\n    fields:\n        note: text\n        kind: [cut, fill]\n        food: { type: relation, to: food.csv }\n        done: checkbox\n        set: integer\n    row_actions:\n        Next: { copy: [note, kind, food, done], set: { set: =set + 1 } }\n---\n\n# Log\n',
+        'log.csv': 'note,kind,food,done,set\nx,cut,egg,true,1\n',
+    });
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+        answer = resolve;
+    });
+    await page.route(`${API_URL}v2/table-changes`, async (route) => {
+        await held;
+        await route.fulfill({ status: 409, body: 'No room' });
+    }, { times: 1 });
+    await page.goto('/note/log.md');
+    await rows(page).first().click();
+    const form = page.getByRole('dialog');
+    const note = form.getByLabel('note');
+    const food = form.getByRole('combobox', { name: 'food' });
+    const next = form.getByRole('button', { name: 'Next' });
+    await note.fill('y');
+    await next.click();
+    await expect(next).toBeDisabled();
+
+    await food.click();
+    await expect(food).toBeFocused();
+    await page.keyboard.type('rice');
+    await expect(form.locator('.v-field__clearable')).toHaveCount(0);
+    await form.locator('.v-chip', { hasText: 'fill' }).click();
+    await form.getByLabel('done').click();
+    await note.click();
+    await page.keyboard.type('lost');
+    await expect(note).toHaveValue('y');
+    await expect(food).toHaveValue('egg');
+    await expect(form.getByLabel('done')).toBeChecked();
+
+    answer();
+    await expect(form.getByText('No room')).toBeVisible();
+    await expect(note).toBeFocused();
+    await page.keyboard.press('End');
+    await page.keyboard.type('es');
+    await next.click();
+    await expect(form.getByText('Add to Log')).toBeVisible();
+    await expect(form.getByLabel('set')).toHaveValue('2');
+    expect(repository.tableChanges).toMatchObject([{ changes: [{ kind: 'update', values: { note: 'yes' } }] }]);
+    expect(Object.keys((repository.tableChanges[0].changes[0] as { values: object }).values)).toEqual(['note']);
+});
