@@ -90,7 +90,7 @@ export function tableOf(files: Files, path: string, etagOf: (content: string) =>
             const { group, sum, sort, where, columns: listed } = Object(value);
             return {
                 name, group, sum: listOf(sum), columns: listOf(listed),
-                ...(sort == null ? {} : { sort: { descending: false, ...(typeof sort === 'object' ? sort : { key: String(sort) }) } }),
+                ...(sort == null ? {} : { sort: { descending: false, ...(typeof sort === 'object' ? sort : { by: String(sort) }) } }),
                 where: Object.entries(where ?? {}).map(([column, wanted]) => {
                     const [, days] = /^last (\d+)d$/.exec(String(wanted)) ?? [];
                     return days === undefined ? { column, any: wanted === null ? [''] : listOf(wanted) } : { column, last_days: Number(days) };

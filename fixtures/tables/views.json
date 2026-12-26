@@ -12,7 +12,7 @@
             "double": "=amount * 2"
         },
         "views": {
-            "by day": { "group": "day", "sum": ["amount", "double"], "sort": { "key": "day", "descending": true } },
+            "by day": { "group": "day", "sum": ["amount", "double"], "sort": { "by": "day", "descending": true } },
             "by clock": { "group": "at" },
             "lately": { "where": { "day": "last 2d" }, "sum": "amount" },
             "a week": { "where": { "at": "last 1w", "slot": ["am", "pm"] } },
@@ -42,7 +42,7 @@
     ],
     "views": [
         {
-            "given": { "name": "by day", "group": "day", "sum": ["amount", "double"], "sort": { "key": "day", "descending": true }, "where": [], "columns": [] },
+            "given": { "name": "by day", "group": "day", "sum": ["amount", "double"], "sort": { "by": "day", "descending": true }, "where": [], "columns": [] },
             "rows": [0, 1, 2, 3, 4, 5, 6],
             "sums": { "amount": "416627455.2", "double": "833254910.5" },
             "groups": [
@@ -98,7 +98,7 @@
             "groups": []
         },
         {
-            "given": { "name": "by done", "group": "done", "sum": [], "sort": { "key": "done", "descending": false }, "where": [], "columns": [] },
+            "given": { "name": "by done", "group": "done", "sum": [], "sort": { "by": "done", "descending": false }, "where": [], "columns": [] },
             "rows": [0, 1, 2, 3, 4, 5, 6],
             "sums": {},
             "groups": [

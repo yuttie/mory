@@ -56,12 +56,12 @@ read:
               '1/3 kcal[g]': =`kcal` / 3
               best: =max("sets.csv", weight)
           views:
-              daily: { group: day, sum: [volume, weight], sort: { key: day, descending: true }, where: { day: last 10d }, columns: [day, volume, weight] }
+              daily: { group: day, sum: [volume, weight], sort: { by: day, descending: true }, where: { day: last 10d }, columns: [day, volume, weight] }
               one: { sum: volume, where: { name: [a, b], tags: a, at: last 2w, reps: 3, food: } }
               plain:
               nothing chosen: { sum: [], columns: }
               up: { sort: day }
-              also up: { sort: { key: day, descending: } }
+              also up: { sort: { by: day, descending: } }
               unsorted: { sort: }
           actions:
               any: { edit: }
@@ -125,11 +125,12 @@ refused:
     - table: { fields: { a: number }, views: { x: { descending: true } } }
     - table: { fields: { a: number }, views: { x: { sort: a, descending: true } } }
     - table: { fields: { a: number }, views: { x: { sort: { descending: true } } } }
-    - table: { fields: { a: number }, views: { x: { sort: { key: , descending: true } } } }
-    - table: { fields: { a: number }, views: { x: { sort: { key: a, descending: 'yes' } } } }
-    - table: { fields: { a: number }, views: { x: { sort: { key: a, order: up } } } }
-    - table: { fields: { a: number }, views: { x: { sort: { key: b } } } }
+    - table: { fields: { a: number }, views: { x: { sort: { by: , descending: true } } } }
+    - table: { fields: { a: number }, views: { x: { sort: { by: a, descending: 'yes' } } } }
+    - table: { fields: { a: number }, views: { x: { sort: { by: a, order: up } } } }
+    - table: { fields: { a: number }, views: { x: { sort: { by: b } } } }
     - table: { fields: { a: number }, views: { x: { sort: {} } } }
+    - table: { fields: { a: number }, views: { x: { sort: { key: a } } } }
     - table: { fields: { a: number }, views: { x: { sort: [a] } } }
     - table: { fields: { a: number }, actions: { x: { copy: [a] } } }
     - table: { fields: { a: number }, actions: { x: { set: { b: 1 } } } }

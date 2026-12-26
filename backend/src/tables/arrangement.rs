@@ -32,8 +32,8 @@ pub struct Arrangement {
 /// The order of the rows: which way it goes is said within it, so that it cannot be said of none.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Sort {
-    /// The column it goes by.
-    pub key: String,
+    /// The column it goes by: not `key`, which in a table is the column its rows are named by.
+    pub by: String,
     pub descending: bool,
 }
 
@@ -164,7 +164,7 @@ fn view(name: &str, declared: &Value, schema: &Schema) -> Result<Arrangement, St
         filters: Vec::new(),
         columns: chosen(declared, "columns")?,
     };
-    for name in view.group.iter().chain(&view.sum).chain(view.sort.as_ref().map(|sort| &sort.key)).chain(&view.columns) {
+    for name in view.group.iter().chain(&view.sum).chain(view.sort.as_ref().map(|sort| &sort.by)).chain(&view.columns) {
         column(schema, name)?;
     }
     for name in &view.sum {
@@ -209,12 +209,12 @@ fn view(name: &str, declared: &Value, schema: &Schema) -> Result<Arrangement, St
 
 /// The order a view's `sort` asks for: a column alone, from the least, or a mapping of it and which way.
 fn sort(declared: &Value) -> Result<Sort, String> {
-    if let Some(key) = scalar(declared) {
-        return Ok(Sort { key, descending: false });
+    if let Some(by) = scalar(declared) {
+        return Ok(Sort { by, descending: false });
     }
-    only(declared, &["key", "descending"]).map_err(|why| format!("in its sort, {why}"))?;
+    only(declared, &["by", "descending"]).map_err(|why| format!("in its sort, {why}"))?;
     Ok(Sort {
-        key: declared.get("key").and_then(scalar).ok_or("its sort names no column under key")?,
+        by: declared.get("by").and_then(scalar).ok_or("its sort names no column under by")?,
         descending: match declared.get("descending") {
             None | Some(Value::Null) => false,
             Some(value) => value.as_bool().ok_or("the descending of its sort is neither true nor false")?,

@@ -331,8 +331,8 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
     }
     for (const [name, view] of entriesOf(table.views).filter(([, view]) => isMapping(view)) as [string, Record<string, unknown>][]) {
         const at = `/table/views/${pointer(name)}`;
-        if (isMapping(view.sort) && view.sort.key !== undefined && view.sort.key !== null) {
-            known(view.sort.key, `${at}/sort/key`);
+        if (isMapping(view.sort) && view.sort.by !== undefined && view.sort.by !== null) {
+            known(view.sort.by, `${at}/sort/by`);
         }
         for (const key of ['group', 'sum', 'sort', 'columns']) {
             for (const column of listed(view[key])) {

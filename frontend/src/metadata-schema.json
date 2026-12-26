@@ -808,13 +808,13 @@
             "description": "The order of the rows.",
             "type": "object",
             "properties": {
-                "key": { "description": "The column the rows are in the order of.", "$ref": "#/definitions/table-key" },
+                "by": { "description": "The column the rows are in the order of.", "$ref": "#/definitions/table-key" },
                 "descending": {
                     "description": "Whether the greatest, or the latest, comes first.",
                     "oneOf": [{ "type": "null" }, { "type": "boolean" }]
                 }
             },
-            "required": ["key"],
+            "required": ["by"],
             "additionalProperties": false
         },
         "table-wanted": {
