@@ -124,12 +124,14 @@ function keysAt(place: FrontmatterPlace, shapes: readonly MetadataShape[], asked
 }
 
 function keyOption({ key, shapes, description, required, needs }: MetadataKey, place: FrontmatterPlace): FrontmatterOption {
+    // The name of a column is whatever its note says, as `protein [g]`.
+    const written = escaped(spelt(key, place));
     return {
         label: key,
         detail: needs.length > 0 ? `needs ${needs.join(', ')}` : required ? 'required' : undefined,
         info: description,
         kind: 'key',
-        insert: place.hasColon || place.quote !== null ? key : indented(key + afterKey(shapes, place.flow), place),
+        insert: place.hasColon || place.quote !== null ? written : indented(written + afterKey(shapes, place.flow), place),
         goesOn: !place.hasColon,
     };
 }

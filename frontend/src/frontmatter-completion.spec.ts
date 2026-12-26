@@ -456,6 +456,29 @@ describe('completionsAt, a table', () => {
         expect(labels(arranged('  row_actions:\n    a: { into: | }\n')).slice(0, 2)).toEqual(['/food.csv', 'set.csv']);
     });
 
+    it('writes the name of a column as YAML reads it back', () => {
+        const columns = ['protein [g]', 'a: b', '#tag', '{x}', '0x10', 'null', 'it\'s', '"q"', 'a,b', '- a', '日付'];
+        const fields = `---\ntable:\n  fields: ${JSON.stringify(Object.fromEntries(columns.map((name) => [name, 'text'])))}\n`;
+        const under = {
+            'views, in a block': '  views:\n    a:\n      where:\n        |\n',
+            'views, in braces': '  views: { a: { where: { | } } }\n',
+            'actions, before a colon': '  actions:\n    a: { set: { x|: 1 } }\n',
+            'actions, in quotes': '  actions:\n    a: { set: { "x|": 1 } }\n',
+            'row actions, in single quotes': '  row_actions:\n    a: { set: { \'x|\': 1 } }\n',
+        };
+        for (const [place, lines] of Object.entries(under)) {
+            const written = `${fields}${lines}---\n`;
+            const { from, to, options } = complete(written, true)!;
+            expect(options.map(({ label }) => label), place).toEqual(columns);
+            for (const { label, insert } of options) {
+                const text = written.replace('|', '');
+                const { table } = YAML.parse(`${text.slice(0, from)}${insert.replace(/\\([{}])/g, '$1')}${text.slice(to)}`.slice(4, -4));
+                const { where, set } = Object.values<Record<string, Record<string, unknown>>>(table.views ?? table.actions ?? table.row_actions)[0];
+                expect(Object.keys(where ?? set), `${label} of ${place}`).toEqual([label]);
+            }
+        }
+    });
+
     it('offers whole views and actions where one is to be named, when asked', () => {
         expect(labels(table('  views:\n    |\n'), true)).toContain('Sums of each day');
         expect(labels(table('  row_actions:\n    |\n'), true)).toEqual(expect.arrayContaining(['One more that shares some of it', 'The row again, today']));
