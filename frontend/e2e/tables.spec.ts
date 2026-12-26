@@ -792,3 +792,31 @@ test('goes on to a field of several values that is typed in, as to any other', a
     }
     await expect.poll(() => repository.tableChanges.map(({ changes: [change] }) => (change as { values: Record<string, string> }).values)).toEqual([{ tags: 'b', n: '' }, { tags: 'c', n: '' }]);
 });
+
+for (const [type, name] of [['choices', 'of several values'], ['{ type: relation, to: food.csv }', 'to pick by']]) {
+    test(`begins in a field ${name} that an action filled in, whatever had the focus before`, async ({ context, page }) => {
+        await mockBackend(context, {
+            'food.md': FOOD,
+            'food.csv': 'name,kcal\negg,142\n',
+            'log.md': `---\ntable:\n    fields:\n        what: ${type}\n        n: number\n    actions:\n        Usual: { set: { what: egg, n: 1 } }\n    row_actions:\n        Again: { copy: [what, n] }\n---\n\n# Log\n`,
+            'log.csv': 'what,n\negg,1\n',
+        });
+        await page.goto('/note/log.md');
+        const form = page.getByRole('dialog');
+        const what = form.getByRole('combobox', { name: 'what' });
+        const cancel = async () => {
+            await form.getByRole('button', { name: 'Cancel' }).click();
+            await expect(form).toBeHidden();
+        };
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
+        await expect(what).toBeFocused();
+        await cancel();
+        await rows(page).first().click();
+        await form.getByRole('button', { name: 'Again' }).click();
+        await expect(form.getByText('Add to Log')).toBeVisible();
+        await expect(what).toBeFocused();
+        await cancel();
+        await page.getByRole('button', { name: 'Usual' }).click();
+        await expect(what).toBeFocused();
+    });
+}

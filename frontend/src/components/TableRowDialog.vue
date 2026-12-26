@@ -8,6 +8,7 @@
         v-bind:persistent="busy || isTouched"
         max-width="560"
         scrollable
+        v-on:after-enter="focusFirst"
         v-on:after-leave="returnFocus"
     >
         <v-card
@@ -376,6 +377,7 @@ watch([open, () => props.begun], ([isOpen, begun], [wasOpen, before]) => {
     }
     else if (isOpen && begun !== before) {
         begin();
+        void nextTick(focusFirst);
     }
 }, { immediate: true });
 
@@ -398,6 +400,15 @@ function begin(): void {
         }
     }
     isToSelect = props.begun !== undefined && firstTyped.value >= 0;
+}
+
+// Vuetify's autofocus goes to the first input of a field, which is a hidden one in a field to pick by
+// that holds a value, as an action gives it.
+function focusFirst(): void {
+    const drawn = form.value?.$el;
+    if (drawn?.contains(document.activeElement) === false) {
+        drawn.querySelectorAll('.field')[firstTyped.value]?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea')?.focus();
+    }
 }
 
 // What an action put in the first field is mostly typed over, as the weight of the set before is.
