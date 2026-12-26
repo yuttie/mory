@@ -39,6 +39,7 @@ Layout of the tracked sources:
 - `fixtures/tables/` — `table:` blocks moried takes whole and those it leaves something of, which the web app's schema must take and refuse alike, and in `views.json` what views show of some rows, by moried and the web app alike.
 - `fixtures/calendar/configurations.yaml` — `.mory/calendars.yaml` written by hand, with each value either component leaves out.
 - `backend/src/tests.rs` — in-crate tests, with Git repository fixtures.
+- `docs/decisions/` — why a choice was made between several, one record a file; see Decision records.
 - `frontend/src/` — `views/` (routed screens), `components/`, `stores/` (Pinia), `api.ts` (backend client), `idb.ts` (IndexedDB cache), `*.spec.ts` (tests next to their subject).
 
 Untracked configuration, build artifacts, and scratch files may exist in the working directory. Do not inspect, modify, or commit them unless the task specifically requires it.
@@ -191,6 +192,14 @@ Note the PIDs `ss -ltnp` shows for the two ports, and stop the servers by those 
 
 - Do not push or open a pull request unless asked.
 - Do not add `Assisted-by:` trailers, other attribution, or session links to pull-request descriptions.
+
+## Decision records
+
+The architecture decisions below say what holds now. Why one was chosen over others is recorded in `docs/decisions/`, one Markdown file a decision, in English, numbered in order (`0001-short-name.md`), with the sections Status, Context, Options, Decision and Consequences, each kept short.
+
+- Write one only for a decision made by comparing several options, or one whose reasons are likely to be asked for later. Commit it on the branch that carries the decision out, and link it from the bullet below that states the rule.
+- When a decision changes, leave the text of its record as it is: add a new record, and set the Status of the old one to `Superseded by` with a link to it.
+- Past decisions need not be written up in bulk. One that is being reconsidered, or whose reasons are likely to be asked for, may be recorded afterwards. Its Status then gives the date it was decided and the date it was recorded separately, and a reason that cannot be confirmed is said to be unknown, never guessed.
 
 ## Architecture decisions
 
