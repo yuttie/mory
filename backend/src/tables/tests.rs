@@ -747,6 +747,17 @@ fn a_table_moved_is_followed_by_the_formulas_and_actions_that_name_it() {
     assert_eq!(column_of(&view, "best"), ["47.5", "20", ""]);
 }
 
+#[test]
+fn a_formula_that_cannot_be_edited_in_place_keeps_no_other_from_following() {
+    let fixture = training();
+    let note = "---\ntable:\n    key: name\n    fields:\n        name: text\n        best: >-\n            =max(\"sets.csv\",\n            weight)\n        \
+        sets: =count(\"sets.csv\")\n        last: { type: relation, to: sets.csv }\n---\n# Exercises\n";
+    crate::models::commit_save(&fixture.repo, "gym/exercise.md", note.as_bytes(), "Change").unwrap();
+    commit_rename_in_place(&fixture.repo, "gym/sets.md", "all.md", None, false).unwrap();
+    let followed = note.replace("count(\"sets.csv\")", "count(\"all.csv\")").replace("to: sets.csv", "to: all.csv");
+    assert!(text(&fixture, "gym/exercise.md").ends_with(&followed["---\n".len()..]));
+}
+
 /// `frontend/src/tables.spec.ts` holds the web app to the same views.
 #[test]
 fn views_show_what_the_fixture_says() {
