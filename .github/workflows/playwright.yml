@@ -5,7 +5,17 @@ on:
   pull_request:
     branches: [ main, master ]
 jobs:
+  # One job for each part of the tests, as all of them in turn take more than an
+  # hour. More workers in one job would be quicker too, but tests that time what
+  # the page does would then compete for the runner's processor.
   test:
+    strategy:
+      # A failure in one part says nothing of the others, so let them finish.
+      fail-fast: false
+      matrix:
+        browser: [ chromium, firefox ]
+        # As many as the `--shard` below divides the tests into.
+        shard: [ 1, 2, 3 ]
     timeout-minutes: 60
     runs-on: ubuntu-latest
     # The pnpm project is the frontend; only `run` steps inherit this, so paths
@@ -30,15 +40,17 @@ jobs:
     - name: Install dependencies
       run: pnpm install --frozen-lockfile
     - name: Install Playwright Browsers
-      # The browsers `playwright.config.ts` runs: the whole Chromium, without
-      # the headless shell, and Firefox. The fonts the pages are drawn in come
-      # with `--with-deps` whichever browsers are named.
-      run: pnpm exec playwright install --with-deps --no-shell chromium firefox
+      # Only the browser of this job, whose name is also that of its project in
+      # `playwright.config.ts`. Chromium is the whole browser, without the
+      # headless shell. The fonts the pages are drawn in come with `--with-deps`
+      # whichever browser is named.
+      run: pnpm exec playwright install --with-deps --no-shell ${{ matrix.browser }}
     - name: Run Playwright tests
-      run: pnpm exec playwright test
+      run: pnpm exec playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/3
     - uses: actions/upload-artifact@v4
       if: ${{ !cancelled() }}
       with:
-        name: playwright-report
+        # Artifacts of one run cannot share a name.
+        name: playwright-report-${{ matrix.browser }}-${{ matrix.shard }}
         path: frontend/playwright-report/
         retention-days: 30
