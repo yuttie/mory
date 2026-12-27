@@ -122,6 +122,10 @@ Note the PIDs `ss -ltnp` shows for the two ports, and stop the servers by those 
 - Add a trailing comma wherever the syntax allows one, so the next entry is a one-line diff.
 - Comment *why*, not *what* — the tracked sources explain decisions and constraints, not syntax.
 
+### Text and test data
+
+- Write code, comments, tests, documents, commit messages, and pull-request descriptions for a reader who has seen neither the conversation nor attempts that were never committed.
+
 ### Commits
 
 - Commit as the work proceeds, without waiting to be asked.
