@@ -155,7 +155,7 @@ Note the PIDs `ss -ltnp` shows for the two ports, and stop the servers by those 
         - `fix(backend/ical): ...`
         - `feat(frontend/views/Home): ...`
         - `feat(frontend/api): ...`
-- In the subject and body, record any numbers you measured when they matter to the change.
+- In the subject and body, record the numbers you measured when they matter to the change, with the conditions and what they mean in practice, such as "opening a list of 10,000 generated entries took 10 s, too slow for everyday use; it now takes 0.1 s".
 - Wrap the commit body at approximately 72 columns.
 - The rules in this file win over past commit messages; consult those only where these rules leave a case ambiguous.
 - Append an `Assisted-by:` trailer naming yourself — the agent, and the model behind it when that is what identifies you.
