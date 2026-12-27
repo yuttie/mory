@@ -382,9 +382,7 @@
                     </v-expansion-panels>
                 </div>
             </v-navigation-drawer>
-            <v-overlay v-bind:model-value="isLoading" z-index="10" scrim="transparent" class="align-center justify-center">
-                <v-progress-circular indeterminate color="blue-grey-lighten-3" size="64"></v-progress-circular>
-            </v-overlay>
+            <ViewLoadingIndicator v-bind:active="isLoading" />
         </template>
         <!-- Outside the note's own template, as the view for a path with no note still answers a
              navigation away. Stay comes first and takes the focus, so Enter or Escape keeps the
@@ -471,6 +469,7 @@ import EditableViewer from '@/components/EditableViewer.vue';
 import FrontmatterSyntax from '@/components/FrontmatterSyntax.vue';
 import NoteParentDialog from '@/components/NoteParentDialog.vue';
 import type TableViewComponent from '@/components/TableView.vue';
+import ViewLoadingIndicator from '@/components/ViewLoadingIndicator.vue';
 import { ReadWithoutVersion, refusalOf, renameNote } from '@/api';
 import { withoutCreationTime } from '@/note-copy';
 import { hasActiveDialog, isInOverlay, isSaveKey, useShortcuts } from '@/keyboard';

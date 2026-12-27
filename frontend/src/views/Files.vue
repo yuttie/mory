@@ -193,9 +193,7 @@
                 </template>
             </v-data-table>
         </v-defaults-provider>
-        <v-overlay v-bind:model-value="isLoading" z-index="10" scrim="transparent" class="align-center justify-center">
-            <v-progress-circular indeterminate color="blue-grey-lighten-3" size="64"></v-progress-circular>
-        </v-overlay>
+        <ViewLoadingIndicator v-bind:active="isLoading" />
         <v-snackbar v-model="error" color="error" location="top" timeout="5000">{{ errorText }}</v-snackbar>
     </div>
 </template>
@@ -229,6 +227,7 @@ import { compareUrgency, URGENCY_LABEL } from '@/urgency';
 import type { Urgency } from '@/urgency';
 import AppBarContent from '@/components/AppBarContent.vue';
 import MediaGrid from '@/components/MediaGrid.vue';
+import ViewLoadingIndicator from '@/components/ViewLoadingIndicator.vue';
 import { useFailureNotice } from '@/composables/failureNotice';
 import { FILE_TABS, tabShowsTags, useFileRows } from '@/composables/fileRows';
 import type { FileRow } from '@/composables/fileRows';

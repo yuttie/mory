@@ -153,18 +153,7 @@
             />
         </div>
 
-        <v-overlay
-            v-bind:model-value="isLoading"
-            z-index="10"
-            scrim="transparent"
-            class="align-center justify-center"
-        >
-            <v-progress-circular
-                indeterminate
-                color="blue-grey-lighten-3"
-                size="64"
-            />
-        </v-overlay>
+        <ViewLoadingIndicator v-bind:active="isLoading" />
     </div>
 </template>
 
@@ -183,6 +172,7 @@ import type {
 import { routeForMime } from '@/file-route';
 import { useFilesStore } from '@/stores/files';
 import AppBarContent from '@/components/AppBarContent.vue';
+import ViewLoadingIndicator from '@/components/ViewLoadingIndicator.vue';
 import { isInOverlay, isTyping, useShortcuts } from '@/keyboard';
 
 const emit = defineEmits<{
