@@ -128,6 +128,9 @@ Note the PIDs `ss -ltnp` shows for the two ports, and stop the servers by those 
 - If you investigate or verify with real data that is not public, such as production data or personal files, record nothing about that data: not its contents, structure, names, counts, or sizes, even altered.
     - Reproduce what you found with data made up from scratch, and record that instead.
     - If you committed any of it, rewrite that commit, since removing it in a later one leaves it in the history. Ask first if the commit is already on a remote.
+- Base reasons on how the software behaves and is likely to be used, not on a particular person's habits, experience, or requests. Never invent a reason.
+    - Good: "Nothing shows that the box must be checked, so an entry may be saved without it."
+    - Bad: "The user often forgets to check the box."
 
 ### Commits
 
