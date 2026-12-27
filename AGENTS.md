@@ -122,6 +122,16 @@ Note the PIDs `ss -ltnp` shows for the two ports, and stop the servers by those 
 - Add a trailing comma wherever the syntax allows one, so the next entry is a one-line diff.
 - Comment *why*, not *what* — the tracked sources explain decisions and constraints, not syntax.
 
+### Text and test data
+
+- Write code, comments, tests, documents, commit messages, and pull-request descriptions for a reader who has seen neither the conversation nor attempts that were never committed.
+- If you investigate or verify with real data that is not public, such as production data or personal files, record nothing about that data: not its contents, structure, names, counts, or sizes, even altered.
+    - Reproduce what you found with data made up from scratch, and record that instead.
+    - If you committed any of it, rewrite that commit, since removing it in a later one leaves it in the history. Ask first if the commit is already on a remote.
+- Base reasons on how the software behaves and is likely to be used, not on a particular person's habits, experience, or requests. Never invent a reason.
+    - Good: "Nothing shows that the box must be checked, so an entry may be saved without it."
+    - Bad: "The user often forgets to check the box."
+
 ### Commits
 
 - Commit as the work proceeds, without waiting to be asked.
@@ -155,7 +165,10 @@ Note the PIDs `ss -ltnp` shows for the two ports, and stop the servers by those 
         - `fix(backend/ical): ...`
         - `feat(frontend/views/Home): ...`
         - `feat(frontend/api): ...`
-- In the subject and body, record any numbers you measured when they matter to the change.
+- In the subject and body, record the numbers you measured when they matter to the change, with the conditions and what they mean in practice, such as "opening a list of 10,000 generated entries took 10 s, too slow for everyday use; it now takes 0.1 s".
+- Write every commit message, including that of a merge commit, so that it can be understood on its own.
+    - Where a change needs explaining, state the problem and then how the change solves it, without assuming that the reader knows the README, design records, or this file.
+    - Do not describe a change from a state that the history does not contain, such as "no longer needs a patch" when no commit ever contained the patch.
 - Wrap the commit body at approximately 72 columns.
 - The rules in this file win over past commit messages; consult those only where these rules leave a case ambiguous.
 - Append an `Assisted-by:` trailer naming yourself — the agent, and the model behind it when that is what identifies you.
