@@ -125,6 +125,9 @@ Note the PIDs `ss -ltnp` shows for the two ports, and stop the servers by those 
 ### Text and test data
 
 - Write code, comments, tests, documents, commit messages, and pull-request descriptions for a reader who has seen neither the conversation nor attempts that were never committed.
+- If you investigate or verify with real data that is not public, such as production data or personal files, record nothing about that data: not its contents, structure, names, counts, or sizes, even altered.
+    - Reproduce what you found with data made up from scratch, and record that instead.
+    - If you committed any of it, rewrite that commit, since removing it in a later one leaves it in the history. Ask first if the commit is already on a remote.
 
 ### Commits
 
