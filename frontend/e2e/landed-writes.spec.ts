@@ -17,8 +17,10 @@ const NOTES = {
 // 10:00 on 2026-10-05 in Tokyo.
 const MORNING = new Date('2026-10-05T01:00:00Z');
 
-// Once the view is drawn, which reads it.
+// Once the view has loaded: a listing it still waits for would fail with those after the write, and be
+// told as a failure of its own.
 async function failListing(page: Page): Promise<void> {
+    await expect(page.getByRole('progressbar')).toHaveCount(0);
     await page.route(`${API_URL}v2/entries*`, (route) => route.fulfill({ status: 500, body: '' }));
 }
 

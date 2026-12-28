@@ -162,15 +162,14 @@
             </div>
         </div>
 
-        <v-overlay v-bind:model-value="isLoading" z-index="10" scrim="transparent" class="align-center justify-center">
-            <v-progress-circular indeterminate color="blue-grey-lighten-3" size="64"></v-progress-circular>
-        </v-overlay>
+        <ViewLoadingIndicator v-bind:active="isLoading" />
         <v-snackbar v-model="error" color="error" location="top" timeout="5000">{{ errorText }}</v-snackbar>
     </div>
 </template>
 
 <script lang="ts" setup>
 import TaskDateCues from '@/components/TaskDateCues.vue';
+import ViewLoadingIndicator from '@/components/ViewLoadingIndicator.vue';
 import { usePlansStore } from '@/stores/plans';
 import { ref, computed, watch, onMounted } from 'vue';
 import type { Ref } from 'vue';
