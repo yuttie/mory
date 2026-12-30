@@ -187,3 +187,16 @@ cd /path/to/local/repo
 git config user.name "John Doe"
 git config user.email "john.doe@example.com"
 ```
+
+### Packing the repository
+
+Each save adds the whole of the files it changes to the repository, and moried
+packs them with `git gc`, so that it does not grow without bound. It looks 10
+minutes after it starts and once a day from then on, and packs by the rules of
+`git gc --auto`, or once the objects not packed yet take 100 MiB together. Notes
+can be read and saved meanwhile. Setting `gc.auto` to 0 in the repository turns
+this off:
+```
+cd /path/to/local/repo
+git config gc.auto 0
+```

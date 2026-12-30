@@ -71,6 +71,7 @@ mod alarms;
 mod calendar_config;
 mod creation;
 mod csv;
+mod gc;
 mod ical;
 mod mcp;
 mod note_events;
@@ -164,6 +165,7 @@ async fn main() -> Result<()> {
     ));
     search.spawn(state.cache_sync.done.clone());
     push::spawn(state.clone());
+    gc::spawn(repo.clone());
 
     let addr = env::var("MORIED_LISTEN").unwrap();
     tracing::debug!("{:?}", addr);
