@@ -1115,6 +1115,26 @@ fn a_table_moves_with_all_its_files() {
 }
 
 #[test]
+fn a_table_moves_to_no_place_where_a_note_would_take_one_of_its_files() {
+    let other = "---\ntable:\n    fields:\n        day: date\n---\n# Another\n";
+    // The one there has no row yet, so no file of its own is in the way.
+    let fixture = parted(&[("log.csv", "name\na\n"), ("log.2.csv", "name\nb\n"), ("new.2.md", other), ("kept/log.2.md", other)]);
+    let why = "log.2.md declares a table of its own, and would take the rows of log.2.csv for it.";
+    for dry_run in [true, false] {
+        let renamed = commit_rename_in_place(&fixture.repo, "log.md", "new.md", None, dry_run).unwrap_err();
+        assert_eq!(renamed.to_string(), "new.2.md declares a table of its own, and would take the rows of log.2.csv for it.");
+        let moved = commit_note_move(&fixture.repo, "log.md", Destination::Into("kept"), None, dry_run).unwrap_err();
+        assert_eq!(moved.to_string(), format!("kept/{why}"));
+    }
+    // The note renamed is in nobody's way: a table named by a number may lose it, and take its files.
+    for (path, text) in [("v.2.md", other), ("v.2.csv", "day\n2026-12-20\n"), ("v.2.2.csv", "day\n2026-12-21\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "By hand").unwrap();
+    }
+    commit_rename_in_place(&fixture.repo, "v.2.md", "v.md", None, false).unwrap().unwrap();
+    assert_eq!(view_of(&fixture, "v.md").rows, [["2026-12-20"], ["2026-12-21"]]);
+}
+
+#[test]
 fn a_reader_is_given_the_rows_it_does_not_hold() {
     let fixture = parted(&[("log.csv", "name,weight\na,1\nb,2\n"), ("log.2.csv", "name,weight\nc,3\n"), ("log.3.csv", "name\n")]);
     let ask = |holds: &[&str]| -> (serde_json::Value, String) {

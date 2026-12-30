@@ -1789,6 +1789,12 @@ pub(crate) fn carried(repo: &Repository, index: &Index, renames: &mut Vec<(Strin
         let yet = if numbers.is_empty() { ", which has none yet" } else { "" };
         return Err(Refused(format!("{} is there already, and would be taken for the rows of the table {from} declares{yet}.", file_path(new_stem, number))));
     }
+    // Nor is one of its files left beside a note that would have it for a table of its own, but for the
+    // one being renamed, which is gone from there.
+    let own = |number: &u32| *number > 1 && Some(format!("{new_stem}.{number}.md")).is_some_and(|note| note != from && files.declares(&note));
+    if let Some(number) = numbers.iter().copied().find(own) {
+        return Err(Refused(format!("{new_stem}.{number}.md declares a table of its own, and would take the rows of {} for it.", file_path(stem, number))));
+    }
     renames.extend(numbers.into_iter().map(|number| (file_path(stem, number), file_path(new_stem, number))));
     Ok(())
 }
