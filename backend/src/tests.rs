@@ -5685,7 +5685,44 @@ async fn the_older_grep_route_greps_as_grep_mode_does() {
     }
 }
 
-/// As while a push moves the branch or a gc packs it, or after a git that was killed left its lock.
+/// Moves main from its commit to one that holds `content` at `path`, as a push does: it holds the branch
+/// locked for a moment, and what it holds is where the branch then goes.
+fn pushed(fixture: &RepoFixture, path: &str, content: &str) -> std::thread::JoinHandle<Oid> {
+    let head = head_of(fixture);
+    let commit = fixture.commit_at(&format!("refs/heads/pushed-onto-{head}"), &[head], &[(path, Some(content))], 1_700_000_100, 0, "Push");
+    let branch = fixture.repo.path().join("refs/heads/main");
+    let lock = branch.with_extension("lock");
+    std::fs::write(&lock, format!("{commit}\n")).unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::fs::rename(lock, branch).unwrap();
+        commit
+    })
+}
+
+#[test]
+fn a_change_a_push_overtakes_is_made_of_what_was_pushed() {
+    use crate::models::{changed, commit_save_checked};
+    let fixture = write_fixture();
+    let repo = std::sync::Mutex::new(Repository::open(fixture.repo.path()).unwrap());
+    let version = |path: &str| repo.lock().unwrap().revparse_single(&format!("HEAD:{path}")).unwrap().id().to_string();
+    let read = version("note.md");
+
+    let push = pushed(&fixture, "dir/other.md", "pushed\n");
+    let saved = changed(&repo, |repo| commit_save_checked(repo, "note.md", b"second\n", "Save", &read)).unwrap();
+    let push = push.join().unwrap();
+    assert_eq!(head_of(&fixture), saved.unwrap());
+    assert_eq!(fixture.repo.head().unwrap().peel_to_commit().unwrap().parent_id(0).unwrap(), push);
+
+    // Changed by the push, the file is no longer the one the save replaces.
+    let read = version("note.md");
+    let push = pushed(&fixture, "note.md", "pushed\n");
+    let saved = changed(&repo, |repo| commit_save_checked(repo, "note.md", b"third\n", "Save", &read)).unwrap();
+    assert_eq!(saved, None);
+    assert_eq!(head_of(&fixture), push.join().unwrap());
+}
+
+/// As while a gc packs the branch, or after a git that was killed left its lock.
 #[test]
 fn a_save_waits_for_a_branch_git_holds_locked_for_a_moment() {
     let fixture = write_fixture();

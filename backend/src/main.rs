@@ -3937,7 +3937,7 @@ mod models {
         })
     }
 
-    /// How long a write that fails is tried again for.
+    /// How long a write that fails, or a change whose branch moved, is tried again for.
     const WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
     /// Write to the repository, and again where the file system refuses it, for up to
@@ -3947,7 +3947,8 @@ mod models {
     /// moment: a push or a gc holds a branch locked, and a gc deletes the directory of the objects
     /// it packed as one is written into it. libgit2 fails at once on either, where git itself tries
     /// again, and a save would be refused with nothing wrong about it. A failure that lasts, as on
-    /// a full disk or a lock left by a git that was killed, is returned as it is.
+    /// a full disk or a lock left by a git that was killed, is returned as it is. A push that has
+    /// moved the branch by the time it lets go of it is `changed`'s to deal with.
     fn write_past_git<T>(mut write: impl FnMut() -> Result<T, git2::Error>) -> Result<T, git2::Error> {
         let started = std::time::Instant::now();
         loop {
@@ -3958,6 +3959,30 @@ mod models {
                 written => return written,
             }
         }
+    }
+
+    /// Make `change` of the repository under its lock, and again where the branch moved meanwhile,
+    /// for up to `WRITE_WAIT`.
+    ///
+    /// The lock keeps out moried's own changes and not a push, and one that lands after a change has
+    /// read HEAD leaves it a commit libgit2 refuses, since its parent is the branch no more. Made
+    /// again, the change is of what was pushed, and what it checks, such as the version of the file
+    /// it replaces, is checked against that.
+    pub(crate) fn changed<T>(repo: &Mutex<Repository>, change: impl Fn(&Repository) -> Result<T>) -> Result<T> {
+        let repo = repo.lock().unwrap();
+        let started = std::time::Instant::now();
+        loop {
+            match change(&repo) {
+                Err(e) if is_of_moved_branch(&e) && started.elapsed() < WRITE_WAIT => {},
+                made => return made,
+            }
+        }
+    }
+
+    fn is_of_moved_branch(error: &anyhow::Error) -> bool {
+        error.chain()
+            .filter_map(|cause| cause.downcast_ref::<git2::Error>())
+            .any(|cause| cause.code() == git2::ErrorCode::Modified)
     }
 
     /// Write `content` as a blob, which nothing names until it is committed.
@@ -4801,7 +4826,7 @@ mod models {
         ) -> Result<Oid> {
             // Scoped so the repository guard is released before `nudge_cache` re-locks it, and
             // so no guard is ever held across the await.
-            let commit_id = commit_save(&self.repo.lock().unwrap(), path, content, message)?;
+            let commit_id = changed(&self.repo, |repo| commit_save(repo, path, content, message))?;
             self.nudge_cache().await;
             Ok(commit_id)
         }
@@ -4814,7 +4839,7 @@ mod models {
         /// Refuse a stale plan edit while holding the same repository lock as its commit.
         /// `absent` means this operation expects to create a file.
         pub async fn save_note_checked(&self, path: &str, content: &[u8], message: &str, expected: &str) -> Result<Option<Oid>> {
-            let committed = commit_save_checked(&self.repo.lock().unwrap(), path, content, message, expected)?;
+            let committed = changed(&self.repo, |repo| commit_save_checked(repo, path, content, message, expected))?;
             if committed.is_some() {
                 self.nudge_cache().await;
             }
@@ -4830,7 +4855,7 @@ mod models {
             message: Option<&str>,
             dry_run: bool,
         ) -> Result<Option<NoteMoved>> {
-            let renamed = commit_rename_in_place(&self.repo.lock().unwrap(), path, name, message, dry_run)?;
+            let renamed = changed(&self.repo, |repo| commit_rename_in_place(repo, path, name, message, dry_run))?;
             if renamed.as_ref().is_some_and(|renamed| renamed.commit.is_some()) {
                 self.nudge_cache().await;
             }
@@ -4847,7 +4872,7 @@ mod models {
             message: Option<&str>,
             dry_run: bool,
         ) -> Result<Option<NoteMoved>> {
-            let moved = commit_move(&self.repo.lock().unwrap(), tree, path, destination, message, dry_run)?;
+            let moved = changed(&self.repo, |repo| commit_move(repo, tree, path, destination, message, dry_run))?;
             if moved.as_ref().is_some_and(|moved| moved.commit.is_some()) {
                 self.nudge_cache().await;
             }
@@ -4870,11 +4895,9 @@ mod models {
                     })
                     .collect();
             }
-            let changed = commit_plan_changes(
-                &self.repo.lock().unwrap(),
-                changes,
-                &|uuid| statuses.get(uuid).cloned(),
-            )?;
+            let changed = changed(&self.repo, |repo| {
+                commit_plan_changes(repo, changes, &|uuid| statuses.get(uuid).cloned())
+            })?;
             if changed.commit.is_some() {
                 self.nudge_cache().await;
             }
@@ -4883,7 +4906,7 @@ mod models {
 
         /// Write new files together as `commit_new_files` does: all of them, or none.
         pub async fn save_new_files(&self, files: &[(String, Vec<u8>)], message: &str) -> Result<Oid> {
-            let commit_id = commit_new_files(&self.repo.lock().unwrap(), files, message)?;
+            let commit_id = changed(&self.repo, |repo| commit_new_files(repo, files, message))?;
             self.nudge_cache().await;
             Ok(commit_id)
         }
@@ -4891,7 +4914,7 @@ mod models {
         /// Delete a task as `commit_task_delete` does: only one with nothing under it, and only
         /// at the version `expected` names, where it names one.
         pub async fn delete_task(&self, path: &str, message: &str, expected: Option<&str>) -> Result<Option<Oid>> {
-            let commit_id = commit_task_delete(&self.repo.lock().unwrap(), path, message, expected)?;
+            let commit_id = changed(&self.repo, |repo| commit_task_delete(repo, path, message, expected))?;
             if commit_id.is_some() {
                 self.nudge_cache().await;
             }
@@ -4905,7 +4928,7 @@ mod models {
 
         /// Remove the blob at `path`, as `commit_delete` does. `None` when it is not in HEAD.
         pub async fn delete_note(&self, path: &str, message: &str, expected: Option<&str>) -> Result<Option<Oid>> {
-            let commit_id = commit_delete(&self.repo.lock().unwrap(), path, message, expected)?;
+            let commit_id = changed(&self.repo, |repo| commit_delete(repo, path, message, expected))?;
             self.nudge_cache().await;
             Ok(commit_id)
         }
@@ -4918,7 +4941,7 @@ mod models {
             files: &[(Vec<u8>, Vec<u8>)],
             message: Option<&str>,
         ) -> Result<(Option<Oid>, Vec<Uploaded>)> {
-            let (commit_id, outcomes) = commit_files(&self.repo.lock().unwrap(), files, message)?;
+            let (commit_id, outcomes) = changed(&self.repo, |repo| commit_files(repo, files, message))?;
             if commit_id.is_some() {
                 self.nudge_cache().await;
             }
