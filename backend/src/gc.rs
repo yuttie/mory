@@ -81,9 +81,10 @@ pub fn spawn(repo: Arc<Mutex<Repository>>) {
 
 /// Packs the repository if it needs it, and returns whether anything was packed.
 ///
-/// The lock on the repository is not held meanwhile, so that saves go on: git leaves alone what was
-/// written in the last two weeks and nothing refers to yet, as the file of a save has not been
-/// committed for a moment.
+/// The lock on the repository is not held meanwhile, so that saves go on, and so nothing is deleted
+/// that nothing refers to, as the file of a save is not yet for a moment. Git would leave alone what is
+/// less than two weeks old, but not a file saved again as it was longer ago in commits dropped since:
+/// libgit2 takes a file Git has set aside to delete for one that is there, and writes no other.
 async fn check(repo: &Mutex<Repository>, loose_limit: u64) -> Result<bool> {
     let git_dir = repo.lock().unwrap().path().to_owned();
     if !is_automatic(&git_dir).await? {
@@ -97,7 +98,7 @@ async fn check(repo: &Mutex<Repository>, loose_limit: u64) -> Result<bool> {
     // All but the largest pack where the weight asks for it: rewriting that one too, which holds most of
     // the history, would need as much room on the disk again and take longer each year.
     let how = if before.loose_bytes > loose_limit { "--keep-largest-pack" } else { "--auto" };
-    let packed = git(&git_dir, &["gc", "--quiet", how]).await;
+    let packed = git(&git_dir, &["gc", "--quiet", "--no-prune", how]).await;
     if packed.is_err() {
         // On a disk it has filled, these are what the next save has no room for.
         delete(unfinished(&git_dir)?.into_iter().filter(|(path, _)| !earlier.contains_key(path)));
@@ -216,6 +217,7 @@ async fn git(git_dir: &Path, args: &[&str]) -> Result<String> {
 mod tests {
     use super::*;
 
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use git2::Oid;
@@ -363,6 +365,31 @@ mod tests {
         check_room(&git_dir, &objects).unwrap();
         let why = check_room(&git_dir, &Objects { loose_bytes: 1 << 60, ..objects }).unwrap_err().to_string();
         assert!(why.contains("MiB free"), "{why}");
+    }
+
+    /// What nothing refers to is set aside by a gc in a pack of its own, which libgit2 reads as any
+    /// other. A save of the same text writes nothing, and a gc that deleted it for its age would take
+    /// it from under the save.
+    #[tokio::test]
+    async fn what_nothing_refers_to_is_kept_however_old() {
+        let (_dir, repo) = fixture(true);
+        save(&repo.lock().unwrap(), "note.txt", "text\n");
+        let git_dir = repo.lock().unwrap().path().to_owned();
+        let dropped = repo.lock().unwrap().blob(b"dropped\n").unwrap();
+        let name = dropped.to_string();
+        let loose = git_dir.join("objects").join(&name[..2]).join(&name[2..]);
+        let mut permissions = std::fs::metadata(&loose).unwrap().permissions();
+        permissions.set_mode(0o644);
+        std::fs::set_permissions(&loose, permissions).unwrap();
+        let month_ago = std::time::SystemTime::now() - Duration::from_secs(30 * 24 * 60 * 60);
+        std::fs::File::options().write(true).open(&loose).unwrap().set_modified(month_ago).unwrap();
+
+        for _ in 0..2 {
+            assert!(check(&repo, 0).await.unwrap());
+            assert!(!loose.exists());
+            assert_eq!(repo.lock().unwrap().find_blob(dropped).unwrap().content(), b"dropped\n");
+            save(&repo.lock().unwrap(), "later.txt", "later\n");
+        }
     }
 
     /// A request may be reading as a gc deletes the pack it reads from.
