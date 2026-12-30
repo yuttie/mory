@@ -3,7 +3,7 @@ import { getAxios } from '@/axios';
 import { encodePath } from '@/encode-path';
 import YAML from 'yaml';
 import type { PlanChange, PlansChanged } from '@/plans';
-import type { Table, TableChange, TableChanged, TableProblem } from '@/tables';
+import { type Table, type TableAnswer, type TableChange, type TableChanged, type TableProblem, assembled, tagsHeld } from '@/tables';
 import type { Status, TaskChange } from '@/task';
 
 
@@ -345,13 +345,14 @@ export async function changePlans(changes: readonly PlanChange[]): Promise<Plans
 }
 
 // The table of a note or of a CSV file, `null` where it is still what `etag` names. 404 says there is
-// none, and 409 why the file does not read as one.
-export async function getTable(path: string, etag?: string): Promise<{ table: Table | null; etag: string | undefined }> {
-    const response = await getAxios().get(`/v2/tables/${encodePath(path)}`, {
+// none, and 409 why the file does not read as one. The rows of `held`, the table as it was read last,
+// are not sent again where they are the same.
+export async function getTable(path: string, etag: string | undefined, held: Table | null): Promise<{ table: Table | null; etag: string | undefined }> {
+    const response = await getAxios().get<TableAnswer>(`/v2/tables/${encodePath(path)}?holds=${tagsHeld(held).join(',')}`, {
         headers: etag ? { 'If-None-Match': etag } : {},
         validateStatus: (status) => status === 304 || status >= 200 && status < 300,
     });
-    return { table: response.status === 304 ? null : response.data, etag: versionOf(response.headers.etag) };
+    return { table: response.status === 304 ? null : assembled(response.data, held), etag: versionOf(response.headers.etag) };
 }
 
 // What is wrong in the tables the notes declare: each note with its problems, at most the first few
@@ -361,8 +362,8 @@ export async function getTableProblems(): Promise<{ note: string; problems: Tabl
     return response.data.tables;
 }
 
-// Changes a table, all of the changes in one commit or none. `version` is the CSV file the rows were
-// counted in, `absent` where there is none yet. moried answers 409 with why for a change it refuses.
+// Changes a table, all of the changes in one commit or none. `version` is the table's, which the rows
+// were counted in, `absent` where it has no CSV file yet. moried answers 409 with why for a change it refuses.
 export async function changeTable(path: string, version: string, changes: readonly TableChange[]): Promise<TableChanged> {
     const response = await getAxios().post('/v2/table-changes', { path, version, changes });
     return response.data;

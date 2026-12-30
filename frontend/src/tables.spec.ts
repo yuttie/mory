@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-    type ColumnType, type Table, type TableArrangement, type TableColumn,
-    begunBy, begunFrom, datetimeText, declaringNoteOf, faultOf, groupsOf, isTableNote, matching, needsWrittenRow, newTableNote, numberText, placeOf, placesOf, shownText,
-    sumsOf, widthsOf,
+    type ColumnType, type Table, type TableAnswer, type TableArrangement, type TableColumn,
+    assembled, begunBy, begunFrom, datetimeText, declaringNoteOf, faultOf, groupsOf, isTableNote, matching, needsWrittenRow, newTableNote, numberText, placeOf, placesOf, shownText,
+    sumsOf, tagsHeld, widthsOf,
 } from '@/tables';
 
 import fileCases from '../../fixtures/tables/files.json';
@@ -40,6 +40,59 @@ describe('the files of a table', () => {
 
     it('are a note no more than its table is', () => {
         expect(declaringNoteOf('item.md', (one) => entries.get(one))).toBeUndefined();
+    });
+});
+
+describe('a table given in part', () => {
+    const { rows: _rows, ...head }: Table = {
+        note: 'a.md', csv: 'a.csv', title: null, version: 'v2', key: null, columns: [column('x', 'text')], rows: [],
+        views: [], actions: [], row_actions: [], problems: [], problem_count: 0,
+    };
+    const held: Table = {
+        ...head,
+        version: 'v1',
+        rows: [['1'], ['2'], ['3']],
+        derived: [['1a', '2a', '3a'], ['1b', '2b', '3b']],
+        files: [{ csv: 'a.csv', tag: 'one', count: 2 }, { csv: 'a.2.csv', tag: 'none', count: 0 }, { csv: 'a.3.csv', tag: 'three', count: 1 }],
+    };
+
+    it('takes the rows left out from the one held, wherever they are now', () => {
+        const answer: TableAnswer = {
+            ...head,
+            files: [
+                { csv: 'a.2.csv', tag: 'new', count: 2, rows: [['8'], ['9']], derived: [['8a', '9a'], ['8b', '9b']] },
+                { csv: 'a.3.csv', tag: 'three', count: 1 },
+                { csv: 'a.4.csv', tag: 'none', count: 0 },
+                { csv: 'a.5.csv', tag: 'one', count: 2 },
+            ],
+        };
+        const table = assembled(answer, held);
+        expect(table).toEqual({
+            ...head,
+            rows: [['8'], ['9'], ['3'], ['1'], ['2']],
+            derived: [['8a', '9a', '3a', '1a', '2a'], ['8b', '9b', '3b', '1b', '2b']],
+            files: [{ csv: 'a.2.csv', tag: 'new', count: 2 }, { csv: 'a.3.csv', tag: 'three', count: 1 }, { csv: 'a.4.csv', tag: 'none', count: 0 }, { csv: 'a.5.csv', tag: 'one', count: 2 }],
+        });
+        expect(tagsHeld(table)).toEqual(['new', 'three', 'none', 'one']);
+    });
+
+    it('is taken as it is from a moried that gives every row', () => {
+        const whole: Table = { ...head, rows: [['4']] };
+        expect(assembled(whole, held)).toEqual(whole);
+        // Nothing of it is known by a tag.
+        expect(tagsHeld(whole)).toEqual([]);
+        expect(tagsHeld(null)).toEqual([]);
+    });
+
+    it('is no table where rows are left out that are not held', () => {
+        expect(() => assembled({ ...head, files: [{ csv: 'a.csv', tag: 'other', count: 1 }] }, held)).toThrow('a.csv');
+        expect(() => assembled({ ...head, files: [{ csv: 'a.csv', tag: 'one', count: 1 }] }, null)).toThrow('a.csv');
+    });
+
+    it('is asked for by no more tags than an address holds, the last ones', () => {
+        const many = { ...held, files: Array.from({ length: 1000 }, (_, at) => ({ csv: `a.${at}.csv`, tag: String(at).padStart(16, '0'), count: 0 })) };
+        expect(tagsHeld(many).at(-1)).toBe('0000000000000999');
+        expect(tagsHeld(many).join(',').length).toBeLessThan(6000);
     });
 });
 
