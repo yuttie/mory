@@ -224,10 +224,6 @@ impl Csv {
         text
     }
 
-    pub fn column(&self, name: &str) -> Option<usize> {
-        self.header.values.iter().position(|value| value == name)
-    }
-
     /// Add a column after the others, empty in every record, and give its place. The cells a record
     /// has beyond the header stay beyond it, or they would become the new column's.
     pub fn add_column(&mut self, name: &str) -> usize {

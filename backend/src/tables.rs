@@ -21,16 +21,18 @@ use git2::{Index, Oid, Repository};
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
-use crate::csv::{Csv, Record};
+use crate::csv::Csv;
 use crate::models;
 
 pub mod arrangement;
 mod calculation;
 mod formula;
+mod rows;
 
 use arrangement::{Action, Arrangement};
 use calculation::Calculation;
 use formula::Expression;
+use rows::{Row, Rows};
 
 /// Why a change is not made, as the reader is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -530,10 +532,7 @@ struct Table {
     csv: String,
     schema: Option<Schema>,
     title: Option<String>,
-    data: Csv,
-    /// Whether the CSV file is there. One a note declares may not be yet: the first row makes it.
-    made: bool,
-    changed: bool,
+    rows: Rows,
 }
 
 impl Table {
@@ -544,31 +543,30 @@ impl Table {
             return Ok(None);
         };
         let (schema, title) = files.schema(&note);
-        let data = match files.text(&csv) {
+        let rows = match files.text(&csv) {
             Some(text) => text
                 .and_then(|text| Csv::parse(&text))
                 .and_then(|data| match twice(data.header.values()) {
                     Some(name) => Err(format!("two columns are named \"{name}\"")),
-                    None => Ok(data),
+                    None => Ok(Rows::read(&csv, data)),
                 })
                 .map_err(|why| Refused(format!("{csv} cannot be read as a table: {why}.")))?,
             None => match &schema {
-                Some(schema) => Csv::new(&schema.columns.iter().filter(|column| column.formula.is_none()).map(|column| column.name.clone()).collect::<Vec<_>>()),
+                Some(schema) => Rows::unmade(&csv, &schema.columns.iter().filter(|column| column.formula.is_none()).map(|column| column.name.clone()).collect::<Vec<_>>()),
                 None => return Ok(None),
             },
         };
-        let made = files.blobs.contains_key(&csv);
-        Ok(Some(Table { csv, schema, title, data, made, changed: false }))
+        Ok(Some(Table { csv, schema, title, rows }))
     }
 
-    /// The columns, those the schema declares first and in its order, each with its place in the
-    /// file, where it has one: a column worked out has none, whatever the file holds.
+    /// The columns, those the schema declares first and in its order, each with its place among
+    /// those recorded, where it is one: a column worked out is none, whatever the file holds.
     fn columns(&self) -> Vec<(Column, Option<usize>)> {
         let declared = self.schema.as_ref().map_or(&[][..], |schema| &schema.columns);
         let mut columns: Vec<_> = declared.iter()
-            .map(|column| (column.clone(), if column.formula.is_some() { None } else { self.data.column(&column.name) }))
+            .map(|column| (column.clone(), if column.formula.is_some() { None } else { self.rows.column(&column.name) }))
             .collect();
-        for (place, name) in self.data.header.values().iter().enumerate() {
+        for (place, name) in self.rows.names().iter().enumerate() {
             if !declared.iter().any(|column| column.name == *name) {
                 columns.push((Column::text(name, false), Some(place)));
             }
@@ -585,11 +583,11 @@ impl Table {
     }
 
     fn key_place(&self) -> Option<usize> {
-        self.data.column(self.key()?)
+        self.rows.column(self.key()?)
     }
 
     fn holds_key(&self, key: &str) -> usize {
-        self.key_place().map_or(0, |place| self.data.records.iter().filter(|record| record.get(place) == key).count())
+        self.key_place().map_or(0, |place| self.rows.iter().filter(|row| row.get(place) == key).count())
     }
 }
 
@@ -663,16 +661,15 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
             problems.push(Problem { row, column: column.map(str::to_owned), message });
         }
     };
-    let width = table.data.header.values().len();
-    for (row, record) in table.data.records.iter().enumerate() {
-        if record.values().len() > width {
-            found(Some(row), None, format!("The row has {} cells for {width} columns.", record.values().len()));
+    for (row, record) in table.rows.iter().enumerate() {
+        if let Some((cells, width)) = record.beyond() {
+            found(Some(row), None, format!("The row has {cells} cells for {width} columns."));
         }
     }
     let mut worked_out: HashMap<String, Vec<String>> = HashMap::new();
     for (column, _) in &mut columns {
         let name = column.name.clone();
-        if column.formula.is_some() && table.data.column(&name).is_some() {
+        if column.formula.is_some() && table.rows.column(&name).is_some() {
             found(None, Some(&name), format!("The file has a column {name}, which the schema works out: what it holds there is not read."));
         }
         let Some(expression) = column.expression.as_ref().filter(|_| !column.unread) else {
@@ -705,13 +702,13 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
         };
         let is_key = table.key() == name;
         let Some(place) = *place else {
-            if (column.required || is_key) && !table.data.records.is_empty() {
+            if (column.required || is_key) && table.rows.len() > 0 {
                 found(None, name, format!("No row has a {}, as the file has no column of that name.", column.name));
             }
             continue;
         };
         let mut seen = BTreeSet::new();
-        for (row, record) in table.data.records.iter().enumerate() {
+        for (row, record) in table.rows.iter().enumerate() {
             let text = record.get(place);
             if text.is_empty() {
                 if column.required || is_key {
@@ -736,7 +733,7 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
             }
         }
     }
-    let rows = table.data.records
+    let rows = table.rows
         .iter()
         .enumerate()
         .map(|(row, record)| {
@@ -847,7 +844,7 @@ fn keys_of(files: &Files, own: &Table, to: &str) -> Result<BTreeSet<String>, Str
     let Some(place) = table.key_place() else {
         return Ok(BTreeSet::new());
     };
-    Ok(table.data.records.iter().map(|record| record.get(place).to_owned()).filter(|key| !key.is_empty()).collect())
+    Ok(table.rows.iter().map(|row| row.get(place).to_owned()).filter(|key| !key.is_empty()).collect())
 }
 
 /// What is wrong in the tables `notes` declare, for the health page: each note with its problems,
@@ -952,20 +949,15 @@ struct Moved {
 /// A row by the columns it has values in, whatever order the file has them in.
 type Reading = Vec<(String, String)>;
 
-fn reading(header: &Record, record: &Record) -> Reading {
-    let mut cells: Reading = header.values()
-        .iter()
-        .zip(record.values())
-        .filter(|(_, value)| !value.is_empty())
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect();
+fn reading(row: Row) -> Reading {
+    let mut cells: Reading = row.held().map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
     cells.sort();
     cells
 }
 
 impl Places {
-    fn new(then: Option<&Csv>, now: &Csv) -> Self {
-        let read = |csv: &Csv| -> Vec<Reading> { csv.records.iter().map(|record| reading(&csv.header, record)).collect() };
+    fn new(then: Option<&Rows>, now: &Rows) -> Self {
+        let read = |rows: &Rows| -> Vec<Reading> { rows.iter().map(reading).collect() };
         let by_reading = |readings: &[Reading]| {
             let mut places: HashMap<Reading, Vec<usize>> = HashMap::new();
             for (place, reading) in readings.iter().enumerate() {
@@ -1033,32 +1025,33 @@ pub(crate) fn commit(
         None
     }
     else if version == "absent" {
-        Some(Csv::new(table.data.header.values()))
+        Some(Rows::unmade(&own, table.rows.names()))
     }
     else {
         let named = models::content_named(repo, version)
             .and_then(|content| String::from_utf8(content).ok())
             .and_then(|text| Csv::parse(&text).ok())
+            .map(|named| Rows::read(&own, named))
             // The version of the note, or of another table, is one too, but of other columns: rows
             // read there would all be new here, and one to add would be taken for one added since.
-            .filter(|named| named.header.values().iter().all(|name| table.data.column(name).is_some()));
+            .filter(|named| named.names().iter().all(|name| table.rows.column(name).is_some()));
         Some(named.ok_or_else(|| Refused(format!("{version} is no version of {own}: read the table again.")))?)
     };
-    let places = Places::new(then.as_ref(), &table.data);
+    let places = Places::new(then.as_ref(), &table.rows);
     let mut work = Work { files: &files, tables: BTreeMap::from([(own.clone(), table)]), own: own.clone(), notes: Vec::new(), all: false };
     work.make(&places, changes)?;
 
     let Work { tables, notes, .. } = work;
     let mut others = Vec::new();
-    for (path, table) in tables.iter().filter(|(_, table)| table.changed) {
+    for (path, made, text) in tables.values().filter_map(|table| table.rows.written()) {
         models::check_path(path.as_bytes())?;
-        let blob = models::write_blob(repo, table.data.render().as_bytes())?;
-        if !table.made {
+        let blob = models::write_blob(repo, text.as_bytes())?;
+        if !made {
             making(&index, path)?;
         }
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
-        if *path != own {
-            others.push(path.clone());
+        if path != own {
+            others.push(path.to_owned());
         }
     }
     for (path, content) in &notes {
@@ -1068,7 +1061,7 @@ pub(crate) fn commit(
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
     }
     let version = |oid: Option<Oid>| oid.map_or("absent".to_owned(), |oid| oid.to_string());
-    if !tables.values().any(|table| table.changed) {
+    if !tables.values().any(|table| table.rows.is_changed()) {
         let version = version(files.blobs.get(&own).copied());
         return Ok(Some(Changed { commit: None, csv: own, version, others, notes: Vec::new() }));
     }
@@ -1200,7 +1193,7 @@ impl Work<'_> {
     fn make(&mut self, places: &Places, changes: &[Change]) -> Result<(), Refused> {
         // Every row is found before any is changed, since each is named by where it was.
         let mut deleted = BTreeSet::new();
-        let count = self.table().data.records.len();
+        let count = self.table().rows.len();
         let find = |row: usize| -> Result<Option<usize>, Refused> {
             match places.now(row) {
                 Some(place) if place < count => Ok(Some(place)),
@@ -1236,9 +1229,7 @@ impl Work<'_> {
                     if reading.is_empty() {
                         return Err(Refused("The row holds nothing, so it was not added.".to_owned()));
                     }
-                    let empty = vec![String::new(); self.table().data.header.values().len()];
-                    self.table().data.push(&empty);
-                    let row = self.table().data.records.len() - 1;
+                    let row = self.table().rows.push();
                     self.write(row, &values)?;
                 },
                 Change::Update { row, values } => {
@@ -1319,8 +1310,8 @@ impl Work<'_> {
                 continue;
             };
             // Asked again, since a column written for the first time gets its place then.
-            let place = place.or_else(|| self.table().data.column(name));
-            let held = place.map_or(String::new(), |place| self.table().data.records[row].get(place).to_owned());
+            let place = place.or_else(|| self.table().rows.column(name));
+            let held = place.map_or(String::new(), |place| self.table().rows.get(row).get(place).to_owned());
             if held == *value {
                 continue;
             }
@@ -1335,9 +1326,8 @@ impl Work<'_> {
                 self.rename(&own, &held, value);
             }
             let table = self.table();
-            let place = place.unwrap_or_else(|| table.data.add_column(name));
-            table.data.records[row].set(place, value);
-            table.changed = true;
+            let place = place.unwrap_or_else(|| table.rows.add_column(name));
+            table.rows.set(row, place, value);
         }
         Ok(())
     }
@@ -1403,7 +1393,7 @@ impl Work<'_> {
 
     /// Whether a row names the one of the table at `csv` whose key is `key`.
     fn names(&mut self, csv: &str, key: &str) -> bool {
-        self.naming(csv).iter().any(|(path, place)| self.tables[path].data.records.iter().any(|record| record.get(*place) == key))
+        self.naming(csv).iter().any(|(path, place)| self.tables[path].rows.iter().any(|row| row.get(*place) == key))
     }
 
     /// Rename a key wherever another row names it. The column naming it may be the key of its own
@@ -1411,13 +1401,11 @@ impl Work<'_> {
     fn rename(&mut self, csv: &str, from: &str, to: &str) {
         for (path, place) in self.naming(csv) {
             let table = self.tables.get_mut(&path).expect("a table naming another is held");
-            let mut named = false;
-            for record in table.data.records.iter_mut().filter(|record| record.get(place) == from) {
-                record.set(place, to);
-                named = true;
+            let named: Vec<usize> = table.rows.iter().enumerate().filter(|(_, row)| row.get(place) == from).map(|(row, _)| row).collect();
+            for row in &named {
+                table.rows.set(*row, place, to);
             }
-            table.changed |= named;
-            if named && table.key_place() == Some(place) {
+            if !named.is_empty() && table.key_place() == Some(place) {
                 self.rename(&path, from, to);
             }
         }
@@ -1433,13 +1421,12 @@ impl Work<'_> {
         let table = self.table();
         let place = table.key_place();
         let keys: BTreeSet<String> = rows.iter()
-            .filter_map(|row| Some(table.data.records[*row].get(place?).to_owned()))
+            .filter_map(|row| Some(table.rows.get(*row).get(place?).to_owned()))
             .filter(|key| !key.is_empty())
             .collect();
         for row in rows.iter().rev() {
-            table.data.remove(*row);
+            table.rows.remove(*row);
         }
-        table.changed = true;
         let gone: Vec<String> = keys.into_iter().filter(|key| self.table().holds_key(key) == 0).collect();
         if gone.is_empty() {
             return Ok(());
@@ -1448,7 +1435,7 @@ impl Work<'_> {
         for key in gone {
             let mut named = BTreeMap::new();
             for (path, place) in &naming {
-                let count = self.tables[path].data.records.iter().filter(|record| record.get(*place) == key).count();
+                let count = self.tables[path].rows.iter().filter(|row| row.get(*place) == key).count();
                 if count > 0 {
                     *named.entry(path.clone()).or_insert(0) += count;
                 }
@@ -1469,12 +1456,12 @@ impl Work<'_> {
         let own = self.own.clone();
         let before = Table::read(self.files, &own)?;
         let table = self.table();
-        let Some(place) = table.key_place().filter(|_| table.changed) else {
+        let Some(place) = table.key_place().filter(|_| table.rows.is_changed()) else {
             return Ok(());
         };
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for record in &table.data.records {
-            *counts.entry(record.get(place)).or_default() += 1;
+        for row in table.rows.iter() {
+            *counts.entry(row.get(place)).or_default() += 1;
         }
         let shared = counts.iter().find(|(key, count)| {
             !key.is_empty() && **count > 1 && before.as_ref().is_none_or(|before| before.holds_key(key) < **count)
@@ -1492,7 +1479,7 @@ impl Work<'_> {
             return Err(Refused(format!("{} has no column {column} of the type note.", self.own)));
         };
         let table = self.table();
-        let record = &table.data.records[row];
+        let record = table.rows.get(row);
         if place.is_some_and(|place| !record.get(place).is_empty()) {
             return Err(Refused("The row has a note already.".to_owned()));
         }
@@ -1511,9 +1498,8 @@ impl Work<'_> {
             .find(|path| !self.files.blobs.contains_key(path) && !self.notes.iter().any(|(made, _)| made == path))
             .expect("some name is free");
         let table = self.table();
-        let place = place.or_else(|| table.data.column(column)).unwrap_or_else(|| table.data.add_column(column));
-        table.data.records[row].set(place, &format!("/{path}"));
-        table.changed = true;
+        let place = place.or_else(|| table.rows.column(column)).unwrap_or_else(|| table.rows.add_column(column));
+        table.rows.set(row, place, &format!("/{path}"));
         self.notes.push((path, format!("# {}\n", named.replace('#', "\\#"))));
         Ok(())
     }
@@ -1650,18 +1636,15 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
                     let (Kind::Note, Some(place)) = (column.kind, place) else {
                         continue;
                     };
-                    for record in &mut table.data.records {
+                    for row in 0..table.rows.len() {
                         // A cell that names no file is no path to keep, and stays as it was written.
                         let there = |link: &String| resolve(&note, link).is_some_and(|path| files.blobs.contains_key(&path));
-                        if let Some(link) = respelt(record.get(place)).filter(there) {
-                            record.set(place, &link);
-                            table.changed = true;
+                        if let Some(link) = respelt(table.rows.get(row).get(place)).filter(there) {
+                            table.rows.set(row, place, &link);
                         }
                     }
                 }
-                if table.changed {
-                    written.push((table.csv, table.data.render()));
-                }
+                written.extend(table.rows.written().map(|(path, _, text)| (path.to_owned(), text)));
             }
         }
     }
@@ -1721,8 +1704,8 @@ fn suggestion(table: &Table) -> String {
     };
     let mut note = "---\ntable:\n    fields:\n".to_owned();
     // A column without a name, as pandas writes the index of its rows, is one no field can declare.
-    for (place, name) in table.data.header.values().iter().enumerate().filter(|(_, name)| !name.is_empty()) {
-        let values: Vec<&str> = table.data.records.iter().map(|record| record.get(place)).filter(|value| !value.is_empty()).collect();
+    for (place, name) in table.rows.names().iter().enumerate().filter(|(_, name)| !name.is_empty()) {
+        let values: Vec<&str> = table.rows.iter().map(|row| row.get(place)).filter(|value| !value.is_empty()).collect();
         let fits = |kind: Kind| {
             let column = Column { kind, ..Column::text(name, true) };
             !values.is_empty() && values.iter().all(|value| column.fault(value).is_none())
