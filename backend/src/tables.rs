@@ -4,7 +4,8 @@
 //! both read a table through `read` and change one through `commit`, so what a cell may hold, and
 //! what a change does to the tables that name its rows, is decided here alone.
 //!
-//! The rows may go on in further files, `item.2.csv` after `item.csv`. However many there are, the
+//! A row added where the last file is full (`rows::FULL`) begins the next, `item.2.csv` after
+//! `item.csv`, since a commit holds the whole of each file it changes. However many there are, the
 //! table is one, and is named by `item.csv` (`Files::numbers`).
 //!
 //! A row has no ID of its own: a change names the version of the table it was made of and the row's
@@ -696,6 +697,25 @@ impl Table {
         Ok(Some(Table { csv, schema, title, rows }))
     }
 
+    /// Add a row that holds nothing yet, and give its place: to the last file, or to one begun after
+    /// it where that is full. A file no note declares is no table to go on in another, and one with no
+    /// number left only grows.
+    fn add_row(&mut self, files: &Files) -> usize {
+        if let (Some(schema), Some(last), Some(stem)) = (&self.schema, self.rows.full(), self.csv.strip_suffix(".csv")) {
+            // Passing over the name of another table's file, whether or not that has a row yet.
+            let next = (last + 1..=LAST_NUMBER).find(|number| !files.declares(&format!("{stem}.{number}.md")));
+            if let Some(number) = next {
+                // The columns of the file before it, but for one worked out, which is written nowhere:
+                // all of them where that would leave none, as a file has a column at least.
+                let last = self.rows.last_names().to_vec();
+                let worked_out = |name: &str| schema.columns.iter().any(|column| column.name == name && column.formula.is_some());
+                let written: Vec<String> = last.iter().filter(|name| !worked_out(name)).cloned().collect();
+                self.rows.begin(number, file_path(stem, number), if written.is_empty() { &last } else { &written });
+            }
+        }
+        self.rows.push()
+    }
+
     /// The columns, those the schema declares first and in its order, each with its place among
     /// those recorded, where it is one: a column worked out is none, whatever the file holds.
     fn columns(&self) -> Vec<(Column, Option<usize>)> {
@@ -1369,7 +1389,8 @@ impl Work<'_> {
                     if reading.is_empty() {
                         return Err(Refused("The row holds nothing, so it was not added.".to_owned()));
                     }
-                    let row = self.table().rows.push();
+                    let files = self.files;
+                    let row = self.table().add_row(files);
                     self.write(row, &values)?;
                 },
                 Change::Update { row, values } => {

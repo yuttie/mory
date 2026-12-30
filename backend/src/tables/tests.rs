@@ -876,6 +876,60 @@ fn there(fixture: &RepoFixture, path: &str) -> bool {
     fixture.blob_at(head, path).is_some()
 }
 
+/// A CSV file one row short of being full, of rows named from `a0` on.
+fn nearly_full(header: &str, end: &str) -> String {
+    let mut text = format!("{header}{end}");
+    let filler = "x".repeat(200);
+    for count in 0.. {
+        let row = format!("a{count},1,{filler}{end}");
+        if text.len() + row.len() > rows::FULL {
+            break;
+        }
+        text.push_str(&row);
+    }
+    text
+}
+
+#[test]
+fn a_row_added_where_the_last_file_is_full_begins_the_next() {
+    let first = nearly_full("\u{feff}name,weight,note,twice", "\r\n");
+    let fixture = parted(&[("log.csv", &first)]);
+    let filler = "y".repeat(300);
+    make(&fixture, "log.md", &[add(&[("name", "b"), ("note", &filler)])]);
+    // It was not full before, so that row is the last the file is given.
+    let full = format!("{first}b,,{filler},\r\n");
+    assert!(full.len() > rows::FULL);
+    assert_eq!(text(&fixture, "log.csv"), full);
+    assert!(!there(&fixture, "log.2.csv"));
+    let one = view_of(&fixture, "log.md");
+    let changed = make(&fixture, "log.md", &[add(&[("name", "c"), ("weight", "3")]), add(&[("name", "d")])]);
+    // In the form of the file before it, but for the column that is worked out.
+    assert_eq!(text(&fixture, "log.2.csv"), "\u{feff}name,weight,note\r\nc,3,\r\nd,,\r\n");
+    assert_eq!(text(&fixture, "log.csv"), full);
+    assert_eq!((changed.csv.as_str(), changed.version.as_str()), ("log.csv", version(&fixture, "log.csv").as_str()));
+    for path in ["log.md", "log.csv", "log.2.csv"] {
+        let view = view_of(&fixture, path);
+        assert_eq!((view.csv.as_str(), view.rows.len()), ("log.csv", one.rows.len() + 2));
+        assert_eq!(view.rows[one.rows.len()], ["c", "3", "", "6"]);
+        assert_eq!(view.files, [("log.csv".to_owned(), one.rows.len()), ("log.2.csv".to_owned(), 2)]);
+    }
+}
+
+#[test]
+fn rows_added_together_go_on_from_file_to_file() {
+    let fixture = parted(&[]);
+    let filler = "z".repeat(1000);
+    let rows: Vec<Change> = (0..600).map(|count| add(&[("name", &format!("r{count}")), ("note", &filler)])).collect();
+    make(&fixture, "log.md", &rows);
+    let view = view_of(&fixture, "log.md");
+    assert_eq!(view.files.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["log.csv", "log.2.csv", "log.3.csv"]);
+    assert_eq!(view.rows.iter().map(|row| row[0].clone()).collect::<Vec<_>>(), (0..600).map(|count| format!("r{count}")).collect::<Vec<_>>());
+    for (path, _) in &view.files[..2] {
+        let size = text(&fixture, path).len();
+        assert!((rows::FULL + 1..rows::FULL + 1100).contains(&size), "{path} is {size} bytes");
+    }
+}
+
 #[test]
 fn a_change_writes_only_the_file_its_row_is_in() {
     let files = [("log.csv", "name,weight,note\na,1,\nb,2,\n"), ("log.2.csv", "name,weight,note\nc,3,\n"), ("log.3.csv", "name,weight,note\nd,4,\n")];
@@ -960,21 +1014,32 @@ fn a_file_that_does_not_read_refuses_the_table_by_its_name() {
 
 #[test]
 fn a_file_no_note_declares_is_a_table_alone() {
-    let fixture = parted(&[("bare.csv", "name\na\n"), ("bare.2.csv", "name\nz\n")]);
-    make(&fixture, "bare.csv", &[add(&[("name", "b")])]);
-    assert_eq!(column_of(&view_of(&fixture, "bare.csv"), "name"), ["a", "b"]);
+    let first = nearly_full("name,weight,note", "\n");
+    let fixture = parted(&[("bare.csv", &first), ("bare.2.csv", "name\nz\n")]);
+    let count = view_of(&fixture, "bare.csv").rows.len();
+    let long = "y".repeat(400);
+    make(&fixture, "bare.csv", &[add(&[("name", "b"), ("note", &long)]), add(&[("name", "c")])]);
+    assert_eq!(view_of(&fixture, "bare.csv").rows.len(), count + 2);
+    assert_eq!(text(&fixture, "bare.2.csv"), "name\nz\n");
     assert_eq!(column_of(&view_of(&fixture, "bare.2.csv"), "name"), ["z"]);
+    assert!(!there(&fixture, "bare.3.csv"));
 }
 
 #[test]
 fn a_file_beside_a_note_that_declares_a_table_is_that_tables() {
     let other = "---\ntable:\n    fields:\n        day: date\n---\n# Another\n";
+    let first = nearly_full("name,weight,note", "\n");
     let fixture = fixture();
-    for (path, text) in [("log.2.md", other), ("log.2.csv", "day\n2026-12-20\n"), ("log.md", LOG_NOTE), ("log.csv", "name\na\n"), ("log.3.md", other), ("log.4.csv", "name\nb\n")] {
+    for (path, text) in [("log.2.md", other), ("log.2.csv", "day\n2026-12-20\n"), ("log.md", LOG_NOTE), ("log.csv", &first), ("log.3.md", other)] {
         crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "By hand").unwrap();
     }
+    let count = view_of(&fixture, "log.md").rows.len();
     assert_eq!(view_of(&fixture, "log.2.csv").rows, [["2026-12-20"]]);
-    assert_eq!(column_of(&view_of(&fixture, "log.md"), "name"), ["a", "b"]);
+    // The next file passes over that one, and over one whose own table has no row yet.
+    let long = "y".repeat(400);
+    make(&fixture, "log.md", &[add(&[("name", "b"), ("note", &long)]), add(&[("name", "c")])]);
+    assert_eq!(text(&fixture, "log.4.csv"), "name,weight,note\nc,,\n");
+    assert_eq!(view_of(&fixture, "log.md").rows.len(), count + 2);
     // A note that says nothing of a table beside one of its files declares none.
     crate::models::commit_save(&fixture.repo, "log.4.md", b"# On the fourth\n", "By hand").unwrap();
     assert!(read(&fixture.repo, "log.4.md").unwrap().is_none());
@@ -991,7 +1056,7 @@ fn a_file_beside_a_note_that_declares_a_table_is_that_tables() {
     // What declared one before may be saved as ever, or so that it does not read, and be moved away.
     for text in [format!("{other}More.\n"), other.replace("day: date", "day: [date"), other.to_owned()] {
         crate::models::commit_save(&fixture.repo, "log.2.md", text.as_bytes(), "Edit").unwrap();
-        assert_eq!(view_of(&fixture, "log.md").rows.len(), 2);
+        assert_eq!(view_of(&fixture, "log.md").rows.len(), count + 2);
     }
     // But not cease to declare it, which would give its rows to the other.
     let why = "without that its rows would be taken for rows of log.csv";
@@ -1003,7 +1068,7 @@ fn a_file_beside_a_note_that_declares_a_table_is_that_tables() {
     crate::models::commit_delete(&fixture.repo, "log.3.md", "Delete", None).unwrap().unwrap();
     commit_rename_in_place(&fixture.repo, "log.2.md", "another.md", None, false).unwrap().unwrap();
     assert_eq!(view_of(&fixture, "another.md").rows, [["2026-12-20"]]);
-    assert_eq!(view_of(&fixture, "log.md").rows.len(), 2);
+    assert_eq!(view_of(&fixture, "log.md").rows.len(), count + 2);
 }
 
 #[test]

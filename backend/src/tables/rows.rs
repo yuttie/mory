@@ -5,6 +5,14 @@
 
 use crate::csv::{Csv, Record};
 
+/// How large a file is, in bytes, once no further row is added to it and the next goes to a new one.
+///
+/// A commit holds the whole of each file it changes, and the browser reads it again, so an added row
+/// costs half of this on average, before compression. A smaller limit would make that less, and
+/// more files of a table that is no trouble whole. One changed later parts only what is added from
+/// then on: the files there are read together whatever their sizes.
+pub(super) const FULL: usize = 256 * 1024;
+
 /// One of the CSV files.
 pub(super) struct File {
     /// Its place among the table's: 1 for `item.csv`, and 3 for `item.3.csv`.
@@ -19,6 +27,9 @@ struct Part {
     csv: Csv,
     /// Where the file has each column of the table: nowhere, for one it does not hold.
     places: Vec<Option<usize>>,
+    /// How many bytes it is written with, kept as it changes: adding rows by the thousand would
+    /// add the whole of it up for each.
+    size: usize,
     /// Whether the file is there. One a note declares may not be yet: the first row makes it.
     made: bool,
     changed: bool,
@@ -80,6 +91,7 @@ impl Rows {
                 number,
                 path,
                 places: names.iter().map(|name| csv.header.values().iter().position(|known| known == name)).collect(),
+                size: csv.size(),
                 csv,
                 made: true,
                 changed: false,
@@ -150,17 +162,43 @@ impl Rows {
             None => {
                 let place = part.csv.add_column(&self.names[column]);
                 part.places[column] = Some(place);
+                part.size = part.csv.size();
                 place
             },
         };
-        part.csv.records[at].set(place, value);
+        let record = &mut part.csv.records[at];
+        let before = record.size();
+        record.set(place, value);
+        part.size = part.size - before + record.size();
         part.changed = true;
+    }
+
+    /// Whether the last file is too large to be given another row, and its number.
+    pub fn full(&self) -> Option<u32> {
+        let last = self.parts.last()?;
+        (last.size > FULL).then_some(last.number)
+    }
+
+    /// The columns the last file has.
+    pub fn last_names(&self) -> &[String] {
+        self.parts.last().map_or(&[], |last| last.csv.header.values())
+    }
+
+    /// Begin the file the next rows go to, of the columns `names`, each one of the table's, and
+    /// with the line ends and the byte-order mark of the file before it.
+    pub fn begin(&mut self, number: u32, path: String, names: &[String]) {
+        let Some(last) = self.parts.last() else {
+            return;
+        };
+        let csv = last.csv.next(names);
+        let places = self.names.iter().map(|name| names.iter().position(|known| known == name)).collect();
+        self.parts.push(Part { number, path, places, size: csv.size(), csv, made: false, changed: false });
     }
 
     /// Add a row that holds nothing yet after the last, and give its place.
     pub fn push(&mut self) -> usize {
         let part = self.parts.last_mut().expect("a table has a file, made or not");
-        part.csv.push(&vec![String::new(); part.csv.header.values().len()]);
+        part.size += part.csv.push(&vec![String::new(); part.csv.header.values().len()]);
         part.changed = true;
         self.len() - 1
     }
@@ -168,6 +206,7 @@ impl Rows {
     pub fn remove(&mut self, row: usize) {
         let (part, at) = self.locate(row);
         let part = &mut self.parts[part];
+        part.size -= part.csv.records[at].size();
         part.csv.remove(at);
         part.changed = true;
     }
