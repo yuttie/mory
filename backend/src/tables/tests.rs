@@ -855,3 +855,196 @@ fn views_show_what_the_fixture_says() {
     }
     assert_eq!(schema.views.len(), fixture["views"].as_array().unwrap().len());
 }
+
+const LOG_NOTE: &str = "---\ntable:\n    key: name\n    fields:\n        name: text\n        weight: number\n        note: text\n        twice: =weight * 2\n---\n# Log\n";
+
+/// A repository whose table `log.md` has the rows of `files`, each a path with its text, and nothing else.
+fn parted(files: &[(&str, &str)]) -> RepoFixture {
+    let fixture = fixture();
+    for (path, text) in [("log.md", LOG_NOTE)].iter().chain(files) {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "By hand").unwrap();
+    }
+    fixture
+}
+
+fn view_of(fixture: &RepoFixture, path: &str) -> View {
+    read(&fixture.repo, path).unwrap().unwrap()
+}
+
+fn there(fixture: &RepoFixture, path: &str) -> bool {
+    let head = fixture.repo.head().unwrap().peel_to_commit().unwrap().id();
+    fixture.blob_at(head, path).is_some()
+}
+
+#[test]
+fn a_change_writes_only_the_file_its_row_is_in() {
+    let files = [("log.csv", "name,weight,note\na,1,\nb,2,\n"), ("log.2.csv", "name,weight,note\nc,3,\n"), ("log.3.csv", "name,weight,note\nd,4,\n")];
+    let fixture = parted(&files);
+    make(&fixture, "log.md", &[update(2, &[("weight", "30")])]);
+    assert_eq!(text(&fixture, "log.csv"), files[0].1);
+    assert_eq!(text(&fixture, "log.2.csv"), "name,weight,note\nc,30,\n");
+    assert_eq!(text(&fixture, "log.3.csv"), files[2].1);
+    // Emptied, a file keeps its place and its columns, and the last is given the next row.
+    make(&fixture, "log.md", &[Change::Delete { row: 2 }, Change::Delete { row: 3 }]);
+    assert_eq!(text(&fixture, "log.2.csv"), "name,weight,note\n");
+    assert_eq!(text(&fixture, "log.3.csv"), "name,weight,note\n");
+    assert_eq!(text(&fixture, "log.csv"), files[0].1);
+    make(&fixture, "log.md", &[add(&[("name", "e")])]);
+    assert_eq!(text(&fixture, "log.3.csv"), "name,weight,note\ne,,\n");
+    assert_eq!(column_of(&view_of(&fixture, "log.md"), "name"), ["a", "b", "e"]);
+}
+
+#[test]
+fn a_row_is_found_by_an_older_version_of_several_files() {
+    let fixture = parted(&[("log.csv", "name,weight,note\na,1,\nb,2,\n")]);
+    let alone = version(&fixture, "log.md");
+    assert_eq!(alone, fixture.repo.revparse_single("HEAD:log.csv").unwrap().id().to_string());
+    crate::models::commit_save(&fixture.repo, "log.2.csv", b"name,weight,note\nc,3,\nd,4,\n", "By hand").unwrap();
+    let several = version(&fixture, "log.md");
+    let added = add(&[("name", "e")]);
+    commit(&fixture.repo, "log.md", &several, &[Change::Delete { row: 0 }, added.clone()], None).unwrap();
+    // Each names a row of the version it was read in, counted over the files of that one.
+    commit(&fixture.repo, "log.md", &several, &[update(3, &[("weight", "40")])], None).unwrap();
+    commit(&fixture.repo, "log.md", &alone, &[update(1, &[("weight", "20")])], None).unwrap();
+    assert_eq!(text(&fixture, "log.csv"), "name,weight,note\nb,20,\n");
+    assert_eq!(text(&fixture, "log.2.csv"), "name,weight,note\nc,3,\nd,40,\ne,,\n");
+    assert_eq!(refused(&fixture, "log.md", &several, &[update(0, &[("weight", "9")])]), CHANGED_SINCE);
+    // Added again after its answer was lost.
+    let again = commit(&fixture.repo, "log.md", &several, &[added], None).unwrap().unwrap();
+    assert_eq!((again.commit, again.version), (None, version(&fixture, "log.md")));
+    let tree = fixture.repo.head().unwrap().peel_to_tree().unwrap().id().to_string();
+    assert!(refused(&fixture, "log.md", &tree, &[update(0, &[("weight", "9")])]).contains("is no version of log.csv"));
+}
+
+#[test]
+fn files_are_read_by_the_names_of_their_columns() {
+    let fixture = parted(&[
+        ("log.csv", "weight,name\n1,a\n"),
+        ("log.4.csv", "name,note,extra\nb,x,y\n"),
+        // None of the table's: a file has one name.
+        ("log.1.csv", "name\nc\n"),
+        ("log.02.csv", "name\nd\n"),
+        ("log.old.csv", "name\ne\n"),
+    ]);
+    let view = view_of(&fixture, "log.md");
+    assert_eq!(view.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(), ["name", "weight", "note", "twice", "extra"]);
+    assert_eq!(view.rows, [["a", "1", "", "2", ""], ["b", "", "x", "", "y"]]);
+    assert_eq!(messages(&view), ["The schema has no field extra, which log.4.csv has, so it is read as text."]);
+    // A column is added to the file of the row it is written in, and to no other.
+    make(&fixture, "log.md", &[update(1, &[("weight", "2")]), add(&[("name", "f"), ("weight", "3")])]);
+    assert_eq!(text(&fixture, "log.csv"), "weight,name\n1,a\n");
+    assert_eq!(text(&fixture, "log.4.csv"), "name,note,extra,weight\nb,x,y,2\nf,,,3\n");
+}
+
+#[test]
+fn a_table_without_its_first_file_is_the_same_table() {
+    let fixture = parted(&[("log.2.csv", "name\na\n")]);
+    crate::models::commit_save(&fixture.repo, "uses.md", b"---\ntable:\n    fields:\n        what: {type: relation, to: log.csv}\n---\n", "By hand").unwrap();
+    make(&fixture, "log.md", &[add(&[("name", "b")])]);
+    assert_eq!(text(&fixture, "log.2.csv"), "name\na\nb\n");
+    assert!(!there(&fixture, "log.csv"));
+    make(&fixture, "uses.md", &[add(&[("what", "a")])]);
+    commit_rename_in_place(&fixture.repo, "log.md", "diary.md", None, false).unwrap().unwrap();
+    assert_eq!(text(&fixture, "diary.2.csv"), "name\na\nb\n");
+    assert_eq!(view_of(&fixture, "uses.md").columns[0].to.as_deref(), Some("diary.csv"));
+    assert_eq!(messages(&view_of(&fixture, "uses.md")), Vec::<String>::new());
+}
+
+#[test]
+fn a_file_that_does_not_read_refuses_the_table_by_its_name() {
+    let fixture = parted(&[("log.csv", "name\na\n"), ("log.2.csv", "name,name\nb,c\n")]);
+    let why = "log.2.csv cannot be read as a table: two columns are named \"name\".";
+    assert_eq!(read(&fixture.repo, "log.md").unwrap_err().to_string(), why);
+    assert_eq!(problems(&fixture.repo, &["log.md".to_owned()]).unwrap()[0].1[0].message, why);
+}
+
+#[test]
+fn a_file_no_note_declares_is_a_table_alone() {
+    let fixture = parted(&[("bare.csv", "name\na\n"), ("bare.2.csv", "name\nz\n")]);
+    make(&fixture, "bare.csv", &[add(&[("name", "b")])]);
+    assert_eq!(column_of(&view_of(&fixture, "bare.csv"), "name"), ["a", "b"]);
+    assert_eq!(column_of(&view_of(&fixture, "bare.2.csv"), "name"), ["z"]);
+}
+
+#[test]
+fn a_file_beside_a_note_that_declares_a_table_is_that_tables() {
+    let other = "---\ntable:\n    fields:\n        day: date\n---\n# Another\n";
+    let fixture = fixture();
+    for (path, text) in [("log.2.md", other), ("log.2.csv", "day\n2026-12-20\n"), ("log.md", LOG_NOTE), ("log.csv", "name\na\n"), ("log.3.md", other), ("log.4.csv", "name\nb\n")] {
+        crate::models::commit_save(&fixture.repo, path, text.as_bytes(), "By hand").unwrap();
+    }
+    assert_eq!(view_of(&fixture, "log.2.csv").rows, [["2026-12-20"]]);
+    assert_eq!(column_of(&view_of(&fixture, "log.md"), "name"), ["a", "b"]);
+    // A note that says nothing of a table beside one of its files declares none.
+    crate::models::commit_save(&fixture.repo, "log.4.md", b"# On the fourth\n", "By hand").unwrap();
+    assert!(read(&fixture.repo, "log.4.md").unwrap().is_none());
+    assert_eq!(view_of(&fixture, "log.4.csv").csv, "log.csv");
+    // Nor may one come to declare one there, by any door: it would take the rows.
+    let why = "log.4.csv holds rows of the table log.csv, so log.4.md cannot declare a table of its own";
+    let saved = crate::models::commit_save(&fixture.repo, "log.4.md", other.as_bytes(), "Claim").unwrap_err();
+    assert!(saved.downcast_ref::<crate::note_moves::Refused>().unwrap().0.contains(why), "{saved}");
+    crate::models::commit_delete(&fixture.repo, "log.4.md", "Delete", None).unwrap();
+    let (_, uploaded) = crate::models::commit_files(&fixture.repo, &[(b"log.4.md".to_vec(), other.as_bytes().to_vec())], None).unwrap();
+    assert!(uploaded[0].reason().unwrap().contains(why));
+    let renamed = commit_rename_in_place(&fixture.repo, "log.3.md", "log.4.md", None, true).unwrap_err();
+    assert!(renamed.to_string().contains("log.4.csv is there already"), "{renamed}");
+    // What declared one before may be saved as ever, or so that it does not read, and be moved away.
+    for text in [format!("{other}More.\n"), other.replace("day: date", "day: [date"), other.to_owned()] {
+        crate::models::commit_save(&fixture.repo, "log.2.md", text.as_bytes(), "Edit").unwrap();
+        assert_eq!(view_of(&fixture, "log.md").rows.len(), 2);
+    }
+    // But not cease to declare it, which would give its rows to the other.
+    let why = "without that its rows would be taken for rows of log.csv";
+    let saved = crate::models::commit_save(&fixture.repo, "log.2.md", b"# Another\n", "Mistake").unwrap_err();
+    assert!(saved.downcast_ref::<crate::note_moves::Refused>().unwrap().0.contains(why), "{saved}");
+    let deleted = crate::models::commit_delete(&fixture.repo, "log.2.md", "Delete", None).unwrap_err();
+    assert!(deleted.downcast_ref::<crate::note_moves::Refused>().unwrap().0.contains(why), "{deleted}");
+    // One without a row has none to give.
+    crate::models::commit_delete(&fixture.repo, "log.3.md", "Delete", None).unwrap().unwrap();
+    commit_rename_in_place(&fixture.repo, "log.2.md", "another.md", None, false).unwrap().unwrap();
+    assert_eq!(view_of(&fixture, "another.md").rows, [["2026-12-20"]]);
+    assert_eq!(view_of(&fixture, "log.md").rows.len(), 2);
+}
+
+#[test]
+fn another_table_sees_one_table_by_one_name() {
+    let fixture = parted(&[("log.csv", "name,weight,note\na,1,\n"), ("log.2.csv", "name,weight,note\nb,2,\n")]);
+    let uses = "---\ntable:\n    fields:\n        what: {type: relation, to: log.csv}\n        weight: =what.weight\n---\n";
+    crate::models::commit_save(&fixture.repo, "uses.md", uses.as_bytes(), "By hand").unwrap();
+    crate::models::commit_save(&fixture.repo, "uses.csv", b"what\nb\n", "By hand").unwrap();
+    crate::models::commit_save(&fixture.repo, "uses.2.csv", b"what\na\nb\n", "By hand").unwrap();
+    crate::models::commit_save(&fixture.repo, "log.md", LOG_NOTE.replace("=weight * 2", "=count(\"uses.csv\")").as_bytes(), "By hand").unwrap();
+    assert_eq!(view_of(&fixture, "uses.md").rows, [["b", "2"], ["a", "1"], ["b", "2"]]);
+    assert_eq!(column_of(&view_of(&fixture, "log.md"), "twice"), ["1", "2"]);
+    // A key names one row of all the files, and is renamed in whichever a row naming it is in.
+    let now = version(&fixture, "log.md");
+    assert_eq!(refused(&fixture, "log.md", &now, &[add(&[("name", "a")])]), "\"a\" is in log.csv already, and a key names one row.");
+    assert!(refused(&fixture, "log.md", &now, &[Change::Delete { row: 1 }]).contains("is named by 2 rows of uses.csv"));
+    let changed = make(&fixture, "log.md", &[update(1, &[("name", "c")])]);
+    assert_eq!(changed.others, ["uses.csv"]);
+    assert_eq!((text(&fixture, "uses.csv"), text(&fixture, "uses.2.csv")), ("what\nc\n".to_owned(), "what\na\nc\n".to_owned()));
+    // By another of its files it is named nowhere.
+    crate::models::commit_save(&fixture.repo, "uses.md", uses.replace("log.csv", "log.2.csv").as_bytes(), "By hand").unwrap();
+    let said = messages(&view_of(&fixture, "uses.md"));
+    assert_eq!(said, [
+        "weight is not worked out: log.2.csv goes on with the rows of log.csv, which is what names them.",
+        "The rows what names are not known: log.2.csv goes on with the rows of log.csv, which is what names them.",
+    ]);
+}
+
+#[test]
+fn a_table_moves_with_all_its_files() {
+    let fixture = parted(&[("log.csv", "name\na\n"), ("log.2.csv", "name\nb\n"), ("log.3.csv", "name\nc\n"), ("other.4.csv", "name\nd\n")]);
+    for path in ["log.csv", "log.2.csv"] {
+        let alone = commit_rename_in_place(&fixture.repo, path, "x.csv", None, false).unwrap_err();
+        assert_eq!(alone.to_string(), format!("{path} holds rows of the table log.md declares. Move or rename that note, and the rows go with it."));
+    }
+    // A file there would be read as the next of its rows.
+    let taking = commit_rename_in_place(&fixture.repo, "log.md", "other.md", None, true).unwrap_err();
+    assert_eq!(taking.to_string(), "other.4.csv is there already, and would be taken for the rows of the table log.md declares.");
+    commit_note_move(&fixture.repo, "log.md", Destination::Into("kept"), None, false).unwrap().unwrap();
+    assert_eq!(column_of(&view_of(&fixture, "kept/log.md"), "name"), ["a", "b", "c"]);
+    for path in ["log.csv", "log.2.csv", "log.3.csv"] {
+        assert!(!there(&fixture, path), "{path} is still there");
+    }
+}

@@ -1,10 +1,20 @@
-//! The rows of a table, apart from the file they are in: a row is found by its place among all of
-//! them, and a cell by the place of its column among the table's.
+//! The rows of a table, over the CSV files they are in: a row is found by its place among all of
+//! them, in the order of the files, and a cell by the place of its column among the table's. Each
+//! file has a header of its own, so its columns are found by their names, and one it lacks is empty
+//! in its rows.
 
 use crate::csv::{Csv, Record};
 
-/// The CSV file the rows are in.
+/// One of the CSV files.
+pub(super) struct File {
+    /// Its place among the table's: 1 for `item.csv`, and 3 for `item.3.csv`.
+    pub number: u32,
+    pub path: String,
+    pub csv: Csv,
+}
+
 struct Part {
+    number: u32,
     path: String,
     csv: Csv,
     /// Where the file has each column of the table: nowhere, for one it does not hold.
@@ -15,8 +25,10 @@ struct Part {
 }
 
 pub(super) struct Rows {
+    /// The columns the files have, those of an earlier one first.
     names: Vec<String>,
-    part: Part,
+    /// Never empty, and in the order of their numbers.
+    parts: Vec<Part>,
 }
 
 #[derive(Clone, Copy)]
@@ -24,7 +36,7 @@ pub(super) struct Row<'a> {
     names: &'a [String],
     places: &'a [Option<usize>],
     record: &'a Record,
-    /// How many columns the file has.
+    /// How many columns its file has.
     width: usize,
 }
 
@@ -40,28 +52,50 @@ impl<'a> Row<'a> {
         self.names.iter().enumerate().map(move |(column, name)| (name.as_str(), row.get(column))).filter(|(_, value)| !value.is_empty())
     }
 
-    /// How many cells it has and how many the file has columns, where it has more.
+    /// How many cells it has and how many its file has columns, where it has more.
     pub fn beyond(&self) -> Option<(usize, usize)> {
         let cells = self.record.values().len();
         (cells > self.width).then_some((cells, self.width))
     }
 }
 
+impl Part {
+    fn row<'a>(&'a self, names: &'a [String], record: &'a Record) -> Row<'a> {
+        Row { names, places: &self.places, record, width: self.csv.header.values().len() }
+    }
+}
+
 impl Rows {
-    pub fn read(path: &str, csv: Csv) -> Rows {
-        let names = csv.header.values().to_vec();
-        let places = (0..names.len()).map(Some).collect();
-        Rows { names, part: Part { path: path.to_owned(), csv, places, made: true, changed: false } }
+    /// The rows of `files`, of which there is at least one, given in the order of their numbers.
+    pub fn read(files: Vec<File>) -> Rows {
+        let mut names: Vec<String> = Vec::new();
+        for name in files.iter().flat_map(|file| file.csv.header.values()) {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        let parts = files
+            .into_iter()
+            .map(|File { number, path, csv }| Part {
+                number,
+                path,
+                places: names.iter().map(|name| csv.header.values().iter().position(|known| known == name)).collect(),
+                csv,
+                made: true,
+                changed: false,
+            })
+            .collect();
+        Rows { names, parts }
     }
 
-    /// None yet, of a table whose file its first row makes.
+    /// None yet, of a table whose first file its first row makes.
     pub fn unmade(path: &str, names: &[String]) -> Rows {
-        let mut rows = Rows::read(path, Csv::new(names));
-        rows.part.made = false;
+        let mut rows = Rows::read(vec![File { number: 1, path: path.to_owned(), csv: Csv::new(names) }]);
+        rows.parts[0].made = false;
         rows
     }
 
-    /// The names of the columns, in the order the file has them.
+    /// The names of the columns, in the order the files have them.
     pub fn names(&self) -> &[String] {
         &self.names
     }
@@ -71,26 +105,37 @@ impl Rows {
     }
 
     pub fn len(&self) -> usize {
-        self.part.csv.records.len()
+        self.parts.iter().map(|part| part.csv.records.len()).sum()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Row<'_>> {
-        self.part.csv.records.iter().map(|record| self.row_of(record))
+        self.parts.iter().flat_map(|part| part.csv.records.iter().map(|record| part.row(&self.names, record)))
+    }
+
+    /// The part a row is in, and its place there.
+    fn locate(&self, row: usize) -> (usize, usize) {
+        let mut at = row;
+        for (index, part) in self.parts.iter().enumerate() {
+            if at < part.csv.records.len() {
+                return (index, at);
+            }
+            at -= part.csv.records.len();
+        }
+        panic!("there are {} rows, so none at {row}", self.len());
     }
 
     pub fn get(&self, row: usize) -> Row<'_> {
-        self.row_of(&self.part.csv.records[row])
+        let (part, at) = self.locate(row);
+        self.parts[part].row(&self.names, &self.parts[part].csv.records[at])
     }
 
-    fn row_of<'a>(&'a self, record: &'a Record) -> Row<'a> {
-        Row { names: &self.names, places: &self.part.places, record, width: self.part.csv.header.values().len() }
-    }
-
-    /// Add a column after the others, and give its place. The file gets it with the first cell
-    /// written there.
+    /// Add a column after the others, and give its place. A file gets it with the first cell
+    /// written there, so that the others stay as they are.
     pub fn add_column(&mut self, name: &str) -> usize {
         self.names.push(name.to_owned());
-        self.part.places.push(None);
+        for part in &mut self.parts {
+            part.places.push(None);
+        }
         self.names.len() - 1
     }
 
@@ -98,7 +143,8 @@ impl Rows {
         if self.get(row).get(column) == value {
             return;
         }
-        let part = &mut self.part;
+        let (part, at) = self.locate(row);
+        let part = &mut self.parts[part];
         let place = match part.places[column] {
             Some(place) => place,
             None => {
@@ -107,30 +153,41 @@ impl Rows {
                 place
             },
         };
-        part.csv.records[row].set(place, value);
+        part.csv.records[at].set(place, value);
         part.changed = true;
     }
 
     /// Add a row that holds nothing yet after the last, and give its place.
     pub fn push(&mut self) -> usize {
-        let width = self.part.csv.header.values().len();
-        self.part.csv.push(&vec![String::new(); width]);
-        self.part.changed = true;
+        let part = self.parts.last_mut().expect("a table has a file, made or not");
+        part.csv.push(&vec![String::new(); part.csv.header.values().len()]);
+        part.changed = true;
         self.len() - 1
     }
 
     pub fn remove(&mut self, row: usize) {
-        self.part.csv.remove(row);
-        self.part.changed = true;
+        let (part, at) = self.locate(row);
+        let part = &mut self.parts[part];
+        part.csv.remove(at);
+        part.changed = true;
     }
 
     pub fn is_changed(&self) -> bool {
-        self.part.changed
+        self.parts.iter().any(|part| part.changed)
     }
 
-    /// The file a change wrote to: its path, whether it was there, and its text.
-    pub fn written(&self) -> Option<(&str, bool, String)> {
-        let Part { path, csv, made, changed, .. } = &self.part;
-        changed.then(|| (path.as_str(), *made, csv.render()))
+    /// Each file: its number, its path and how many rows it holds.
+    pub fn files(&self) -> impl Iterator<Item = (u32, &str, usize)> {
+        self.parts.iter().map(|part| (part.number, part.path.as_str(), part.csv.records.len()))
+    }
+
+    /// The first file that has a column, by its path.
+    pub fn file_with(&self, column: &str) -> Option<&str> {
+        self.parts.iter().find(|part| part.csv.header.values().iter().any(|name| name == column)).map(|part| part.path.as_str())
+    }
+
+    /// The files a change wrote to: each its path, whether it was there, and its text.
+    pub fn written(&self) -> impl Iterator<Item = (&str, bool, String)> {
+        self.parts.iter().filter(|part| part.changed).map(|part| (part.path.as_str(), part.made, part.csv.render()))
     }
 }

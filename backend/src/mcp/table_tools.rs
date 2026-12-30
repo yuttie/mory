@@ -116,6 +116,9 @@ pub async fn read_table(state: &AppState, args: ReadArgs) -> Result<CallToolResu
 struct Rows<'a> {
     path: &'a str,
     csv: &'a str,
+    /// Every CSV file the rows are in, in their order, where there are several.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Vec<&'a str>,
     version: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     key: Option<&'a str>,
@@ -206,6 +209,7 @@ fn rows_asked_for<'a>(table: &'a View, args: &ReadArgs, today: chrono::NaiveDate
     Ok(Rows {
         path: table.note.as_deref().unwrap_or(&table.csv),
         csv: &table.csv,
+        files: if table.files.len() > 1 { table.files.iter().map(|(path, _)| path.as_str()).collect() } else { Vec::new() },
         version: &table.version,
         key: table.key.as_deref(),
         columns: &table.columns,
@@ -388,7 +392,7 @@ mod tests {
     fn the_last_rows_that_match_are_given_with_their_numbers() {
         let column = |name: &str| Column::text(name, true);
         let table = View {
-            note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), key: None,
+            note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), files: Vec::new(), key: None,
             columns: vec![column("day"), column("item")],
             rows: (0..10).map(|row| vec![format!("d{}", row % 2), format!("Item {row}")]).collect(),
             views: Vec::new(), actions: Vec::new(), row_actions: Vec::new(), derived: Vec::new(),
@@ -408,7 +412,7 @@ mod tests {
         let mut number = Column::text("amount", true);
         number.kind = crate::tables::Kind::Number;
         let table = View {
-            note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), key: None,
+            note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), files: Vec::new(), key: None,
             columns: vec![Column::text("day", true), number],
             rows: (0..4).map(|row| vec![format!("d{}", row % 2), row.to_string()]).collect(),
             views: vec![Arrangement { name: "daily".to_owned(), group: Some("day".to_owned()), sum: vec!["amount".to_owned()], ..Arrangement::default() }],

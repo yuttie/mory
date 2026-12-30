@@ -98,10 +98,7 @@ impl<'a> Calculation<'a> {
         if let Some(table) = self.tables.borrow().get(csv) {
             return Ok(table.clone());
         }
-        let table = Table::read(self.files, csv)
-            .map_err(|refused| refused.0.trim_end_matches('.').to_owned())?
-            .ok_or_else(|| format!("there is no table at {csv}"))?;
-        let table = Rc::new(table);
+        let table = Rc::new(self.files.named(csv)?);
         self.tables.borrow_mut().insert(csv.to_owned(), table.clone());
         Ok(table)
     }
