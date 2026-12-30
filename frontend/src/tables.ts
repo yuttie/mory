@@ -183,7 +183,15 @@ export function declaringNoteOf<Entry extends { path: string; metadata?: unknown
     const stem = path.slice(0, -'.csv'.length);
     const [, first, number] = /^(.*[^/])\.([1-9]\d*)$/s.exec(stem) ?? [];
     const stems = Number(number) > 1 && Number(number) <= LAST_NUMBER ? [stem, first] : [stem];
-    return stems.map((one) => entryOf(`${one}.md`)).find((note) => note !== undefined && isTableNote(note));
+    // Of a note whose frontmatter does not read, the listing says no more than that. Its file is then
+    // none of the other table's, whose note would stand for rows it does not hold.
+    const note = stems.map((one) => entryOf(`${one}.md`)).find((one) => one !== undefined && (isTableNote(one) || isUnread(one.metadata)));
+    return note !== undefined && isTableNote(note) ? note : undefined;
+}
+
+// As moried lists frontmatter it could not read: why, and nothing else.
+function isUnread(metadata: unknown): boolean {
+    return typeof metadata === 'object' && metadata !== null && Object.keys(metadata).join() === 'error';
 }
 
 // The largest that is a table's: `LAST_NUMBER` in `backend/src/tables.rs`.

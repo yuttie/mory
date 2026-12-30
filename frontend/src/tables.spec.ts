@@ -38,6 +38,12 @@ describe('the files of a table', () => {
         expect(declaringNoteOf(path, (one) => entries.get(one))?.path ?? null).toBe(note);
     });
 
+    it('are not taken from a note that does not read, which may declare a table', () => {
+        const unread = new Map([...entries, ['item.2.md', { path: 'item.2.md', metadata: { error: 'did not find expected key' } }]]);
+        expect(declaringNoteOf('item.2.csv', (one) => unread.get(one))).toBeUndefined();
+        expect(declaringNoteOf('item.3.csv', (one) => unread.get(one))?.path).toBe('item.md');
+    });
+
     it('are a note no more than its table is', () => {
         expect(declaringNoteOf('item.md', (one) => entries.get(one))).toBeUndefined();
     });
