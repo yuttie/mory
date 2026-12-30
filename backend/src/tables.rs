@@ -578,6 +578,11 @@ impl<'a> Files<'a> {
         self.declares(path) && path.strip_suffix(".md").is_some_and(|stem| self.numbers(stem).is_empty())
     }
 
+    /// The file of the table after its first that is at `version`, if one is.
+    fn alone<'t>(&self, table: &'t Table, version: &str) -> Option<&'t str> {
+        table.rows.files().skip(1).map(|(_, path, _)| path).find(|path| self.blobs.get(*path).is_some_and(|oid| models::same_version(version, &oid.to_string())))
+    }
+
     /// The version of the table whose files are at `paths`, by their numbers. Of one file it is that
     /// file's, and of several the ID of a Git tree of them, which is written for the rows of that
     /// version to be found by it again (`rows_at`), as a blob's are. Nothing refers to the tree, so
@@ -1268,6 +1273,11 @@ pub(crate) fn commit(
         Some(Rows::unmade(&own, table.rows.names()))
     }
     else {
+        // Of a table of one file that file's version is its own, so a later one's would be taken for how
+        // the table once was, and a row to add that reads as one of another file for one added since.
+        if let Some(path) = files.alone(&table, version) {
+            return Err(Refused(format!("{version} is the version of {path} alone, and not of the table {own}: read the table again.")).into());
+        }
         let named = rows_at(repo, version, &own)
             // The version of the note, or of another table, is one too, but of other columns: rows
             // read there would all be new here, and one to add would be taken for one added since.

@@ -1158,6 +1158,20 @@ fn a_note_and_its_rows_are_uploaded_together_in_either_order() {
 }
 
 #[test]
+fn the_version_of_one_file_is_not_the_tables() {
+    let fixture = parted(&[("log.csv", "name,weight\na,1\n"), ("log.2.csv", "name,weight\nb,2\n")]);
+    // `a` is no row of the second file, so it would be taken for one added since that version.
+    let head = fixture.repo.head().unwrap().peel_to_tree().unwrap();
+    let second = head.get_name("log.2.csv").unwrap().id().to_string();
+    let why = format!("{second} is the version of log.2.csv alone, and not of the table log.csv: read the table again.");
+    assert_eq!(refused(&fixture, "log.md", &second, &[add(&[("name", "a"), ("weight", "1")])]), why);
+    // The first's is that of the table while it was all there was, and is still taken for it.
+    let first = head.get_name("log.csv").unwrap().id().to_string();
+    let made = commit(&fixture.repo, "log.md", &first, &[add(&[("name", "b"), ("weight", "2")])], None).unwrap().unwrap();
+    assert_eq!(made.commit, None);
+}
+
+#[test]
 fn a_reader_is_given_the_rows_it_does_not_hold() {
     let fixture = parted(&[("log.csv", "name,weight\na,1\nb,2\n"), ("log.2.csv", "name,weight\nc,3\n"), ("log.3.csv", "name\n")]);
     let ask = |holds: &[&str]| -> (serde_json::Value, String) {
