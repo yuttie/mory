@@ -559,14 +559,15 @@ function formatFileSize(size: number) {
 }
 
 // One at a time, and a file deeper in before one further out, so a task selected together with
-// its subtasks is deleted after them rather than refused for having them.
+// its subtasks is deleted after them rather than refused for having them. Of those as deep, the CSV
+// files go first: `item.2.md` is refused while the rows of `item.2.csv` would become another table's.
 async function deleteSelected() {
     if (deleting.value) {
         return;
     }
     deleting.value = true;
     try {
-        await deleteEach([...selected.value].sort((a, b) => b.split('/').length - a.split('/').length));
+        await deleteEach([...selected.value].sort((a, b) => b.split('/').length - a.split('/').length || Number(b.endsWith('.csv')) - Number(a.endsWith('.csv'))));
     }
     finally {
         deleting.value = false;
