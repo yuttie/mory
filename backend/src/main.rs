@@ -4602,6 +4602,9 @@ mod models {
         message: Option<&str>,
     ) -> Result<(Option<Oid>, Vec<Uploaded>)> {
         let (mut index, head_commit) = head_index(repo)?;
+        // What was there before any of these: a note and the CSV file of its rows come together, in
+        // whichever order.
+        let (before, _) = head_index(repo)?;
         let mut outcomes = Vec::with_capacity(files.len());
         for (path, content) in files {
             let blob_oid = Oid::hash_object(git2::ObjectType::Blob, content)
@@ -4614,7 +4617,7 @@ mod models {
             // The browser sends a base name, but a request names its file as it likes: nothing
             // is made in the task tree by an upload either.
             let name = String::from_utf8_lossy(path);
-            if let Err(refused) = crate::task_moves::saving(&name).and_then(|()| crate::tables::keeping(repo, &index, &name, Some(content))) {
+            if let Err(refused) = crate::task_moves::saving(&name).and_then(|()| crate::tables::keeping(repo, &before, &name, Some(content))) {
                 outcomes.push(Uploaded::Refused(refused.to_string()));
                 continue;
             }

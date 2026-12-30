@@ -1145,6 +1145,19 @@ fn a_file_renamed_to_a_note_takes_no_rows_of_another_table() {
 }
 
 #[test]
+fn a_note_and_its_rows_are_uploaded_together_in_either_order() {
+    let other = "---\ntable:\n    fields:\n        name: text\n---\n# Another\n";
+    let fixture = parted(&[("log.csv", "name\na\n")]);
+    let file = |path: &str, text: &str| (path.as_bytes().to_vec(), text.as_bytes().to_vec());
+    for files in [[file("log.2.csv", "name\nb\n"), file("log.2.md", other)], [file("log.3.md", other), file("log.3.csv", "name\nc\n")]] {
+        let (_, uploaded) = crate::models::commit_files(&fixture.repo, &files, None).unwrap();
+        assert_eq!(uploaded.iter().map(|outcome| outcome.reason()).collect::<Vec<_>>(), [None, None]);
+    }
+    assert_eq!(column_of(&view_of(&fixture, "log.md"), "name"), ["a"]);
+    assert_eq!(column_of(&view_of(&fixture, "log.2.md"), "name"), ["b"]);
+}
+
+#[test]
 fn a_reader_is_given_the_rows_it_does_not_hold() {
     let fixture = parted(&[("log.csv", "name,weight\na,1\nb,2\n"), ("log.2.csv", "name,weight\nc,3\n"), ("log.3.csv", "name\n")]);
     let ask = |holds: &[&str]| -> (serde_json::Value, String) {
