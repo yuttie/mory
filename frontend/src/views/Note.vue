@@ -257,6 +257,7 @@
                     #after
                 >
                     <TableView
+                        v-if="isTableKnown"
                         ref="tableView"
                         v-bind:path="declaringNote ?? notePath"
                     />
@@ -642,6 +643,10 @@ const showsTable = computed((): boolean => {
 
 // A table is one screen, whichever of its files is asked for: its note's, which says what it is.
 const declaringNote = computed(() => declaringNoteOf(notePath.value, (path) => files.entries.find((entry) => entry.path === path))?.path ?? null);
+
+// Only the listing says whether a file named `item.2.csv` is a table by itself. Asked for before that
+// is there, as its page is loaded, the whole table would be read under this name and again under its own.
+const isTableKnown = computed(() => !/\.\d+\.csv$/.test(notePath.value) || files.entries.length > 0 || files.error !== null);
 watch(declaringNote, (path) => {
     if (path !== null && route.query.view !== 'text') {
         void router.replace({ name: 'Note', params: { path: path.split('/') }, hash: route.hash });

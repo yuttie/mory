@@ -135,6 +135,32 @@ test('shows a table of several files as one, and is sent only the rows of a file
     await expect.poll(() => answers.slice(2).map(({ holds, sent }) => ({ holds: holds.length, sent }))).toEqual([{ holds: 3, sent: ['log/purchases.3.csv'] }]);
 });
 
+test('reads a table once, though one of its files is asked for before the listing is there', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'log/purchases.2.csv': 'day,shop,item,amount\n2026-12-22,online,pen,3\n' });
+    let list = () => {};
+    const asked = new Promise<void>((resolve) => { list = resolve; });
+    await page.route(`${API_URL}v2/entries*`, async (route) => {
+        await asked;
+        await route.fallback();
+    });
+    const reads: string[] = [];
+    page.on('request', (request) => {
+        const path = new URL(request.url()).pathname;
+        if (path.startsWith('/api/v2/tables/')) {
+            reads.push(path);
+        }
+    });
+    await page.goto('/note/log/purchases.2.csv');
+    // The view is drawn, and has nothing of the table to ask for yet.
+    await expect(page.locator('.v-main')).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(reads).toEqual([]);
+    list();
+    await expect(rows(page)).toHaveText([/12-22/, /12-21/, /12-20/]);
+    await expect(page).toHaveURL('/note/log/purchases.md');
+    expect(reads).toEqual(['/api/v2/tables/log/purchases.csv']);
+});
+
 test('opens as text the one of a table\'s files that does not read', async ({ context, page }) => {
     await mockBackend(context, { ...NOTES, 'log/purchases.2.csv': 'day,day\n1,2\n' });
     const why = 'log/purchases.2.csv cannot be read as a table: two columns are named "day".';
