@@ -29,13 +29,16 @@ const LOOSE_LIMIT: u64 = 100 * 1024 * 1024;
 
 /// What every git command here is run with.
 ///
-/// The first two bound the memory: left to itself, git compares objects on as many threads as there
+/// The first three bound the memory: left to itself, git compares objects on as many threads as there
 /// are processors, each holding ten of them whole. 40 versions of an 18 MB file took 1,064 MB on 16
-/// threads, more than a small server has, and take 77 MB so, packed no worse. The rest keep git from
-/// going on in the background, where nothing would hear how it ended.
-const SETTINGS: [&str; 8] = [
+/// threads, more than a small server has, and take 77 MB so, packed no worse. An object larger than the
+/// last of the three is packed without being compared: git holds two of them however little memory it is
+/// given, and two of 150 MB took 743 MB. The rest keep git from going on in the background, where
+/// nothing would hear how it ended.
+const SETTINGS: [&str; 10] = [
     "-c", "pack.threads=1",
     "-c", "pack.windowMemory=32m",
+    "-c", "core.bigFileThreshold=32m",
     "-c", "gc.autoDetach=false",
     "-c", "maintenance.autoDetach=false",
 ];
