@@ -5684,3 +5684,26 @@ async fn the_older_grep_route_greps_as_grep_mode_does() {
         assert!(matches!(refused, Err(crate::GrepBareError::Invalid)), "{malformed}");
     }
 }
+
+/// As while a push moves the branch or a gc packs it, or after a git that was killed left its lock.
+#[test]
+fn a_save_waits_for_a_branch_git_holds_locked_for_a_moment() {
+    let fixture = write_fixture();
+    let lock = fixture.repo.path().join("refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    let released = std::thread::spawn({
+        let lock = lock.clone();
+        move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::fs::remove_file(lock).unwrap();
+        }
+    });
+    let commit = crate::models::commit_save(&fixture.repo, "a.txt", b"text", "Save").unwrap();
+    released.join().unwrap();
+    assert_eq!(head_of(&fixture), commit);
+
+    std::fs::write(&lock, "").unwrap();
+    let why = crate::models::commit_save(&fixture.repo, "b.txt", b"text", "Save").unwrap_err();
+    assert!(format!("{why:#}").contains("main.lock"), "{why:#}");
+    assert_eq!(head_of(&fixture), commit);
+}

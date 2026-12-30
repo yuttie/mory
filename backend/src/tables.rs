@@ -1052,7 +1052,7 @@ pub(crate) fn commit(
     let mut others = Vec::new();
     for (path, table) in tables.iter().filter(|(_, table)| table.changed) {
         models::check_path(path.as_bytes())?;
-        let blob = repo.blob(table.data.render().as_bytes()).context("failed to write the blob")?;
+        let blob = models::write_blob(repo, table.data.render().as_bytes())?;
         if !table.made {
             making(&index, path)?;
         }
@@ -1064,7 +1064,7 @@ pub(crate) fn commit(
     for (path, content) in &notes {
         making(&index, path)?;
         let content = crate::creation::held(path, content.as_bytes(), None)?;
-        let blob = repo.blob(&content).context("failed to write the blob")?;
+        let blob = models::write_blob(repo, &content)?;
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
     }
     let version = |oid: Option<Oid>| oid.map_or("absent".to_owned(), |oid| oid.to_string());
@@ -1666,7 +1666,7 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
         }
     }
     for (path, text) in written {
-        let blob = repo.blob(text.as_bytes()).context("failed to write the blob")?;
+        let blob = models::write_blob(repo, text.as_bytes())?;
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
     }
     Ok(())

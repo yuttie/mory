@@ -3935,6 +3935,34 @@ mod models {
         })
     }
 
+    /// How long a write that fails is tried again for.
+    const WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// Write to the repository, and again where the file system refuses it, for up to
+    /// `WRITE_WAIT`.
+    ///
+    /// Other programs run git in the repository, and what one does there is in the way for a
+    /// moment: a push or a gc holds a branch locked, and a gc deletes the directory of the objects
+    /// it packed as one is written into it. libgit2 fails at once on either, where git itself tries
+    /// again, and a save would be refused with nothing wrong about it. A failure that lasts, as on
+    /// a full disk or a lock left by a git that was killed, is returned as it is.
+    fn write_past_git<T>(mut write: impl FnMut() -> Result<T, git2::Error>) -> Result<T, git2::Error> {
+        let started = std::time::Instant::now();
+        loop {
+            match write() {
+                Err(e) if e.class() == git2::ErrorClass::Os && started.elapsed() < WRITE_WAIT => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                },
+                written => return written,
+            }
+        }
+    }
+
+    /// Write `content` as a blob, which nothing names until it is committed.
+    pub(crate) fn write_blob(repo: &Repository, content: &[u8]) -> Result<Oid> {
+        write_past_git(|| repo.blob(content)).context("failed to write the blob")
+    }
+
     /// Write `index` out as a tree and commit it onto `parent`, moving HEAD.
     pub(crate) fn commit_index(
         repo: &Repository,
@@ -3942,10 +3970,10 @@ mod models {
         parent: &git2::Commit,
         message: &str,
     ) -> Result<Oid> {
-        let tree_oid = index.write_tree_to(repo).context("failed to write the tree")?;
+        let tree_oid = write_past_git(|| index.write_tree_to(repo)).context("failed to write the tree")?;
         let tree = repo.find_tree(tree_oid).context("the written tree is missing")?;
         let signature = repo.signature().context("the repository has no usable signature")?;
-        repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[parent])
+        write_past_git(|| repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[parent]))
             .context("failed to commit")
     }
 
@@ -3985,7 +4013,7 @@ mod models {
             },
             Some(taken) => return Err(conflict(path.as_bytes(), &taken).into()),
         };
-        let blob_oid = repo.blob(&content).context("failed to write the blob")?;
+        let blob_oid = write_blob(repo, &content)?;
         index
             .add(&blob_index_entry(path.as_bytes(), blob_oid))
             .with_context(|| format!("failed to stage {}", path))?;
@@ -4371,7 +4399,7 @@ mod models {
                 None | Some(Taken::File(_)) => (),
                 Some(taken) => return Err(conflict(path.as_bytes(), &taken).into()),
             }
-            let blob = repo.blob(plans::write(plan).as_bytes()).context("failed to write the blob")?;
+            let blob = write_blob(repo, plans::write(plan).as_bytes())?;
             index
                 .add(&blob_index_entry(path.as_bytes(), blob))
                 .with_context(|| format!("failed to stage {path}"))?;
@@ -4407,7 +4435,7 @@ mod models {
             }
             crate::task_moves::making(&there, path)?;
             there.insert(path.clone());
-            let blob_oid = repo.blob(content).context("failed to write the blob")?;
+            let blob_oid = write_blob(repo, content)?;
             index
                 .add(&blob_index_entry(path.as_bytes(), blob_oid))
                 .with_context(|| format!("failed to stage {path}"))?;
@@ -4560,7 +4588,7 @@ mod models {
                 // that file alone, where it carries one of its own.
                 None => match crate::creation::held(&String::from_utf8_lossy(path), content, None) {
                     Ok(written) => {
-                        let blob = repo.blob(&written).context("failed to write the blob")?;
+                        let blob = write_blob(repo, &written)?;
                         index
                             .add(&blob_index_entry(path, blob))
                             .with_context(|| format!("failed to stage {}", String::from_utf8_lossy(path)))?;
