@@ -4271,6 +4271,7 @@ mod models {
         if let (Some((from, to)), Some(entry)) = (renames.first(), find_index_entry(&index, path)) {
             if let Ok(blob) = repo.find_blob(entry.id) {
                 crate::creation::moved(from, to, blob.content())?;
+                crate::tables::keeping(repo, &index, to, Some(blob.content()))?;
                 if to == crate::v2::CALENDARS_PATH {
                     unread_settings(to, blob.content())?;
                 }

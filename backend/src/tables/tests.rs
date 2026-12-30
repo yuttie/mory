@@ -1052,7 +1052,7 @@ fn a_file_beside_a_note_that_declares_a_table_is_that_tables() {
     let (_, uploaded) = crate::models::commit_files(&fixture.repo, &[(b"log.4.md".to_vec(), other.as_bytes().to_vec())], None).unwrap();
     assert!(uploaded[0].reason().unwrap().contains(why));
     let renamed = commit_rename_in_place(&fixture.repo, "log.3.md", "log.4.md", None, true).unwrap_err();
-    assert!(renamed.to_string().contains("log.4.csv is there already"), "{renamed}");
+    assert!(renamed.to_string().contains(why), "{renamed}");
     // What declared one before may be saved as ever, or so that it does not read, and be moved away.
     for text in [format!("{other}More.\n"), other.replace("day: date", "day: [date"), other.to_owned()] {
         crate::models::commit_save(&fixture.repo, "log.2.md", text.as_bytes(), "Edit").unwrap();
@@ -1132,6 +1132,16 @@ fn a_table_moves_to_no_place_where_a_note_would_take_one_of_its_files() {
     }
     commit_rename_in_place(&fixture.repo, "v.2.md", "v.md", None, false).unwrap().unwrap();
     assert_eq!(view_of(&fixture, "v.md").rows, [["2026-12-20"], ["2026-12-21"]]);
+}
+
+#[test]
+fn a_file_renamed_to_a_note_takes_no_rows_of_another_table() {
+    let other = "---\ntable:\n    fields:\n        name: text\n---\n# Another\n";
+    let fixture = parted(&[("log.csv", "name\na\n"), ("log.2.csv", "name\nb\n"), ("draft.txt", other)]);
+    let renamed = commit_rename_in_place(&fixture.repo, "draft.txt", "log.2.md", None, true).unwrap_err();
+    assert!(renamed.to_string().starts_with("log.2.csv holds rows of the table log.csv, so log.2.md cannot declare a table of its own"), "{renamed}");
+    commit_rename_in_place(&fixture.repo, "draft.txt", "log.3.md", None, false).unwrap().unwrap();
+    assert_eq!(column_of(&view_of(&fixture, "log.md"), "name"), ["a", "b"]);
 }
 
 #[test]
