@@ -24,6 +24,7 @@ use anyhow::{Context, Result};
 use git2::{Index, ObjectType, Oid, Repository};
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
+use sha1::{Digest, Sha1};
 
 use crate::csv::Csv;
 use crate::models;
@@ -791,6 +792,81 @@ pub struct View {
     /// For a CSV file no note declares, a schema worked out from what it holds, as a note.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<String>,
+}
+
+/// A table without the rows its reader holds already.
+#[derive(Debug, Serialize)]
+pub struct Partial {
+    /// What is said of the table as a whole. It is little beside the rows, and always given.
+    #[serde(flatten)]
+    head: serde_json::Map<String, serde_json::Value>,
+    files: Vec<PartialFile>,
+}
+
+/// The rows of one of a table's CSV files.
+#[derive(Debug, Serialize)]
+struct PartialFile {
+    csv: String,
+    /// A digest of `held` as it is given, by which its reader says that it holds it.
+    tag: String,
+    count: usize,
+    /// Nothing for rows its reader holds.
+    #[serde(flatten)]
+    held: Option<HeldRows>,
+}
+
+#[derive(Debug, Serialize)]
+struct HeldRows {
+    rows: Vec<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    derived: Vec<Vec<String>>,
+}
+
+impl View {
+    /// The table for a reader who holds the rows `holds` names, by the tags they were given with.
+    ///
+    /// A tag is of the rows as they are shown rather than of their file: what a formula comes to may
+    /// change with a row of another file, or of another table, and the columns with the schema.
+    pub fn partial(mut self, holds: &BTreeSet<&str>) -> Result<Partial, serde_json::Error> {
+        let mut rows = std::mem::take(&mut self.rows).into_iter();
+        let mut derived: Vec<_> = std::mem::take(&mut self.derived).into_iter().map(Vec::into_iter).collect();
+        let files = std::mem::take(&mut self.files)
+            .into_iter()
+            .map(|(csv, count)| {
+                let held = HeldRows {
+                    rows: rows.by_ref().take(count).collect(),
+                    derived: derived.iter_mut().map(|cells| cells.by_ref().take(count).collect()).collect(),
+                };
+                let mut tag = digest(&held)?;
+                tag.truncate(TAG_LENGTH);
+                Ok(PartialFile { held: (!holds.contains(tag.as_str())).then_some(held), csv, tag, count })
+            })
+            .collect::<Result<_, serde_json::Error>>()?;
+        let mut head = match serde_json::to_value(&self)? {
+            serde_json::Value::Object(head) => head,
+            _ => serde_json::Map::new(),
+        };
+        head.remove("rows");
+        Ok(Partial { head, files })
+    }
+}
+
+impl Partial {
+    /// What names the whole table, whichever of its rows are given.
+    pub fn version(&self) -> Result<String, serde_json::Error> {
+        digest(&(&self.head, self.files.iter().map(|file| (&file.csv, &file.tag)).collect::<Vec<_>>()))
+    }
+}
+
+/// Of a digest in hexadecimal, enough to tell the files of a table from each other. A reader sends
+/// one for each file it holds, in the address of what it asks for.
+const TAG_LENGTH: usize = 16;
+
+/// The digest of a value as JSON.
+fn digest(value: &impl Serialize) -> Result<String, serde_json::Error> {
+    let mut digest = Sha1::new();
+    serde_json::to_writer(&mut digest, value)?;
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 /// How many problems a table is given with: a column given another type may fault every row.
@@ -1964,7 +2040,7 @@ impl models::AppState {
 
 pub mod routes {
     use axum::{
-        extract::{Path, State},
+        extract::{Path, Query, State},
         http::{header, HeaderMap, StatusCode},
         response::{IntoResponse, Response},
         Json,
@@ -1987,21 +2063,40 @@ pub mod routes {
         StatusCode::INTERNAL_SERVER_ERROR.into_response()
     }
 
+    #[derive(Debug, Deserialize)]
+    pub struct Reader {
+        /// The tags of the rows the reader holds, parted by commas: blank, where it holds none.
+        holds: Option<String>,
+    }
+
     /// `GET /v2/tables/<path>`: the table of a note or a CSV file, with its rows and what is wrong
     /// in them. Its ETag is of the whole answer rather than of the file, since the tables it names
     /// rows of say what is wrong in it too: a browser that holds the answer is told so in a few
     /// bytes, and shows what it holds.
-    pub async fn get_table(Path(path): Path<String>, State(state): State<AppState>, headers: HeaderMap) -> Response {
+    ///
+    /// Asked with `holds`, it is given by its files, without the rows of one the reader holds as they
+    /// are now: a change writes one file of many, and the rest need not be sent again. A web app from
+    /// before that asks without, and is given every row in one list, as it was.
+    pub async fn get_table(
+        Path(path): Path<String>,
+        Query(reader): Query<Reader>,
+        State(state): State<AppState>,
+        headers: HeaderMap,
+    ) -> Response {
         let table = match state.table(&path) {
             Ok(Some(table)) => table,
             Ok(None) => return StatusCode::NOT_FOUND.into_response(),
             Err(e) => return failed(&format!("read the table {path}"), e),
         };
-        let body = match serde_json::to_vec(&table) {
-            Ok(body) => body,
+        let answer = match &reader.holds {
+            Some(holds) => table.partial(&holds.split(',').collect()).and_then(|partial| Ok((partial.version()?, serde_json::to_vec(&partial)?))),
+            None => serde_json::to_vec(&table).map(|body| (format!("{:x}", Sha1::digest(&body)), body)),
+        };
+        let (version, body) = match answer {
+            Ok(answer) => answer,
             Err(e) => return failed(&format!("read the table {path}"), e.into()),
         };
-        let etag = format!("\"{:x}\"", Sha1::digest(&body));
+        let etag = format!("\"{version}\"");
         let named = [(header::ETAG, etag.clone()), (header::ACCESS_CONTROL_EXPOSE_HEADERS, "ETag".to_owned())];
         if crate::v2::holds_version(&headers, &etag) {
             return (StatusCode::NOT_MODIFIED, named).into_response();

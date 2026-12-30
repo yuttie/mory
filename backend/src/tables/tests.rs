@@ -1113,3 +1113,59 @@ fn a_table_moves_with_all_its_files() {
         assert!(!there(&fixture, path), "{path} is still there");
     }
 }
+
+#[test]
+fn a_reader_is_given_the_rows_it_does_not_hold() {
+    let fixture = parted(&[("log.csv", "name,weight\na,1\nb,2\n"), ("log.2.csv", "name,weight\nc,3\n"), ("log.3.csv", "name\n")]);
+    let ask = |holds: &[&str]| -> (serde_json::Value, String) {
+        let partial = view_of(&fixture, "log.md").partial(&holds.iter().copied().collect()).unwrap();
+        (serde_json::to_value(&partial).unwrap(), partial.version().unwrap())
+    };
+    let tags = |answer: &serde_json::Value| -> Vec<String> {
+        answer["files"].as_array().unwrap().iter().map(|file| file["tag"].as_str().unwrap().to_owned()).collect()
+    };
+    let (whole, first) = ask(&[""]);
+    assert!(whole.get("rows").is_none());
+    assert_eq!(whole["version"], version(&fixture, "log.md"));
+    assert_eq!(whole["columns"].as_array().unwrap().len(), 4);
+    let files = whole["files"].as_array().unwrap();
+    assert_eq!(files.iter().map(|file| (file["csv"].as_str().unwrap(), file["count"].as_u64().unwrap())).collect::<Vec<_>>(), [("log.csv", 2), ("log.2.csv", 1), ("log.3.csv", 0)]);
+    assert_eq!(files[0]["rows"], serde_json::json!([["a", "1", "", "2"], ["b", "2", "", "4"]]));
+    assert_eq!(files[2]["rows"], serde_json::json!([]));
+    let held = tags(&whole);
+    let holds: Vec<&str> = held.iter().map(String::as_str).collect();
+
+    // Named the same whichever rows are given, so that one who holds all of them is told so.
+    let (again, second) = ask(&holds);
+    assert_eq!((second, tags(&again)), (first.clone(), held.clone()));
+    assert!(again["files"].as_array().unwrap().iter().all(|file| file.get("rows").is_none()));
+
+    make(&fixture, "log.md", &[update(2, &[("weight", "30")])]);
+    let (changed, third) = ask(&holds);
+    assert_ne!(third, first);
+    let files = changed["files"].as_array().unwrap();
+    assert_eq!(files.iter().map(|file| file.get("rows").is_some()).collect::<Vec<_>>(), [false, true, false]);
+    assert_eq!(files[1]["rows"], serde_json::json!([["c", "30", "", "60"]]));
+
+    // The schema changes what each row is shown as.
+    crate::models::commit_save(&fixture.repo, "log.md", LOG_NOTE.replace("weight * 2", "weight * 3").as_bytes(), "By hand").unwrap();
+    let (worked_out, _) = ask(&holds);
+    assert_eq!(worked_out["files"][0]["rows"][1], serde_json::json!(["b", "2", "", "6"]));
+}
+
+#[test]
+fn rows_another_table_changes_are_given_though_their_file_is_as_it_was() {
+    let fixture = parted(&[("log.csv", "name\na\n"), ("log.2.csv", "name\nb\n"), ("uses.csv", "what,much\nb,1\n")]);
+    let note = "---\ntable:\n    key: name\n    fields:\n        name: text\n        used: =sum(\"uses.csv\", much)\n    row_actions:\n        Again:\n            set: {name: =used + 1}\n---\n";
+    crate::models::commit_save(&fixture.repo, "log.md", note.as_bytes(), "By hand").unwrap();
+    crate::models::commit_save(&fixture.repo, "uses.md", b"---\ntable:\n    fields:\n        what: {type: relation, to: log.csv}\n        much: number\n---\n", "By hand").unwrap();
+    let answer = |holds: &[&str]| serde_json::to_value(view_of(&fixture, "log.md").partial(&holds.iter().copied().collect()).unwrap()).unwrap();
+    let whole = answer(&[]);
+    assert_eq!((&whole["files"][1]["rows"], &whole["files"][1]["derived"]), (&serde_json::json!([["b", "1"]]), &serde_json::json!([["2"]])));
+    let holds: Vec<&str> = whole["files"].as_array().unwrap().iter().map(|file| file["tag"].as_str().unwrap()).collect();
+    make(&fixture, "uses.md", &[add(&[("what", "b"), ("much", "4")])]);
+    let after = answer(&holds);
+    assert_eq!(after["version"], whole["version"]);
+    assert_eq!(after["files"][0].get("rows"), None);
+    assert_eq!((&after["files"][1]["rows"], &after["files"][1]["derived"]), (&serde_json::json!([["b", "5"]]), &serde_json::json!([["6"]])));
+}
