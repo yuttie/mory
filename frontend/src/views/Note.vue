@@ -258,7 +258,7 @@
                 >
                     <TableView
                         ref="tableView"
-                        v-bind:path="notePath"
+                        v-bind:path="declaringNote ?? notePath"
                     />
                 </template>
             </EditableViewer>
@@ -483,7 +483,7 @@ import { frontmatterProblems } from '@/frontmatter-problems';
 import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
 import { useAppStore } from '@/stores/app';
 import { useTablesStore } from '@/stores/tables';
-import { isTableNote, newTableNote } from '@/tables';
+import { declaringNoteOf, isTableNote, newTableNote } from '@/tables';
 import { presentIn } from '@/present';
 
 // Most notes are no table.
@@ -640,11 +640,8 @@ const showsTable = computed((): boolean => {
     return route.query.mode !== 'create' && !notFound.value && isTableNote({ path: notePath.value, metadata });
 });
 
-// A table is one screen, whichever of its two files is asked for: its note's, which says what it is.
-const declaringNote = computed(() => {
-    const path = notePath.value.replace(/\.csv$/, '.md');
-    return isCsv.value && files.entries.some((entry) => entry.path === path && isTableNote(entry)) ? path : null;
-});
+// A table is one screen, whichever of its files is asked for: its note's, which says what it is.
+const declaringNote = computed(() => declaringNoteOf(notePath.value, (path) => files.entries.find((entry) => entry.path === path))?.path ?? null);
 watch(declaringNote, (path) => {
     if (path !== null && route.query.view !== 'text') {
         void router.replace({ name: 'Note', params: { path: path.split('/') }, hash: route.hash });

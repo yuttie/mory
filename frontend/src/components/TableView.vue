@@ -89,7 +89,7 @@
             >
                 <v-btn
                     size="small"
-                    v-bind:to="{ name: 'Note', params: { path: csv.split('/') }, query: { view: 'text' } }"
+                    v-bind:to="{ name: 'Note', params: { path: unread.split('/') }, query: { view: 'text' } }"
                 >
                     Open as text
                 </v-btn>
@@ -405,6 +405,7 @@ import { routeForMime } from '@/file-route';
 import { linkedFile } from '@/note-links';
 import { presentIn } from '@/present';
 import { useAppStore } from '@/stores/app';
+import { useFilesStore } from '@/stores/files';
 import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
 import {
@@ -418,6 +419,7 @@ const props = defineProps<{
 }>();
 
 const router = useRouter();
+const files = useFilesStore();
 const tables = useTablesStore();
 const zones = useZoneStore();
 const appStore = useAppStore();
@@ -432,6 +434,8 @@ const ALL_ROWS = ' ';
 
 const csv = computed(() => csvPathOf(props.path));
 const held = computed(() => tables.of(csv.value));
+// The file that does not read, of those the table is in: moried begins by naming it.
+const unread = computed(() => files.entries.find((entry) => entry.path.endsWith('.csv') && held.value.error?.startsWith(`${entry.path} `))?.path ?? csv.value);
 const query = ref<string | null>('');
 const ordering = ref<Ordering | null>(null);
 const scroller = ref<HTMLElement | null>(null);

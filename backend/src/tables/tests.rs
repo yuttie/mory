@@ -1169,3 +1169,31 @@ fn rows_another_table_changes_are_given_though_their_file_is_as_it_was() {
     assert_eq!(after["files"][0].get("rows"), None);
     assert_eq!((&after["files"][1]["rows"], &after["files"][1]["derived"]), (&serde_json::json!([["b", "5"]]), &serde_json::json!([["6"]])));
 }
+
+#[test]
+fn the_files_of_a_table_are_the_fixtures() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/tables/files.json")).unwrap();
+    let fixture = fixture();
+    for (kind, text) in [("declaring", "---\ntable:\n    fields:\n        file: text\n---\n"), ("plain", "# A note\n")] {
+        for path in cases[kind].as_array().unwrap() {
+            crate::models::commit_save(&fixture.repo, path.as_str().unwrap(), text.as_bytes(), "By hand").unwrap();
+        }
+    }
+    // Each file holds its own path, for the rows to say which files a table was read from.
+    let files = cases["files"].as_object().unwrap();
+    for path in files.keys() {
+        crate::models::commit_save(&fixture.repo, path, format!("file\n{path}\n").as_bytes(), "By hand").unwrap();
+    }
+    for (path, note) in files {
+        let view = view_of(&fixture, path);
+        assert_eq!(view.note.as_deref(), note.as_str(), "{path}");
+        let mut held = column_of(&view, "file");
+        let mut beside: Vec<&String> = match note.as_str() {
+            Some(_) => files.iter().filter(|(_, other)| *other == note).map(|(path, _)| path).collect(),
+            None => vec![path],
+        };
+        held.sort();
+        beside.sort();
+        assert_eq!(held.iter().collect::<Vec<_>>(), beside, "{path}");
+    }
+}

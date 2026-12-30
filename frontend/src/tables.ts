@@ -118,6 +118,22 @@ export function isTableNote(entry: { path: string; metadata?: unknown }): boolea
     return entry.path.endsWith('.md') && typeof metadata === 'object' && metadata !== null && Object.hasOwn(metadata, 'table');
 }
 
+/// The note that declares the table whose rows the file at `path` holds, among those `entryOf` finds,
+/// or `undefined` where none does. A large table goes on in `item.2.csv` after `item.csv`, unless a
+/// note of that name has it for a table of its own: `Files::numbers` in `backend/src/tables.rs`.
+export function declaringNoteOf<Entry extends { path: string; metadata?: unknown }>(path: string, entryOf: (path: string) => Entry | undefined): Entry | undefined {
+    if (!path.endsWith('.csv')) {
+        return undefined;
+    }
+    const stem = path.slice(0, -'.csv'.length);
+    const [, first, number] = /^(.*[^/])\.([1-9]\d*)$/s.exec(stem) ?? [];
+    const stems = Number(number) > 1 && Number(number) <= LAST_NUMBER ? [stem, first] : [stem];
+    return stems.map((one) => entryOf(`${one}.md`)).find((note) => note !== undefined && isTableNote(note));
+}
+
+// The largest that is a table's: `LAST_NUMBER` in `backend/src/tables.rs`.
+const LAST_NUMBER = 999;
+
 export interface Ordering {
     column: number;
     descending: boolean;

@@ -434,7 +434,7 @@
             "additionalProperties": false
         },
         "table-file": {
-            "description": "The .csv file whose rows it names: from the repository's root after a leading slash, from the note's own directory otherwise. The note of that file says by `key` which column names a row.",
+            "description": "The .csv file whose rows it names: from the repository's root after a leading slash, from the note's own directory otherwise. The note of that file says by `key` which column names a row. A large table goes on in `item.2.csv` and so on, and is named by `item.csv` alone.",
             "type": "string",
             "pattern": "^(?![\\s\\S]*//)[\\s\\S]*[^/]\\.csv$",
             "examples": ["item.csv", "/log/item.csv"]
@@ -909,7 +909,7 @@
             ]
         },
         "table": {
-            "description": "What the columns of the CSV file beside the note, of the same name, hold: the note is then a table.",
+            "description": "What the columns of the CSV file beside the note, of the same name, hold: the note is then a table. Its rows go on in further files, `item.2.csv` after `item.csv`, as they come to many.",
             "$ref": "#/definitions/table"
         }
     }

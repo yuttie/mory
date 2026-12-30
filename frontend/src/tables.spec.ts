@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
     type ColumnType, type Table, type TableArrangement, type TableColumn,
-    begunBy, begunFrom, datetimeText, faultOf, groupsOf, isTableNote, matching, needsWrittenRow, newTableNote, numberText, placeOf, placesOf, shownText, sumsOf, widthsOf,
+    begunBy, begunFrom, datetimeText, declaringNoteOf, faultOf, groupsOf, isTableNote, matching, needsWrittenRow, newTableNote, numberText, placeOf, placesOf, shownText,
+    sumsOf, widthsOf,
 } from '@/tables';
 
+import fileCases from '../../fixtures/tables/files.json';
 import viewCases from '../../fixtures/tables/views.json';
 import { metadataProblems } from '@/metadata-problems';
 import { metadataOf } from '@/frontmatter-help';
@@ -22,6 +24,24 @@ const table = {
         ['2026-12-22', 'Pen case', '60'],
     ],
 };
+
+describe('the files of a table', () => {
+    const entries = new Map<string, { path: string; metadata: unknown }>();
+    for (const path of fileCases.declaring) {
+        entries.set(path, { path, metadata: { table: { fields: { file: 'text' } } } });
+    }
+    for (const path of fileCases.plain) {
+        entries.set(path, { path, metadata: null });
+    }
+
+    it.each(Object.entries(fileCases.files))('%s holds rows of %s, as moried reads it', (path, note) => {
+        expect(declaringNoteOf(path, (one) => entries.get(one))?.path ?? null).toBe(note);
+    });
+
+    it('are a note no more than its table is', () => {
+        expect(declaringNoteOf('item.md', (one) => entries.get(one))).toBeUndefined();
+    });
+});
 
 describe('placesOf', () => {
     it('gives the last recorded first', () => {
