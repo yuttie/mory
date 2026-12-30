@@ -9,7 +9,8 @@
 //! a large CSV file changed often, get there long before their number does. `gc.auto` set to 0
 //! turns off both, as it turns off every automatic gc of Git's.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,6 +27,9 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// How much the loose objects may take on disk, in bytes, before they are packed whatever their
 /// number.
 const LOOSE_LIMIT: u64 = 100 * 1024 * 1024;
+
+/// For how long a pack that is not finished is taken for one a git is still writing.
+const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What every git command here is run with.
 ///
@@ -52,9 +56,12 @@ struct Objects {
     packed_bytes: u64,
 }
 
+fn mib(bytes: u64) -> f64 {
+    bytes as f64 / 1024.0 / 1024.0
+}
+
 impl std::fmt::Display for Objects {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let mib = |bytes: u64| bytes as f64 / 1024.0 / 1024.0;
         write!(f, "{} loose objects of {:.1} MiB, {} packs of {:.1} MiB", self.loose, mib(self.loose_bytes), self.packs, mib(self.packed_bytes))
     }
 }
@@ -79,31 +86,86 @@ pub fn spawn(repo: Arc<Mutex<Repository>>) {
 /// committed for a moment.
 async fn check(repo: &Mutex<Repository>, loose_limit: u64) -> Result<bool> {
     let git_dir = repo.lock().unwrap().path().to_owned();
-    let started = Instant::now();
-    let before = objects(&git_dir).await?;
-    if before.loose_bytes > loose_limit && is_automatic(&git_dir).await? {
-        // All but the largest pack: rewriting that one too, which holds most of the history, would
-        // need as much room on the disk again and take longer each year.
-        git(&git_dir, &["gc", "--quiet", "--keep-largest-pack"]).await?;
+    if !is_automatic(&git_dir).await? {
+        return Ok(false);
     }
-    else {
-        git(&git_dir, &["gc", "--quiet", "--auto"]).await?;
+    let started = Instant::now();
+    delete(unfinished(&git_dir)?.into_iter().filter(|(_, age)| *age > ABANDONED));
+    let earlier = unfinished(&git_dir)?;
+    let before = objects(&git_dir).await?;
+    check_room(&git_dir, &before)?;
+    // All but the largest pack where the weight asks for it: rewriting that one too, which holds most of
+    // the history, would need as much room on the disk again and take longer each year.
+    let how = if before.loose_bytes > loose_limit { "--keep-largest-pack" } else { "--auto" };
+    let packed = git(&git_dir, &["gc", "--quiet", how]).await;
+    if packed.is_err() {
+        // On a disk it has filled, these are what the next save has no room for.
+        delete(unfinished(&git_dir)?.into_iter().filter(|(path, _)| !earlier.contains_key(path)));
     }
     let after = objects(&git_dir).await?;
     // What was saved meanwhile is loose, and no sign of git having packed nothing.
     if (after.packs, after.packed_bytes) == (before.packs, before.packed_bytes) {
+        packed?;
         tracing::debug!("The repository needs no packing: {}", after);
         return Ok(false);
     }
     // libgit2 keeps the packs it has read open, and a deleted file takes its room on the disk for as
-    // long as it is.
+    // long as it is. A gc that failed may have deleted some before it did.
     {
         let mut repo = repo.lock().unwrap();
         let opened = Repository::open(repo.path()).context("failed to open the repository again")?;
         *repo = opened;
     }
+    packed?;
     tracing::info!("Packed the repository in {:.1} s: from {} to {}", started.elapsed().as_secs_f64(), before, after);
     Ok(true)
+}
+
+/// Refuses to pack where the disk may not have the room. The packs are written before what they are
+/// made from is deleted, so all but the largest may be there twice, and saves go on meanwhile.
+fn check_room(git_dir: &Path, objects: &Objects) -> Result<()> {
+    let largest = std::fs::read_dir(git_dir.join("objects/pack"))?
+        .filter_map(|file| {
+            let file = file.ok()?;
+            file.file_name().as_encoded_bytes().starts_with(b"pack-").then(|| file.metadata().ok())?
+        })
+        .map(|metadata| metadata.len())
+        .max()
+        .unwrap_or(0);
+    let written = objects.loose_bytes + objects.packed_bytes.saturating_sub(largest);
+    let disk = rustix::fs::statvfs(git_dir).context("the disk does not say what room it has")?;
+    let free = disk.f_bavail * disk.f_frsize;
+    if free / 2 < written {
+        bail!("packing may write {:.1} MiB, and the disk has {:.1} MiB free, less than twice that", mib(written), mib(free));
+    }
+    Ok(())
+}
+
+/// The packs that a git has begun to write and not finished, each with how long ago it was last written
+/// to. One that fails or is killed leaves them behind.
+fn unfinished(git_dir: &Path) -> Result<BTreeMap<PathBuf, Duration>> {
+    let mut found = BTreeMap::new();
+    for file in std::fs::read_dir(git_dir.join("objects/pack"))? {
+        let file = file?;
+        let name = file.file_name();
+        if !["tmp_", ".tmp-"].iter().any(|prefix| name.as_encoded_bytes().starts_with(prefix.as_bytes())) {
+            continue;
+        }
+        // Finished meanwhile, it is there no more.
+        if let Ok(written) = file.metadata().and_then(|metadata| metadata.modified()) {
+            found.insert(file.path(), written.elapsed().unwrap_or_default());
+        }
+    }
+    Ok(found)
+}
+
+fn delete(files: impl Iterator<Item = (PathBuf, Duration)>) {
+    for (path, _) in files {
+        match std::fs::remove_file(&path) {
+            Ok(()) => tracing::info!("Deleted {}, which a git left unfinished", path.display()),
+            Err(e) => tracing::warn!("{} was left unfinished and could not be deleted: {}", path.display(), e),
+        }
+    }
 }
 
 /// Whether Git may pack this repository of itself, which `gc.auto` set to 0 says it may not.
@@ -264,6 +326,43 @@ mod tests {
         repo.lock().unwrap().config().unwrap().set_str("gc.pruneExpire", "someday or other").unwrap();
         let why = check(&repo, 0).await.unwrap_err().to_string();
         assert!(why.starts_with("git gc ") && why.contains("someday or other"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_gc_that_fails_leaves_no_pack_unfinished() {
+        let (_dir, repo) = fixture(true);
+        let blob = save(&repo.lock().unwrap(), "long.txt", &long_text()).to_string();
+        let git_dir = repo.lock().unwrap().path().to_owned();
+        // Cut short, the blob is missed only as it is to be copied into the pack.
+        let loose = git_dir.join("objects").join(&blob[..2]).join(&blob[2..]);
+        let whole = std::fs::read(&loose).unwrap();
+        std::fs::remove_file(&loose).unwrap();
+        std::fs::write(&loose, &whole[..whole.len() / 2]).unwrap();
+        let written = |name: &str, hours: u64| {
+            let path = git_dir.join("objects/pack").join(name);
+            let time = std::time::SystemTime::now() - Duration::from_secs(hours * 60 * 60);
+            std::fs::File::create(&path).unwrap().set_modified(time).unwrap();
+            path
+        };
+        written("tmp_pack_Ab3dEf", 25);
+        written(".tmp-123-pack-0a.pack", 25);
+        // As one that a push or a gc by hand is writing.
+        let another = written("tmp_pack_Gh1jKl", 1);
+
+        let why = check(&repo, 0).await.unwrap_err().to_string();
+        assert!(why.contains(&blob), "{why}");
+        assert_eq!(unfinished(&git_dir).unwrap().into_keys().collect::<Vec<_>>(), [another]);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_packed_that_the_disk_has_no_room_for() {
+        let (_dir, repo) = fixture(true);
+        let (_, _) = two_packs(&repo).await;
+        let git_dir = repo.lock().unwrap().path().to_owned();
+        let objects = objects(&git_dir).await.unwrap();
+        check_room(&git_dir, &objects).unwrap();
+        let why = check_room(&git_dir, &Objects { loose_bytes: 1 << 60, ..objects }).unwrap_err().to_string();
+        assert!(why.contains("MiB free"), "{why}");
     }
 
     /// A request may be reading as a gc deletes the pack it reads from.
