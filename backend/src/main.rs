@@ -1451,6 +1451,17 @@ fn is_served_whole(content: &[u8], path: &Path) -> bool {
     })
 }
 
+/// How many images are converted at once, each by a process of its own. A page may show dozens, which
+/// is more than a small server has room to convert at once.
+static CONVERSIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+/// The image converted before, where the cache holds it.
+async fn converted_before(cache_path: &Path) -> Option<Response> {
+    let mut res = tokio::fs::read(cache_path).await.ok()?.into_response();
+    res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
+    Some(res)
+}
+
 async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
     if is_served_whole(&content, path) {
         return content_response(content, path);
@@ -1464,18 +1475,13 @@ async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
     let hex = base16ct::lower::encode_str(&hash, &mut buf).unwrap();
     let cache_path = cache_root.join(&hex);
 
-    // If we already have a webp in cache, serve it
-    if let Ok(meta) = tokio::fs::metadata(&cache_path).await {
-        if meta.is_file() {
-            if let Ok(cached) = tokio::fs::read(&cache_path).await {
-                let mut res = cached.into_response();
-                res.headers_mut().insert(
-                    header::CONTENT_TYPE,
-                    "image/webp".parse().unwrap(),
-                );
-                return res;
-            }
-        }
+    if let Some(res) = converted_before(&cache_path).await {
+        return res;
+    }
+    let _turn = CONVERSIONS.acquire().await;
+    // Another request for it may have had the turn before this one.
+    if let Some(res) = converted_before(&cache_path).await {
+        return res;
     }
 
     // Otherwise write a temp file, call `convert`, cache & serve
@@ -1488,7 +1494,12 @@ async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
         .arg("-quality")
         .arg("1")
         .arg("webp:-")
+        // It leaves the files it keeps the pixels of a large image in as it is stopped.
+        .env("MAGICK_TEMPORARY_PATH", tmp_dir.path())
         .stdout(Stdio::piped())
+        // The turn of a client that has disconnected goes to another, and its process must not go on
+        // beside that one's.
+        .kill_on_drop(true)
         .spawn()
         .unwrap()
         .wait_with_output()
