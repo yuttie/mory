@@ -27,7 +27,7 @@ Option 4: a column of the type `image`, whose cells hold a path from the directo
 - **It cannot be the key of its table**, which a relation shows as the name of a row.
 - **The path is not looked in when rows are narrowed by words**, as the image is shown in its place. Otherwise a word in the name of an icon would find every row that has it.
 
-moried converts the images it serves to WebP at the lowest quality, which suits a photograph shown in a note. An icon comes out blurred, so an image of at most 32 KiB is served as it is, and an ICO file of any size, which would come out as an animation of the sizes it holds. An SVG is converted whatever its size, as it may hold a script. Semantic search describes each image of the repository with a request to a model, and leaves out those of at most 64 pixels a side: an icon says little a search would ask for, and a table may name thousands.
+moried converts the images it serves to WebP at the lowest quality, which suits a photograph shown in a note. An icon comes out blurred, so an image of at most 32 KiB is served as it is, and an ICO file of any size, which would come out as an animation of the sizes it holds. An SVG is converted whatever its size, as it may hold a script, and one that cannot be is served with a `Content-Security-Policy` that keeps a browser from running it. Semantic search describes each image of the repository with a request to a model, and leaves out those of at most 64 pixels a side: an icon says little a search would ask for, and a table may name thousands.
 
 ## Consequences
 

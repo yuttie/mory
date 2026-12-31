@@ -5768,3 +5768,11 @@ fn an_image_is_served_as_it_is_where_it_is_small() {
     let answer = tokio::runtime::Runtime::new().unwrap().block_on(crate::serve_image_content(small, std::path::Path::new("icon.png")));
     assert_eq!(answer.headers()["content-type"], "image/png");
 }
+
+#[test]
+fn an_image_that_cannot_be_converted_runs_no_script() {
+    let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="9999999"><script>steal()</script></svg>"#;
+    let answer = crate::unconverted_response(drawing.to_vec(), std::path::Path::new("icon.svg"));
+    assert_eq!(answer.headers()["content-type"], "image/svg+xml");
+    assert_eq!(answer.headers()["content-security-policy"], "sandbox");
+}

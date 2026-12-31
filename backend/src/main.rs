@@ -1522,9 +1522,17 @@ async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
         );
         res
     } else {
-        // Fallback to original image bytes + mime
-        content_response(content, &path)
+        unconverted_response(content, &path)
     }
+}
+
+/// An image that could not be converted, as the file it is. A browser given the address of an SVG
+/// runs the scripts in it, as the web app's own where one server serves both, and one from elsewhere
+/// may have been made impossible to convert on purpose, so the browser is told to run none.
+fn unconverted_response(content: Vec<u8>, path: &Path) -> Response {
+    let mut res = content_response(content, path);
+    res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+    res
 }
 
 async fn get_files_path(
