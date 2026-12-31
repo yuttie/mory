@@ -364,11 +364,26 @@ async fn init_cache_database(
                 snippet        TEXT NOT NULL,
                 semantic_text  TEXT NOT NULL,
                 content_kind   TEXT NOT NULL,
+                -- Where the row is that the passage is of, for one of a table, as JSON.
+                row_place      TEXT,
                 PRIMARY KEY (path, passage_id)
             ) STRICT;
         ")
         .execute(&mut *conn)
         .await?;
+    // The index beside it is told apart by its fingerprint, which has every passage written anew.
+    let holds_rows: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM pragma_table_info('search_passage') WHERE name = 'row_place'
+            );",
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+    if !holds_rows {
+        sqlx::query("ALTER TABLE search_passage ADD COLUMN row_place TEXT;")
+            .execute(&mut *conn)
+            .await?;
+    }
     sqlx::query("
             CREATE TABLE IF NOT EXISTS search_embedding (
                 passage_id    TEXT NOT NULL,
@@ -384,6 +399,20 @@ async fn init_cache_database(
                 last_used     INTEGER NOT NULL,
                 PRIMARY KEY (passage_id, model, dimensions, template)
             ) STRICT;
+        ")
+        .execute(&mut *conn)
+        .await?;
+    // Each search counts the passages and how many of them are embedded. The rows of tables come to tens
+    // of thousands, and these answer it without reading the texts and the vectors beside what is counted.
+    sqlx::query("
+            CREATE INDEX IF NOT EXISTS search_passage_counted
+            ON search_passage (passage_id, text_hash);
+        ")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("
+            CREATE INDEX IF NOT EXISTS search_embedding_counted
+            ON search_embedding (passage_id, model, dimensions, template, text_hash, state);
         ")
         .execute(&mut *conn)
         .await?;

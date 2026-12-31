@@ -260,6 +260,8 @@
                         v-if="isTableKnown"
                         ref="tableView"
                         v-bind:path="declaringNote ?? notePath"
+                        v-bind:sought="soughtRow"
+                        v-on:answered="takeFromAddress('key', 'row', 'name')"
                     />
                 </template>
             </EditableViewer>
@@ -484,7 +486,7 @@ import { frontmatterProblems } from '@/frontmatter-problems';
 import { isHiddenPath, noteBreadcrumbs } from '@/note-forest';
 import { useAppStore } from '@/stores/app';
 import { useTablesStore } from '@/stores/tables';
-import { declaringNoteOf, isTableNote, newTableNote } from '@/tables';
+import { type SoughtRow, declaringNoteOf, isTableNote, newTableNote } from '@/tables';
 import { presentIn } from '@/present';
 
 // Most notes are no table.
@@ -652,6 +654,29 @@ watch(declaringNote, (path) => {
         void router.replace({ name: 'Note', params: { path: path.split('/') }, hash: route.hash });
     }
 }, { immediate: true });
+
+// The row a link to a table asks for, as `routeForRow` writes it.
+const soughtRow = computed((): SoughtRow | undefined => {
+    const { key, row, name } = route.query;
+    if (typeof key === 'string') {
+        return { key };
+    }
+    return typeof row === 'string' && typeof name === 'string' ? { row: Number(row) - 1, name } : undefined;
+});
+
+/// Takes out of the address what it asked for once, so that a reload, or Back to it, asks for it no more.
+function takeFromAddress(...names: string[]): void {
+    const query = { ...route.query };
+    for (const name of names) {
+        delete query[name];
+    }
+    // Let through even while the reader is asked about leaving, as they are if they moved while what
+    // was asked for was under way: refused, the address would go on asking.
+    ownNavigation = true;
+    void router.replace({ query, hash: route.hash }).finally(() => {
+        ownNavigation = false;
+    });
+}
 
 // The table of a CSV file is in the one pane and its text in the other, and going between them, as Open as
 // text and Back do, changes nothing else of the address.
@@ -1494,17 +1519,8 @@ function save(expected: string | undefined): void {
         // Its columns may be others now.
         tableView.value?.reload();
         if (Object.hasOwn(route.query, 'mode')) {
-            const newQuery = { ...route.query };
-            delete newQuery.mode;
-            delete newQuery.template;
-            delete newQuery.table;
-            // Let through even while the reader is asked about leaving, as they are if they moved
-            // while this save was under way: refused, the address would go on saying the note is
-            // still to be made, and a reload would start it afresh.
-            ownNavigation = true;
-            void router.replace({ query: newQuery }).finally(() => {
-                ownNavigation = false;
-            });
+            // It would go on saying the note is still to be made, and a reload would start it afresh.
+            takeFromAddress('mode', 'template', 'table');
         }
     }).catch(async (failure) => {
         // Left meanwhile: nothing to retry or ask about here.

@@ -1318,3 +1318,189 @@ test('draws an image that was not there, once the table is read again and it is'
     await expect(rows(page)).toHaveCount(2);
     await expect(page.getByRole('img', { name: 'fern' })).toHaveJSProperty('naturalWidth', 30);
 });
+
+const LINKS = `---
+table:
+    key: page
+    search: [title, tags]
+    fields:
+        page: url
+        title: text
+        tags: choices
+        kind: [site, paper]
+    views:
+        Papers: { where: { kind: paper } }
+---
+
+# Links
+`;
+const VISITS = `---
+table:
+    search: place
+    fields:
+        day: date
+        place: text
+---
+
+# Visits
+`;
+const SOUGHT = {
+    'links.md': LINKS,
+    'links.csv': `page,title,tags,kind\n${Array.from({ length: 100 }, (_, at) => `https://example.com/${at},Page ${at},${at % 2 === 0 ? 'go' : 'google;web'},${at === 7 ? 'paper' : 'site'}\n`).join('')}`,
+    'visits.md': VISITS,
+    'visits.csv': 'day,place\n2026-12-20,Harbour\n2026-12-21,Mill\n2026-12-22,Harbour\n',
+};
+
+test('opens the row a link names by its key, once', async ({ context, page }) => {
+    await mockBackend(context, SOUGHT);
+    await page.goto(`/note/links.md?key=${encodeURIComponent('https://example.com/7')}`);
+    const opened = page.getByRole('dialog');
+    await expect(opened.getByLabel('title')).toHaveValue('Page 7');
+    // Asked for once: loaded again, or gone Back to, the page is the table.
+    await expect(page).toHaveURL('/note/links.md');
+    await opened.getByRole('button', { name: 'Cancel' }).click();
+    await expect(opened).toBeHidden();
+    await expect(rows(page)).toHaveText([/Page 7/]);
+
+    // One the view the table opens in does not list is opened all the same.
+    await page.goto(`/note/links.md?key=${encodeURIComponent('https://example.com/50')}`);
+    await expect(opened.getByLabel('title')).toHaveValue('Page 50');
+});
+
+test('leaves the row a link opened in sight and in focus, far down a long table under a long text', async ({ context, page }) => {
+    await mockBackend(context, {
+        'links.md': `${LINKS}\n${'A paragraph.\n\n'.repeat(80)}`,
+        'links.csv': `page,title,tags,kind\n${Array.from({ length: 500 }, (_, at) => `https://example.com/${at},Page ${at},,paper\n`).join('')}`,
+    });
+    await page.goto(`/note/links.md?key=${encodeURIComponent('https://example.com/250')}`);
+    const opened = page.getByRole('dialog');
+    await expect(opened.getByLabel('title')).toHaveValue('Page 250');
+    await opened.getByRole('button', { name: 'Cancel' }).click();
+    await expect(opened).toBeHidden();
+    const row = rows(page).filter({ hasText: 'Page 250' });
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await expect(row).toBeFocused();
+});
+
+test('opens the row a link names by its place, wherever it is by now', async ({ context, page }) => {
+    await mockBackend(context, SOUGHT);
+    await page.goto('/note/visits.md?row=2&name=Harbour');
+    const opened = page.getByRole('dialog');
+    await expect(opened.getByLabel('day')).toHaveValue('2026-12-20');
+    await page.goto('/note/visits.md?row=9&name=Harbour');
+    await expect(opened.getByLabel('day')).toHaveValue('2026-12-22');
+});
+
+test('opens a row added since the browser kept the table, and says of one deleted that it is gone', async ({ context, page }) => {
+    await mockBackend(context, SOUGHT);
+    await page.goto('/note/visits.md');
+    await expect(rows(page)).toHaveCount(3);
+    await mockBackend(context, { ...SOUGHT, 'visits.csv': `${SOUGHT['visits.csv']}2026-12-23,Market\n2026-12-24,Mill\n` });
+    await page.goto('/note/visits.md?row=4&name=Market');
+    const opened = page.getByRole('dialog');
+    await expect(opened.getByLabel('day')).toHaveValue('2026-12-23');
+
+    // What the browser kept holds a row of that name too, elsewhere.
+    await mockBackend(context, { ...SOUGHT, 'visits.csv': `${SOUGHT['visits.csv']}2026-12-23,Market\n2026-12-24,Mill\n2026-12-25,Harbour\n` });
+    await page.goto('/note/visits.md?row=6&name=Harbour');
+    await expect(opened.getByLabel('day')).toHaveValue('2026-12-25');
+
+    await page.goto('/note/visits.md?row=4&name=Lighthouse');
+    await expect(page.getByText('The table no longer holds the row Lighthouse')).toBeVisible();
+    await expect(opened).toBeHidden();
+});
+
+test('opens a row found by the search, and says nothing of it to a reader who has gone back', async ({ context, page }) => {
+    await mockBackend(context, SOUGHT);
+    await context.route(`${API_URL}v2/search`, async (route) => {
+        const { mode } = route.request().postDataJSON();
+        const row = { table: 'visits.md', table_title: 'Visits', row: 1 };
+        await route.fulfill({
+            json: {
+                requested_mode: mode,
+                executed_modes: [mode],
+                commit: 'commit',
+                head: 'commit',
+                lexical: { state: 'ready', indexed_commit: 'commit' },
+                semantic: { state: 'disabled', indexed: 0, total: 0, failed: 0, failed_images: 0 },
+                warnings: [],
+                hits: [{ path: 'visits.csv', blob_id: 'blob', passage_id: 'row', mime_type: 'text/csv', title: 'Mill', snippet: '', content_kind: 'row', row, sources: ['text'], score: 1 }],
+            },
+        });
+    });
+    let answer = (): void => {};
+    let isHeld = false;
+    await context.route(addressOf('visits.csv'), async (route) => {
+        if (isHeld) {
+            await new Promise<void>((resolve) => {
+                answer = resolve;
+            });
+        }
+        await route.fallback();
+    });
+    await page.goto('/search?q=mill&mode=text');
+    const found = page.locator('#search').getByRole('link', { name: 'Mill' });
+    await found.click();
+    const opened = page.getByRole('dialog');
+    await expect(opened.getByLabel('day')).toHaveValue('2026-12-21');
+    await opened.getByRole('button', { name: 'Cancel' }).click();
+    await expect(opened).toBeHidden();
+    await page.goBack();
+    await expect(found).toBeVisible();
+    await page.goForward();
+    await expect(rows(page)).toHaveCount(3);
+    await expect(opened).toBeHidden();
+    await page.goBack();
+
+    isHeld = true;
+    const asked = page.waitForRequest(addressOf('visits.csv'));
+    await found.click();
+    await asked;
+    await page.goBack();
+    await expect(found).toBeVisible();
+    const answered = page.waitForResponse(addressOf('visits.csv'));
+    answer();
+    await answered;
+    // Longer than it takes to be told so, or for the dialog to be drawn.
+    await page.waitForTimeout(500);
+    await expect(page.getByText('no longer holds')).toBeHidden();
+    await expect(opened).toBeHidden();
+});
+
+test('narrows the rows to those with a choice pressed, and lets go of it', async ({ context, page }) => {
+    await mockBackend(context, SOUGHT);
+    await page.goto('/note/links.md');
+    await expect(rows(page)).toHaveCount(1);
+    await page.getByRole('button', { name: 'All rows' }).click();
+    const count = page.getByRole('status').filter({ hasText: 'row' });
+    await expect(count).toHaveText('100 rows');
+
+    // Exactly that one, where the word typed would find google too.
+    await rows(page).filter({ hasText: 'Page 98' }).getByRole('button', { name: 'go' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(count).toHaveText('50 of 100 rows');
+    await expect(rows(page).first()).toContainText('Page 98');
+    await expect(rows(page).nth(1)).toContainText('Page 96');
+
+    await page.getByRole('button', { name: 'List the rows without go too' }).click();
+    await expect(count).toHaveText('100 rows');
+    await expect(page.locator('.scroller')).toBeFocused();
+    // One of several in a cell, and then of another column as well.
+    await rows(page).filter({ hasText: 'Page 99' }).getByRole('button', { name: 'web' }).click();
+    await expect(count).toHaveText('50 of 100 rows');
+    await rows(page).first().getByRole('button', { name: 'site' }).click();
+    await expect(count).toHaveText('49 of 100 rows');
+});
+
+test('lets go of a long choice on a narrow screen', async ({ context, page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const long = 'The first of several words of one choice that says far more than a tag has to';
+    await mockBackend(context, { ...SOUGHT, 'links.csv': `page,title,tags,kind\nhttps://example.com/1,Page 1,${long},paper\nhttps://example.com/2,Page 2,go,paper\n` });
+    await page.goto('/note/links.md');
+    await rows(page).getByRole('button', { name: long }).click();
+    await expect(rows(page)).toHaveCount(1);
+    const close = page.getByRole('button', { name: `List the rows without ${long} too` });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await close.click();
+    await expect(rows(page)).toHaveCount(2);
+});

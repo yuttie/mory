@@ -112,7 +112,14 @@ impl Mory {
     #[tool(
         name = "search_notes",
         description = "Search the notes by text, meaning, or regular expression. Returns the \
-                       repository path of each match, which read_note then reads.\n\nThe query \
+                       repository path of each match, which read_note then reads.\n\nThe rows of a table \
+                       are found too, where its `table:` block names the columns to look in under \
+                       `search`. Such a match has a `row`: the `table` it is of, its number there \
+                       as `row`, its `key` and the `url` it holds, where it has them. `title` is \
+                       then what the row holds in the first of those columns that is not empty, \
+                       and `snippet` what it holds in the others, each cut short where it is long; \
+                       read_table gives the whole of it, with `where` naming its key or \
+                       `containing` a word of it.\n\nThe query \
                        language is small and deliberate: bare words match anywhere, `path:`, \
                        `title:` and `body:` restrict a term to one field, `+` requires a term \
                        and `-` excludes it, and \"a phrase\" matches words in order. Boolean \

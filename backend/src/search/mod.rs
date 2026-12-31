@@ -1,9 +1,12 @@
 mod image;
+#[cfg(test)]
+mod index_tests;
 mod lexical;
 mod passage;
 mod provider;
 pub mod query;
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
@@ -21,6 +24,7 @@ use axum::{
     Json,
 };
 use chrono::Utc;
+use futures_util::TryStreamExt;
 use git2::{Oid, Repository};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -30,11 +34,15 @@ use tokio::sync::{watch, Mutex as AsyncMutex, MutexGuard, Notify};
 
 use crate::git;
 use crate::models::AppState;
-use lexical::{IndexInput, LexicalHit, LexicalIndex};
+use crate::tables::searched::{self, Place};
+use lexical::{Among, IndexInput, LexicalHit, LexicalIndex};
 use provider::{EmbeddingProvider, Failure, OpenAiEmbeddingProvider, ProviderError};
 use query::{parse, ParsedQuery, SearchMode};
 
 const SEARCH_WAIT: Duration = Duration::from_millis(1200);
+// In characters. A passage of a note is of 800 tokens at most.
+const MAX_ROW_SNIPPET: usize = 2000;
+const MAX_ROW_NAME: usize = 300;
 const EMBEDDING_TEMPLATE: &str = "mory-passage-v3:chunker-500-800-80-v3";
 const MAX_EMBEDDING_INPUT_BYTES: usize = 8_192;
 const MAX_EMBEDDING_REQUEST_BYTES: usize = 300_000;
@@ -221,6 +229,8 @@ pub struct SearchManager {
     cache_db: SqlitePool,
     cache_db_writer: SqlitePool,
     lexical: RwLock<Option<Arc<LexicalIndex>>>,
+    /// How many rows the CSV files hold that were asked about, each by its blob.
+    row_counts: std::sync::Mutex<HashMap<Oid, usize>>,
     status: RwLock<ManagerStatus>,
     writer: AsyncMutex<()>,
     provider: Arc<dyn EmbeddingProvider>,
@@ -297,6 +307,7 @@ impl SearchManager {
             cache_db,
             cache_db_writer,
             lexical: RwLock::new(existing),
+            row_counts: Default::default(),
             status: RwLock::new(status),
             writer: AsyncMutex::new(()),
             provider,
@@ -392,60 +403,59 @@ impl SearchManager {
             .as_ref()
             .map(|index| index.generation.clone());
         let repo = self.repo.clone();
-        let (inputs, changed_paths) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let changed_paths = incremental_base
-                .as_deref()
-                .and_then(|base| changed_paths(&repo, base, snapshot.commit).ok());
-            let inputs = build_inputs(&repo, &snapshot, &descriptions)?;
-            Ok((inputs, changed_paths))
-        })
-        .await??;
         let destination = self.config.index_dir.clone();
         let build = lexical::unique_sibling(&destination, "building");
         let generation_for_build = generation.clone();
         let version_for_build = content_version.clone();
-        let build_inputs_copy = inputs.clone();
-        let built = tokio::task::spawn_blocking(move || -> Result<()> {
-            if let (Some(index), Some(changed_paths)) = (incremental_index, changed_paths) {
+        // The passages written, with the paths they stand for: all there are, where none are named.
+        let built = tokio::task::spawn_blocking(move || -> Result<_> {
+            let changed = incremental_base
+                .as_deref()
+                .and_then(|base| {
+                    let changed = changed_paths(&repo, base, snapshot.commit).ok()?;
+                    with_their_rows(&repo, base, changed, &snapshot).ok()
+                });
+            if let (Some(index), Some(changed)) = (incremental_index, changed) {
+                let inputs = build_inputs(&repo, &snapshot, &descriptions, Some(&changed))?;
                 if index
-                    .update(
-                        &generation_for_build,
-                        &version_for_build,
-                        &changed_paths,
-                        &build_inputs_copy,
-                    )
+                    .update(&generation_for_build, &version_for_build, &changed, &inputs)
                     .is_ok()
                 {
-                    return Ok(());
+                    return Ok((inputs, Some(changed)));
                 }
             }
+            let inputs = build_inputs(&repo, &snapshot, &descriptions, None)?;
             drop(LexicalIndex::build(
                 &build,
                 &generation_for_build,
                 &version_for_build,
-                &build_inputs_copy,
+                &inputs,
             )?);
             lexical::replace_directory(&build, &destination)?;
-            Ok(())
+            Ok((inputs, None))
         })
         .await?;
-        if let Err(error) = built {
-            *self.status.write().unwrap() = ManagerStatus {
-                state: "error".to_owned(),
-                indexed_commit: self
-                    .lexical
-                    .read()
-                    .unwrap()
-                    .as_ref()
-                    .map(|index| index.generation.clone()),
-                message: Some(
-                    "The local text index could not be updated; retrying automatically.".to_owned(),
-                ),
-            };
-            return Err(error);
-        }
+        let (inputs, changed) = match built {
+            Ok(built) => built,
+            Err(error) => {
+                *self.status.write().unwrap() = ManagerStatus {
+                    state: "error".to_owned(),
+                    indexed_commit: self
+                        .lexical
+                        .read()
+                        .unwrap()
+                        .as_ref()
+                        .map(|index| index.generation.clone()),
+                    message: Some(
+                        "The local text index could not be updated; retrying automatically."
+                            .to_owned(),
+                    ),
+                };
+                return Err(error);
+            },
+        };
         let opened = Arc::new(LexicalIndex::open(&self.config.index_dir)?);
-        self.replace_passage_snapshot(&generation, &inputs).await?;
+        self.store_passages(&generation, changed.as_ref(), &inputs).await?;
         if let Some(model) = &self.config.vision_model {
             let _ = sqlx::query(
                 "UPDATE search_image_description SET last_used = ?
@@ -472,15 +482,30 @@ impl SearchManager {
         Ok(())
     }
 
-    async fn replace_passage_snapshot(
+    /// Puts `inputs` in place of the passages held of the files at `changed`, or of every file where
+    /// it is `None`. Those of the other files are as the generation before left them.
+    async fn store_passages(
         &self,
         generation: &str,
+        changed: Option<&HashSet<String>>,
         inputs: &[IndexInput],
     ) -> Result<()> {
         let mut transaction = self.cache_db_writer.begin().await?;
-        sqlx::query("DELETE FROM search_passage;")
-            .execute(&mut *transaction)
-            .await?;
+        match changed {
+            Some(changed) => {
+                for path in changed {
+                    sqlx::query("DELETE FROM search_passage WHERE path = ?;")
+                        .bind(path)
+                        .execute(&mut *transaction)
+                        .await?;
+                }
+            },
+            None => {
+                sqlx::query("DELETE FROM search_passage;")
+                    .execute(&mut *transaction)
+                    .await?;
+            },
+        }
         for input in inputs {
             let semantic_text = bounded_embedding_input(&format!(
                 "{}\n{}\n{}\n{}",
@@ -492,8 +517,9 @@ impl SearchManager {
             sqlx::query(
                 "INSERT INTO search_passage (
                     path, blob_id, passage_id, text_hash, start_byte, end_byte,
-                    start_line, end_line, mime_type, title, snippet, semantic_text, content_kind
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                    start_line, end_line, mime_type, title, snippet, semantic_text, content_kind,
+                    row_place
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
             )
             .bind(&input.path)
             .bind(&input.blob_id)
@@ -508,6 +534,7 @@ impl SearchManager {
             .bind(&input.passage.text)
             .bind(semantic_text)
             .bind(&input.content_kind)
+            .bind(input.row.as_ref().map(serde_json::to_string).transpose()?)
             .execute(&mut *transaction)
             .await?;
         }
@@ -577,6 +604,7 @@ impl SearchManager {
         &self,
         commit: Oid,
         parsed: &ParsedQuery,
+        among: Among,
         limit: usize,
     ) -> Result<Vec<LexicalHit>> {
         let lexical = self
@@ -589,7 +617,7 @@ impl SearchManager {
             lexical.generation == commit.to_string(),
             "lexical generation changed"
         );
-        match lexical.search(parsed, limit) {
+        match lexical.search(parsed, among, limit) {
             Ok(hits) => Ok(hits),
             Err(error) => {
                 self.force_rebuild.store(true, Ordering::SeqCst);
@@ -1002,7 +1030,6 @@ impl SearchManager {
         parsed: &ParsedQuery,
         limit: usize,
     ) -> std::result::Result<Vec<SearchHit>, SemanticSearchError> {
-        let mut snapshot = begin_semantic_snapshot(&self.cache_db, commit).await?;
         let lexical = self
             .lexical
             .read()
@@ -1018,62 +1045,61 @@ impl SearchManager {
                 .await
                 .map_err(|error| SemanticSearchError::Internal(error.into()))?
                 .map_err(SemanticSearchError::Internal)?;
-        let rows = sqlx::query(
-            "SELECT p.path, p.blob_id, p.passage_id, p.mime_type, p.title,
-                    p.start_line, p.end_line, p.snippet, p.content_kind, e.vector
-             FROM search_passage p
-             JOIN search_embedding e
-               ON e.passage_id = p.passage_id AND e.text_hash = p.text_hash
-              AND e.model = ? AND e.dimensions = ? AND e.template = ?
-              AND e.state = 'ready';",
-        )
-        .bind(&self.config.embedding_model)
-        .bind(self.config.embedding_dimensions as i64)
-        .bind(EMBEDDING_TEMPLATE)
-        .fetch_all(&mut *snapshot)
-        .await
-        .map_err(|error| SemanticSearchError::Internal(error.into()))?;
+        // Begun before the provider is asked, which takes long enough for a save to be indexed
+        // meanwhile. The passages are read after it, each weighed as it comes and never all held: at
+        // 6 KiB a vector, those of 30,000 come to 180 MiB.
+        let mut snapshot = begin_semantic_snapshot(&self.cache_db, commit).await?;
+        let query_vector = self
+            .embed_interactive(&parsed.semantic_text())
+            .await
+            .map_err(SemanticSearchError::Provider)?;
+        let mut best = Best::new(limit);
+        let mut corrupt = Vec::new();
+        {
+            let mut rows = sqlx::query(
+                "SELECT p.path, p.blob_id, p.passage_id, p.mime_type, p.title,
+                        p.start_line, p.end_line, p.snippet, p.content_kind, p.row_place, e.vector
+                 FROM search_passage p
+                 JOIN search_embedding e
+                   ON e.passage_id = p.passage_id AND e.text_hash = p.text_hash
+                  AND e.model = ? AND e.dimensions = ? AND e.template = ?
+                  AND e.state = 'ready';",
+            )
+            .bind(&self.config.embedding_model)
+            .bind(self.config.embedding_dimensions as i64)
+            .bind(EMBEDDING_TEMPLATE)
+            .fetch(&mut *snapshot);
+            while let Some(row) = rows
+                .try_next()
+                .await
+                .map_err(|error| SemanticSearchError::Internal(error.into()))?
+            {
+                let path: String = row.get("path");
+                let passage_id: String = row.get("passage_id");
+                let key = (path, passage_id);
+                if allowed.as_ref().is_some_and(|allowed| !allowed.contains(&key)) {
+                    continue;
+                }
+                let vector = row
+                    .try_get::<&[u8], _>("vector")
+                    .ok()
+                    .and_then(|bytes| decode_vector(bytes, self.config.embedding_dimensions));
+                let (path, passage_id) = key;
+                let Some(vector) = vector else {
+                    corrupt.push(passage_id);
+                    continue;
+                };
+                best.weigh(
+                    row.get::<&str, _>("content_kind") == lexical::ROW,
+                    dot(&query_vector, &vector),
+                    |score| semantic_hit(&row, path, passage_id, score),
+                );
+            }
+        }
         snapshot
             .commit()
             .await
             .map_err(|error| SemanticSearchError::Internal(error.into()))?;
-        let mut corrupt = Vec::new();
-        let candidates = rows
-            .into_iter()
-            .filter_map(|row| {
-                let path: String = row.get("path");
-                let passage_id: String = row.get("passage_id");
-                if !allowed.contains(&(path.clone(), passage_id.clone())) {
-                    return None;
-                }
-                let vector = row
-                    .try_get::<Vec<u8>, _>("vector")
-                    .ok()
-                    .and_then(|bytes| decode_vector(&bytes, self.config.embedding_dimensions));
-                let Some(vector) = vector else {
-                    corrupt.push(passage_id);
-                    return None;
-                };
-                Some(SemanticCandidate {
-                    path,
-                    blob_id: row.get("blob_id"),
-                    passage_id,
-                    mime_type: row.get("mime_type"),
-                    title: row.get("title"),
-                    start_line: row
-                        .try_get::<i64, _>("start_line")
-                        .ok()
-                        .map(|value| value as usize),
-                    end_line: row
-                        .try_get::<i64, _>("end_line")
-                        .ok()
-                        .map(|value| value as usize),
-                    snippet: row.get("snippet"),
-                    content_kind: row.get("content_kind"),
-                    vector,
-                })
-            })
-            .collect::<Vec<_>>();
         if !corrupt.is_empty() {
             let mut transaction = self
                 .cache_db_writer
@@ -1099,28 +1125,33 @@ impl SearchManager {
                 .await
                 .map_err(|error| SemanticSearchError::Internal(error.into()))?;
         }
-        let query_vector = self
-            .embed_interactive(&parsed.semantic_text())
-            .await
-            .map_err(SemanticSearchError::Provider)?;
-        let hits = tokio::task::spawn_blocking(move || {
-            score_semantic_candidates(candidates, &query_vector, limit)
-        })
-        .await
-        .map_err(|error| SemanticSearchError::Internal(error.into()))?;
+        let hits = best.hits();
+        self.mark_embeddings_used();
+        Ok(hits)
+    }
+
+    /// Has the embeddings in use outlast `garbage_collect_embeddings` by its 30 days, once they are not.
+    /// It is told once a day and beside the search, which it held up for longer than it took: it writes
+    /// to every one of them.
+    fn mark_embeddings_used(&self) {
         let now = Utc::now().timestamp();
-        let _ = sqlx::query(
+        let update = sqlx::query(
             "UPDATE search_embedding SET last_used = ?
              WHERE model = ? AND dimensions = ? AND template = ? AND state = 'ready'
+               AND last_used < ?
                AND passage_id IN (SELECT passage_id FROM search_passage);",
         )
         .bind(now)
-        .bind(&self.config.embedding_model)
+        .bind(self.config.embedding_model.clone())
         .bind(self.config.embedding_dimensions as i64)
         .bind(EMBEDDING_TEMPLATE)
-        .execute(&self.cache_db_writer)
-        .await;
-        Ok(hits)
+        .bind(now - 24 * 60 * 60);
+        let writer = self.cache_db_writer.clone();
+        tokio::spawn(async move {
+            if let Err(error) = update.execute(&writer).await {
+                tracing::warn!("The embeddings in use could not be marked so: {error:#}");
+            }
+        });
     }
 
     async fn garbage_collect_embeddings(&self) -> Result<()> {
@@ -1231,20 +1262,12 @@ impl SearchManager {
                 failed_images: 0,
             });
         }
-        let indexed: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT p.passage_id) FROM search_passage p
+        let (indexed, embedding_failed): (i64, i64) = sqlx::query_as(
+            "SELECT count(DISTINCT CASE e.state WHEN 'ready' THEN p.passage_id END),
+                    count(DISTINCT CASE e.state WHEN 'failed' THEN p.passage_id END)
+             FROM search_passage p
              JOIN search_embedding e ON e.passage_id = p.passage_id AND e.text_hash = p.text_hash
-             WHERE e.model = ? AND e.dimensions = ? AND e.template = ? AND e.state = 'ready';",
-        )
-        .bind(&self.config.embedding_model)
-        .bind(self.config.embedding_dimensions as i64)
-        .bind(EMBEDDING_TEMPLATE)
-        .fetch_one(&mut *snapshot)
-        .await?;
-        let embedding_failed: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT p.passage_id) FROM search_passage p
-             JOIN search_embedding e ON e.passage_id = p.passage_id AND e.text_hash = p.text_hash
-             WHERE e.model = ? AND e.dimensions = ? AND e.template = ? AND e.state = 'failed';",
+             WHERE e.model = ? AND e.dimensions = ? AND e.template = ?;",
         )
         .bind(&self.config.embedding_model)
         .bind(self.config.embedding_dimensions as i64)
@@ -1765,54 +1788,74 @@ fn validate_query_at(
         .map_err(QueryValidationError::Invalid)
 }
 
-#[derive(Debug)]
-struct SemanticCandidate {
-    path: String,
-    blob_id: String,
-    passage_id: String,
-    mime_type: String,
-    title: Option<String>,
-    start_line: Option<usize>,
-    end_line: Option<usize>,
-    snippet: String,
-    content_kind: String,
-    vector: Vec<f32>,
+/// The passages that fit a query best, of those weighed so far: `limit` of the notes' and as many of
+/// the rows'.
+struct Best {
+    limit: usize,
+    notes: Vec<SearchHit>,
+    rows: Vec<SearchHit>,
 }
 
-fn score_semantic_candidates(
-    candidates: Vec<SemanticCandidate>,
-    query: &[f32],
-    limit: usize,
-) -> Vec<SearchHit> {
-    let mut hits = candidates
-        .into_iter()
-        .filter_map(|candidate| {
-            let score = dot(query, &candidate.vector);
-            score.is_finite().then_some(SearchHit {
-                path: candidate.path,
-                blob_id: candidate.blob_id,
-                passage_id: candidate.passage_id,
-                mime_type: candidate.mime_type,
-                title: candidate.title,
-                start_line: candidate.start_line,
-                end_line: candidate.end_line,
-                snippet: candidate.snippet,
-                content_kind: candidate.content_kind,
-                sources: vec![SearchMode::Semantic],
-                score: Some(score),
-            })
-        })
-        .collect::<Vec<_>>();
-    hits.sort_by(|left, right| {
-        right
-            .score
-            .unwrap_or_default()
-            .total_cmp(&left.score.unwrap_or_default())
-            .then_with(|| left.path.cmp(&right.path))
-            .then_with(|| left.passage_id.cmp(&right.passage_id))
-    });
-    hits.truncate(limit);
-    hits
+impl Best {
+    fn new(limit: usize) -> Self {
+        Best { limit, notes: Vec::new(), rows: Vec::new() }
+    }
+
+    fn weigh(&mut self, is_row: bool, score: f32, hit: impl FnOnce(f32) -> SearchHit) {
+        if !score.is_finite() {
+            return;
+        }
+        let held = if is_row { &mut self.rows } else { &mut self.notes };
+        held.push(hit(score));
+        // Put in order once in a while rather than at each, as nearly every one is let go of.
+        if held.len() >= 4 * self.limit.max(1) {
+            Self::keep(held, self.limit);
+        }
+    }
+
+    fn keep(held: &mut Vec<SearchHit>, limit: usize) {
+        held.sort_by(closest_first);
+        held.truncate(limit);
+    }
+
+    fn hits(mut self) -> Vec<SearchHit> {
+        Self::keep(&mut self.notes, self.limit);
+        Self::keep(&mut self.rows, self.limit);
+        let mut hits = self.notes;
+        hits.append(&mut self.rows);
+        hits.sort_by(closest_first);
+        hits
+    }
+}
+
+fn closest_first(left: &SearchHit, right: &SearchHit) -> std::cmp::Ordering {
+    right
+        .score
+        .unwrap_or_default()
+        .total_cmp(&left.score.unwrap_or_default())
+        .then_with(|| left.path.cmp(&right.path))
+        .then_with(|| left.passage_id.cmp(&right.passage_id))
+}
+
+fn semantic_hit(row: &SqliteRow, path: String, passage_id: String, score: f32) -> SearchHit {
+    let line = |name: &str| row.try_get::<i64, _>(name).ok().map(|line| line as usize);
+    SearchHit {
+        path,
+        blob_id: row.get("blob_id"),
+        passage_id,
+        mime_type: row.get("mime_type"),
+        title: row.get("title"),
+        start_line: line("start_line"),
+        end_line: line("end_line"),
+        snippet: row.get("snippet"),
+        content_kind: row.get("content_kind"),
+        row: row
+            .get::<Option<&str>, _>("row_place")
+            .and_then(|place| serde_json::from_str::<Place>(place).ok())
+            .map(RowHit::from),
+        sources: vec![SearchMode::Semantic],
+        score: Some(score),
+    }
 }
 
 fn normalize_vector(mut vector: Vec<f32>, dimensions: usize) -> Result<Vec<f32>> {
@@ -1862,10 +1905,12 @@ fn dot(left: &[f32], right: &[f32]) -> f32 {
         .sum()
 }
 
+/// The passages of the files at `only`, or of every file where it is `None`.
 fn build_inputs(
     repo: &Arc<std::sync::Mutex<Repository>>,
     snapshot: &SearchSnapshot,
     descriptions: &[CachedDescription],
+    only: Option<&HashSet<String>>,
 ) -> Result<Vec<IndexInput>> {
     let repo = repo.lock().unwrap();
     let mut inputs = Vec::new();
@@ -1875,6 +1920,9 @@ fn build_inputs(
         .collect::<HashMap<_, _>>();
     for entry in &snapshot.entries {
         if entry.path == ".mory" || entry.path.starts_with(".mory/") {
+            continue;
+        }
+        if only.is_some_and(|only| !only.contains(&entry.path)) {
             continue;
         }
         if !is_markdown(entry) {
@@ -1910,6 +1958,7 @@ fn build_inputs(
                             text_hash,
                         },
                         content_kind: "image_description".to_owned(),
+                        row: None,
                     });
                 }
             }
@@ -1932,7 +1981,65 @@ fn build_inputs(
                 tags: tags.clone(),
                 passage,
                 content_kind: "source".to_owned(),
+                row: None,
             });
+        }
+    }
+    inputs.extend(row_inputs(&repo, snapshot, only)?);
+    Ok(inputs)
+}
+
+/// The rows of the tables that are searched, each a passage. What names one is its text, wherever
+/// the row is, so a save that adds a row leaves those beside it as they were embedded, though it
+/// writes the file they are in. Rows that read alike are one, the last of them in their file, unless
+/// a key tells them apart.
+fn row_inputs(
+    repo: &Repository,
+    snapshot: &SearchSnapshot,
+    only: Option<&HashSet<String>>,
+) -> Result<Vec<IndexInput>> {
+    let files = snapshot
+        .entries
+        .iter()
+        .filter(|entry| entry.path.ends_with(".csv"))
+        .map(|entry| (entry.path.as_str(), entry))
+        .collect::<HashMap<_, _>>();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut inputs: Vec<IndexInput> = Vec::new();
+    let mut held: HashMap<(String, String), usize> = HashMap::new();
+    for row in searched::rows(repo, snapshot.commit, only)? {
+        let Some(entry) = files.get(row.path.as_str()) else {
+            continue;
+        };
+        let text = row.texts.join("\n");
+        let identity = serde_json::to_string(&("row", &row.place.key, &row.name, &row.texts))?;
+        let input = IndexInput {
+            blob_id: entry.blob_id.clone(),
+            mime_type: entry.mime_type.clone(),
+            title: Some(row.name),
+            tags: String::new(),
+            passage: passage::Passage {
+                passage_id: format!("{:x}", Sha1::digest(identity.as_bytes())),
+                start_byte: 0,
+                end_byte: 0,
+                start_line: 0,
+                end_line: 0,
+                heading: String::new(),
+                text_hash: format!("{:x}", Sha1::digest(text.as_bytes())),
+                text,
+            },
+            content_kind: lexical::ROW.to_owned(),
+            row: Some(row.place),
+            path: row.path,
+        };
+        match held.entry((input.path.clone(), input.passage.passage_id.clone())) {
+            Entry::Occupied(at) => inputs[*at.get()] = input,
+            Entry::Vacant(at) => {
+                at.insert(inputs.len());
+                inputs.push(input);
+            },
         }
     }
     Ok(inputs)
@@ -1975,6 +2082,33 @@ fn changed_paths(
         }
     }
     Ok(paths)
+}
+
+/// The changed files with those whose rows may be found otherwise for it: a note says by its `table:`
+/// block which columns are searched, and whether a file beside it is its table's. One changed in its
+/// text alone says what it did, and has no rows read again, of which there may be thousands.
+fn with_their_rows(
+    repo: &Arc<std::sync::Mutex<Repository>>,
+    base: &str,
+    mut changed: HashSet<String>,
+    snapshot: &SearchSnapshot,
+) -> Result<HashSet<String>> {
+    let notes = changed.iter().filter(|path| path.ends_with(".md")).map(String::as_str);
+    let otherwise = searched::declared_otherwise(
+        &repo.lock().unwrap(),
+        Oid::from_str(base)?,
+        snapshot.commit,
+        notes,
+    )?;
+    let rows = snapshot
+        .entries
+        .iter()
+        .map(|entry| &entry.path)
+        .filter(|path| searched::notes_beside(path).any(|note| otherwise.contains(&note)))
+        .cloned()
+        .collect::<Vec<_>>();
+    changed.extend(rows);
+    Ok(changed)
 }
 
 fn selected_tags(metadata: &str) -> String {
@@ -2104,8 +2238,43 @@ pub struct SearchHit {
     pub end_line: Option<usize>,
     pub snippet: String,
     pub content_kind: String,
+    /// Which row it is, for one of a table: `title` is then the row's, and `path` the CSV file it is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowHit>,
     pub sources: Vec<SearchMode>,
     pub score: Option<f32>,
+}
+
+/// A row a search found, as it is opened in its table.
+#[derive(Debug, Serialize, Clone)]
+pub struct RowHit {
+    /// The note of its table, and that note's title.
+    pub table: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_title: Option<String>,
+    /// Its place among the rows of the table, counted from 0, as a change names one.
+    pub row: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Which of the table's files it is in. `row` counts from the first row there until
+    /// `with_their_tables` adds those of the files before.
+    #[serde(skip)]
+    file: u32,
+}
+
+impl From<Place> for RowHit {
+    fn from(place: Place) -> Self {
+        RowHit {
+            table: place.table,
+            table_title: None,
+            row: place.place,
+            key: place.key,
+            url: place.url,
+            file: place.file,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -2351,6 +2520,7 @@ pub(crate) async fn run_search(
                             end_line: Some(found.line),
                             snippet: found.content,
                             content_kind: "source".to_owned(),
+                            row: None,
                             sources: vec![SearchMode::Grep],
                             score: None,
                         })
@@ -2468,8 +2638,12 @@ pub(crate) async fn run_search(
         });
     }
 
-    let lexical_hits = match state.search.search_text(snapshot.commit, &parsed, 100) {
-        Ok(hits) => hits,
+    let lexical_hits = [Among::Notes, Among::Rows]
+        .into_iter()
+        .map(|among| state.search.search_text(snapshot.commit, &parsed, among, 100))
+        .collect::<Result<Vec<_>>>();
+    let lexical_hits = match lexical_hits {
+        Ok(hits) => hits.concat(),
         Err(error) => {
             tracing::error!("Lexical search failed: {error:?}");
             return Err(SearchFailure::new(
@@ -2480,6 +2654,7 @@ pub(crate) async fn run_search(
         },
     };
     let current = snapshot.current_blobs();
+    // The notes' and then the rows', each the best first, as `fuse_rrf` takes them.
     let text_hits = lexical_hits
         .into_iter()
         .filter(|hit| {
@@ -2497,6 +2672,7 @@ pub(crate) async fn run_search(
             end_line: hit.end_line,
             snippet: hit.snippet,
             content_kind: hit.content_kind,
+            row: hit.row.map(RowHit::from),
             sources: vec![SearchMode::Text],
             score: Some(hit.score),
         })
@@ -2543,7 +2719,7 @@ pub(crate) async fn run_search(
                         "Semantic search is temporarily unavailable; Hybrid executed Text only."
                             .to_owned(),
                 });
-                diversify(text_hits, request.limit)
+                diversify(fuse_rrf(text_hits, Vec::new()), request.limit)
             },
             Err(SemanticSearchError::Generation) => {
                 if request.mode == SearchMode::Semantic {
@@ -2558,7 +2734,7 @@ pub(crate) async fn run_search(
                     message: "The semantic candidate map is updating; Hybrid executed Text only."
                         .to_owned(),
                 });
-                diversify(text_hits, request.limit)
+                diversify(fuse_rrf(text_hits, Vec::new()), request.limit)
             },
             Err(SemanticSearchError::Internal(error)) => {
                 tracing::error!("Semantic scan failed: {error:?}");
@@ -2575,11 +2751,23 @@ pub(crate) async fn run_search(
                         "Semantic search is temporarily unavailable; Hybrid executed Text only."
                             .to_owned(),
                 });
-                diversify(text_hits, request.limit)
+                diversify(fuse_rrf(text_hits, Vec::new()), request.limit)
             },
         }
     } else {
-        diversify(text_hits, request.limit)
+        diversify(fuse_rrf(text_hits, Vec::new()), request.limit)
+    };
+
+    let hits = match with_their_tables(&state.search, &snapshot, hits) {
+        Ok(hits) => hits,
+        Err(error) => {
+            tracing::error!("The rows found could not be told by their tables: {error:?}");
+            return Err(SearchFailure::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "search_unavailable",
+                "Search is temporarily unavailable.",
+            ));
+        },
     };
 
     Ok(SearchResponse {
@@ -2594,12 +2782,73 @@ pub(crate) async fn run_search(
     })
 }
 
+/// The hits, each row among them told by its table: which is titled so, and holds so many rows
+/// before it. A cell has no limit, where a passage of a note does, so of a long one its start is given.
+fn with_their_tables(
+    search: &SearchManager,
+    snapshot: &SearchSnapshot,
+    mut hits: Vec<SearchHit>,
+) -> Result<Vec<SearchHit>> {
+    let later = hits
+        .iter()
+        .filter_map(|hit| hit.row.as_ref())
+        .filter(|row| row.file > 1)
+        .map(|row| (row.table.clone(), row.file))
+        .collect::<HashSet<_>>();
+    let before = searched::rows_before(
+        &search.repo.lock().unwrap(),
+        snapshot.commit,
+        &later,
+        &mut search.row_counts.lock().unwrap(),
+    )?;
+    let titles = snapshot
+        .entries
+        .iter()
+        .filter_map(|entry| Some((entry.path.as_str(), entry.title.as_ref()?)))
+        .collect::<HashMap<_, _>>();
+    for hit in &mut hits {
+        let Some(row) = &mut hit.row else {
+            continue;
+        };
+        hit.title = hit.title.take().map(|name| start_of(name, MAX_ROW_NAME));
+        hit.snippet = start_of(std::mem::take(&mut hit.snippet), MAX_ROW_SNIPPET);
+        row.table_title = titles.get(row.table.as_str()).map(|title| (*title).clone());
+        row.row += before.get(&(row.table.clone(), row.file)).copied().unwrap_or(0);
+    }
+    Ok(hits)
+}
+
+/// The text, or as much of its start as `most` characters come to.
+fn start_of(text: String, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text,
+    }
+}
+
+fn best_first(left: &SearchHit, right: &SearchHit) -> std::cmp::Ordering {
+    right
+        .score
+        .unwrap_or_default()
+        .total_cmp(&left.score.unwrap_or_default())
+        .then_with(|| left.path.cmp(&right.path))
+        .then_with(|| left.start_line.cmp(&right.start_line))
+        .then_with(|| left.passage_id.cmp(&right.passage_id))
+}
+
+/// The hits of the two searches as one, each weighed by its places among them. A note's place is among
+/// the notes and a row's among the rows, so that the two are taken in turns: a text of ten words holds
+/// those asked for more densely than any passage, and rows would stand before the notes that say most
+/// of them, and by meaning take the places that count.
 fn fuse_rrf(text: Vec<SearchHit>, semantic: Vec<SearchHit>) -> Vec<SearchHit> {
     const K: f32 = 60.0;
     let mut fused: HashMap<(String, String), SearchHit> = HashMap::new();
     for (source, hits) in [(SearchMode::Text, text), (SearchMode::Semantic, semantic)] {
-        for (index, mut hit) in hits.into_iter().enumerate() {
-            let contribution = 1.0 / (K + index as f32 + 1.0);
+        let (mut notes, mut rows) = (0, 0);
+        for mut hit in hits {
+            let place = if hit.row.is_some() { &mut rows } else { &mut notes };
+            *place += 1;
+            let contribution = 1.0 / (K + *place as f32);
             let key = (hit.path.clone(), hit.passage_id.clone());
             if let Some(existing) = fused.get_mut(&key) {
                 existing.score = Some(existing.score.unwrap_or_default() + contribution);
@@ -2616,15 +2865,41 @@ fn fuse_rrf(text: Vec<SearchHit>, semantic: Vec<SearchHit>) -> Vec<SearchHit> {
     fused.into_values().collect()
 }
 
+/// The best of the hits: at most three passages of one note, and rows that read alike once, by the
+/// last file they are in. Notes and rows each have half the places where there are as many of them, so
+/// that a table of thousands does not leave the notes out, nor the notes the row looked for.
 fn diversify(mut hits: Vec<SearchHit>, limit: usize) -> Vec<SearchHit> {
-    hits.sort_by(|left, right| {
-        right
-            .score
-            .unwrap_or_default()
-            .total_cmp(&left.score.unwrap_or_default())
-            .then_with(|| left.path.cmp(&right.path))
-            .then_with(|| left.start_line.cmp(&right.start_line))
-    });
+    hits.sort_by(best_first);
+    let mut last_files: HashMap<(String, String), u32> = HashMap::new();
+    for (hit, row) in hits.iter().filter_map(|hit| Some((hit, hit.row.as_ref()?))) {
+        let last = last_files.entry((row.table.clone(), hit.passage_id.clone())).or_default();
+        *last = row.file.max(*last);
+    }
+    let (rows, notes): (Vec<_>, Vec<_>) = hits.into_iter().partition(|hit| hit.row.is_some());
+    let rows = rows
+        .into_iter()
+        .filter(|hit| {
+            hit.row.as_ref().is_some_and(|row| {
+                last_files.get(&(row.table.clone(), hit.passage_id.clone())) == Some(&row.file)
+            })
+        })
+        .collect::<Vec<_>>();
+    let notes = few_of_each(notes);
+    let most_rows = limit - notes.len().min(limit / 2);
+    let most_notes = limit - rows.len().min(limit / 2);
+    let mut result = rows
+        .into_iter()
+        .take(most_rows)
+        .chain(notes.into_iter().take(most_notes))
+        .collect::<Vec<_>>();
+    result.sort_by(best_first);
+    result.truncate(limit);
+    result
+}
+
+/// The passages of the notes, the best first, without those of a note that has three already and
+/// those most of which is in one before.
+fn few_of_each(hits: Vec<SearchHit>) -> Vec<SearchHit> {
     let mut per_file: HashMap<String, usize> = HashMap::new();
     let mut ranges: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
     let mut result = Vec::new();
@@ -2648,9 +2923,6 @@ fn diversify(mut hits: Vec<SearchHit>, limit: usize) -> Vec<SearchHit> {
         *per_file.entry(hit.path.clone()).or_default() += 1;
         ranges.entry(hit.path.clone()).or_default().push(range);
         result.push(hit);
-        if result.len() == limit {
-            break;
-        }
     }
     result
 }
@@ -2877,6 +3149,7 @@ mod tests {
                 end_line: Some(line * 10 + 2),
                 snippet: String::new(),
                 content_kind: "source".to_owned(),
+                row: None,
                 sources: vec![SearchMode::Text],
                 score: Some(10.0 - line as f32),
             })
@@ -2896,6 +3169,7 @@ mod tests {
             end_line: Some(1),
             snippet: "text".to_owned(),
             content_kind: "source".to_owned(),
+            row: None,
             sources: vec![source],
             score: Some(1.0),
         };
@@ -3095,7 +3369,7 @@ mod tests {
     }
 
     /// A search over the images `pool` lists, whose descriptions nothing is asked for.
-    fn image_manager(directory: &std::path::Path, repo: Repository, pool: &SqlitePool) -> SearchManager {
+    pub(super) fn image_manager(directory: &std::path::Path, repo: Repository, pool: &SqlitePool) -> SearchManager {
         SearchManager {
             config: SearchConfig {
                 index_dir: directory.join("index"),
@@ -3108,6 +3382,7 @@ mod tests {
             cache_db: pool.clone(),
             cache_db_writer: pool.clone(),
             lexical: RwLock::new(None),
+            row_counts: Default::default(),
             status: RwLock::new(ManagerStatus {
                 state: "updating".to_owned(),
                 indexed_commit: None,
@@ -3322,6 +3597,7 @@ mod tests {
             cache_db: pool.clone(),
             cache_db_writer: pool,
             lexical: RwLock::new(None),
+            row_counts: Default::default(),
             status: RwLock::new(ManagerStatus {
                 state: "updating".to_owned(),
                 indexed_commit: None,
@@ -3444,7 +3720,7 @@ mod tests {
         };
         let repo = Arc::new(std::sync::Mutex::new(repo));
 
-        let inputs = build_inputs(&repo, &snapshot, &[]).unwrap();
+        let inputs = build_inputs(&repo, &snapshot, &[], None).unwrap();
         let paths = inputs
             .into_iter()
             .map(|input| input.path)
@@ -3923,6 +4199,7 @@ mod tests {
                 cache_db: pool.clone(),
                 cache_db_writer: pool.clone(),
                 lexical: RwLock::new(None),
+                row_counts: Default::default(),
                 status: RwLock::new(ManagerStatus {
                     state: "updating".to_owned(),
                     indexed_commit: None,
@@ -3950,7 +4227,7 @@ mod tests {
             sqlx::query(
                 "INSERT INTO search_passage VALUES (
                     'note.md', 'blob', ?, 'hash', 0, 4, 1, 1, 'text/markdown', NULL, 'text', 'text',
-                    'text'
+                    'text', NULL
                  );",
             )
             .bind(passage_id)

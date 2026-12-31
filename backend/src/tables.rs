@@ -33,6 +33,7 @@ pub mod arrangement;
 mod calculation;
 mod formula;
 mod rows;
+pub mod searched;
 
 use arrangement::{Action, Arrangement};
 use calculation::Calculation;
@@ -238,6 +239,8 @@ pub struct Schema {
     pub columns: Vec<Column>,
     /// The column other tables name a row of this one by.
     pub key: Option<String>,
+    /// The columns the search of the notes finds a row by: none, for a table it passes over.
+    pub search: Vec<String>,
     pub views: Vec<Arrangement>,
     /// What begins a new row, and what does so from one that is there.
     pub actions: Vec<Action>,
@@ -314,12 +317,13 @@ pub fn schema_of(note: &str, metadata: Option<&Value>) -> Option<Schema> {
             None => schema.problems.push("The key names no field of the table.".to_owned()),
         },
     }
+    searched::read(table, &mut schema);
     arrangement::read(note, table, &mut schema);
     Some(schema)
 }
 
 /// What `table` takes.
-const KEYS: [&str; 5] = ["fields", "key", "views", "actions", "row_actions"];
+const KEYS: [&str; 6] = ["fields", "key", "search", "views", "actions", "row_actions"];
 
 /// The formula of a field, whether or not it reads.
 fn formula_in(declared: &Value) -> Option<String> {
@@ -662,8 +666,15 @@ fn unread_schema(path: &str, metadata: Option<&Value>, text: &str) -> Option<Sch
 
 /// Whether the frontmatter of a note says the word, without which it declares no table.
 fn says_table(content: &[u8]) -> bool {
-    let end = content.windows(4).position(|text| text == b"\n---").unwrap_or(content.len());
-    content[..end].windows(5).any(|word| word == b"table")
+    head(content).windows(5).any(|word| word == b"table")
+}
+
+/// The note up to the fence that ends its frontmatter, with what else is on that line, or all of it
+/// where there is none.
+fn head(content: &[u8]) -> &[u8] {
+    let fence = content.windows(4).position(|text| text == b"\n---").map_or(content.len(), |at| at + 1);
+    let end = content[fence..].iter().position(|byte| *byte == b'\n').map_or(content.len(), |at| fence + at);
+    &content[..end]
 }
 
 /// The rows of the version `version` names (`Files::version`), or nothing where it names none.
@@ -818,6 +829,9 @@ pub struct View {
     #[serde(skip)]
     pub files: Vec<(String, usize)>,
     pub key: Option<String>,
+    /// The columns the search finds a row by, the first naming it there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub search: Vec<String>,
     pub columns: Vec<Column>,
     /// The rows in the files' order, each its cells in the order of `columns`.
     pub rows: Vec<Vec<String>>,
@@ -1051,6 +1065,7 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
         version: files.version(table.rows.files().map(|(number, path, _)| (number, path))),
         files: table.rows.files().filter(|(_, path, _)| files.blobs.contains_key(*path)).map(|(_, path, count)| (path.to_owned(), count)).collect(),
         key: table.key().map(str::to_owned),
+        search: table.schema.as_ref().map_or_else(Vec::new, |schema| schema.search.clone()),
         suggestion: table.schema.is_none().then(|| suggestion(table)),
         columns: columns.into_iter().map(|(column, _)| column).collect(),
         rows,

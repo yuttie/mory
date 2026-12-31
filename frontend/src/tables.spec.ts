@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     type ColumnType, type Table, type TableAnswer, type TableArrangement, type TableColumn,
-    assembled, begunBy, begunFrom, datetimeText, declaringNoteOf, faultOf, groupsOf, isTableNote, matching, needsWrittenRow, newTableNote, numberText, placeOf, placesOf, shownText,
+    assembled, begunBy, begunFrom, datetimeText, declaringNoteOf, faultOf, groupsOf, isTableNote, matching, nameInAddress, needsWrittenRow, newTableNote, numberText, placeOf, placeSought, placesOf, shownText,
     sumsOf, tagsHeld, widthsOf,
 } from '@/tables';
 
@@ -256,6 +256,36 @@ describe('needsWrittenRow', () => {
         expect(needsWrittenRow({ ...action, into: 'other.csv' })).toBe(true);
         expect(needsWrittenRow({ ...action, into: 'other.csv', set: action.set.slice(1) })).toBe(false);
         expect(needsWrittenRow({ ...action, set: [{ column: 'a', derived: 0 }] })).toBe(true);
+    });
+});
+
+describe('placeSought', () => {
+    const columns = [column('id', 'text'), column('title', 'text'), column('tags', 'choices')];
+    const rows = [['a', 'Heron', 'birds'], ['b', '', 'birds;water'], ['c', 'Stork', ''], ['d', 'Heron', 'water']];
+
+    it('is where the row of the key is', () => {
+        expect(placeSought({ columns, rows, key: 'id', search: ['title'] }, { key: 'd' })).toBe(3);
+        expect(placeSought({ columns, rows, key: 'id', search: ['title'] }, { key: 'x' })).toBeNull();
+        // The table has none now.
+        expect(placeSought({ columns, rows, key: null, search: ['title'] }, { key: 'd' })).toBeNull();
+    });
+
+    it('is where a row of the name is, the nearest to where it was', () => {
+        const table = { columns, rows, key: null, search: ['title', 'tags'] };
+        expect(placeSought(table, { row: 0, name: 'Heron' })).toBe(0);
+        expect(placeSought(table, { row: 4, name: 'Heron' })).toBe(3);
+        expect(placeSought(table, { row: 0, name: 'Stork' })).toBe(2);
+        // By the next column, where the first is empty, as the search names it.
+        expect(placeSought(table, { row: 1, name: 'birds, water' })).toBe(1);
+        expect(placeSought(table, { row: 1, name: 'birds' })).toBeNull();
+        expect(placeSought({ columns, rows, key: null }, { row: 0, name: 'Heron' })).toBeNull();
+    });
+
+    it('is where the row of a name too long for an address is', () => {
+        const name = '🐦鷺'.repeat(500);
+        const table = { columns, rows: [['a', 'Heron', ''], ['b', name, '']], key: null, search: ['title'] };
+        expect(nameInAddress(name)).toBe('🐦鷺'.repeat(50));
+        expect(placeSought(table, { row: 1, name: nameInAddress(name) })).toBe(1);
     });
 });
 

@@ -9,7 +9,10 @@ use lindera::segmenter::Segmenter;
 use lindera_analysis::token_filter::japanese_base_form::JapaneseBaseFormTokenFilter;
 use lindera_tantivy::tokenizer::LinderaTokenizer;
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, BoostQuery, Occur as TOccur, PhraseQuery, Query, TermQuery};
+use tantivy::query::{
+    BooleanQuery, BoostQuery, ConstScoreQuery, Occur as TOccur, PhraseQuery, Query, TermQuery,
+    TermSetQuery,
+};
 use tantivy::schema::{
     Field as TField, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value, STORED,
 };
@@ -22,9 +25,10 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::passage::Passage;
 use super::query::{Clause, Field, Occur, ParsedQuery};
+use crate::tables::searched::Place;
 
 pub const FINGERPRINT: &str =
-    "mory-search-v4:passage-500-800-80-v3:path-nfkc-fold:ja-ipadic-base:en-nfkc-fold-stem";
+    "mory-search-v5:passage-500-800-80-v3:row-v1:path-nfkc-fold:ja-ipadic-base:en-nfkc-fold-stem";
 const GENERAL_ANALYZER: &str = "mory_general";
 const JAPANESE_ANALYZER: &str = "mory_japanese";
 const PATH_ANALYZER: &str = "mory_path";
@@ -40,6 +44,20 @@ pub struct IndexInput {
     pub tags: String,
     pub passage: Passage,
     pub content_kind: String,
+    /// Where the row is that the passage is of, for one of a table.
+    pub row: Option<Place>,
+}
+
+/// What a passage is of, as `content_kind` says it of a row.
+pub const ROW: &str = "row";
+
+/// Which passages a search looks among. The rows of a table may be many times the notes, and as many
+/// of them would fit a query, so the best of each are asked for apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Among {
+    Notes,
+    Rows,
+    All,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +71,7 @@ pub struct LexicalHit {
     pub end_line: Option<usize>,
     pub snippet: String,
     pub content_kind: String,
+    pub row: Option<Place>,
     pub score: f32,
 }
 
@@ -80,6 +99,7 @@ struct Fields {
     content_kind: TField,
     start_line: TField,
     end_line: TField,
+    row: TField,
 }
 
 pub struct LexicalIndex {
@@ -185,16 +205,13 @@ impl LexicalIndex {
         Ok(())
     }
 
-    pub fn search(&self, parsed: &ParsedQuery, limit: usize) -> Result<Vec<LexicalHit>> {
-        let query = build_query(&self.index, self.fields, parsed)?;
+    pub fn search(&self, parsed: &ParsedQuery, among: Among, limit: usize) -> Result<Vec<LexicalHit>> {
+        let query = build_query(&self.index, self.fields, parsed, among)?;
         let searcher = self.reader.searcher();
         let docs = searcher.search(&query, &TopDocs::with_limit(limit).order_by_score())?;
         let mut hits = Vec::with_capacity(docs.len());
         for (score, address) in docs {
             let found: TantivyDocument = searcher.doc(address)?;
-            if string(&found, self.fields.kind).as_deref() != Some("passage") {
-                continue;
-            }
             let title = string(&found, self.fields.title_display).filter(|value| !value.is_empty());
             hits.push(LexicalHit {
                 path: string(&found, self.fields.path).unwrap_or_default(),
@@ -207,6 +224,7 @@ impl LexicalIndex {
                 snippet: string(&found, self.fields.snippet).unwrap_or_default(),
                 content_kind: string(&found, self.fields.content_kind)
                     .unwrap_or_else(|| "source".to_owned()),
+                row: string(&found, self.fields.row).and_then(|row| serde_json::from_str(&row).ok()),
                 score,
             });
         }
@@ -214,10 +232,12 @@ impl LexicalIndex {
     }
 
     pub fn validate_query(&self, parsed: &ParsedQuery) -> Result<()> {
-        build_query(&self.index, self.fields, parsed).map(|_| ())
+        build_query(&self.index, self.fields, parsed, Among::All).map(|_| ())
     }
 
-    pub fn matching_passages(&self, parsed: &ParsedQuery) -> Result<HashSet<PassageKey>> {
+    /// The passages that what a query requires or excludes lets through, or `None` where it does
+    /// neither, and so lets through every one.
+    pub fn matching_passages(&self, parsed: &ParsedQuery) -> Result<Option<HashSet<PassageKey>>> {
         let hard_filters = ParsedQuery {
             clauses: parsed
                 .clauses
@@ -226,11 +246,14 @@ impl LexicalIndex {
                 .cloned()
                 .collect(),
         };
-        let query = build_query(&self.index, self.fields, &hard_filters)?;
+        if hard_filters.clauses.is_empty() {
+            return Ok(None);
+        }
+        let query = build_query(&self.index, self.fields, &hard_filters, Among::All)?;
         let searcher = self.reader.searcher();
         let count = searcher.num_docs() as usize;
         if count == 0 {
-            return Ok(HashSet::new());
+            return Ok(Some(HashSet::new()));
         }
         let docs = searcher.search(&query, &TopDocs::with_limit(count).order_by_score())?;
         let mut passages = HashSet::with_capacity(docs.len());
@@ -243,7 +266,7 @@ impl LexicalIndex {
                 passages.insert((path, passage_id));
             }
         }
-        Ok(passages)
+        Ok(Some(passages))
     }
 }
 
@@ -256,7 +279,7 @@ fn add_input(
     let normalized_heading = normalize(&input.passage.heading);
     let normalized_body = normalize(&format!("{}\n{}", input.tags, input.passage.text));
     let mut document = doc!(
-        fields.kind => "passage",
+        fields.kind => if input.row.is_some() { ROW } else { "passage" },
         fields.path => input.path.as_str(),
         fields.path_search => normalize_path(&input.path),
         fields.blob_id => input.blob_id.as_str(),
@@ -275,6 +298,9 @@ fn add_input(
     if input.content_kind == "source" {
         document.add_u64(fields.start_line, input.passage.start_line as u64);
         document.add_u64(fields.end_line, input.passage.end_line as u64);
+    }
+    if let Some(row) = &input.row {
+        document.add_text(fields.row, serde_json::to_string(row)?);
     }
     writer.add_document(document)?;
     Ok(())
@@ -333,6 +359,7 @@ fn build_schema() -> (Schema, Fields) {
     let content_kind = builder.add_text_field("content_kind", STORED);
     let start_line = builder.add_u64_field("start_line", STORED);
     let end_line = builder.add_u64_field("end_line", STORED);
+    let row = builder.add_text_field("row", STORED);
     let fields = Fields {
         kind,
         generation,
@@ -354,6 +381,7 @@ fn build_schema() -> (Schema, Fields) {
         content_kind,
         start_line,
         end_line,
+        row,
     };
     (builder.build(), fields)
 }
@@ -385,6 +413,7 @@ fn fields_from_schema(schema: &Schema) -> Result<Fields> {
         content_kind: get("content_kind")?,
         start_line: get("start_line")?,
         end_line: get("end_line")?,
+        row: get("row")?,
     })
 }
 
@@ -535,14 +564,24 @@ fn clause_query(index: &Index, fields: Fields, clause: &Clause) -> Result<Option
     })
 }
 
-fn build_query(index: &Index, fields: Fields, parsed: &ParsedQuery) -> Result<Box<dyn Query>> {
-    let mut clauses = vec![(
-        TOccur::Must,
-        Box::new(TermQuery::new(
-            Term::from_field_text(fields.kind, "passage"),
-            IndexRecordOption::Basic,
-        )) as Box<dyn Query>,
-    )];
+fn build_query(
+    index: &Index,
+    fields: Fields,
+    parsed: &ParsedQuery,
+    among: Among,
+) -> Result<Box<dyn Query>> {
+    let kinds: &[&str] = match among {
+        Among::Notes => &["passage"],
+        Among::Rows => &[ROW],
+        Among::All => &["passage", ROW],
+    };
+    let of_kinds = kinds
+        .iter()
+        .map(|kind| Term::from_field_text(fields.kind, kind))
+        .collect::<Vec<_>>();
+    // Of no weight: how rare rows are among the passages says nothing of how well one fits.
+    let of_kinds = ConstScoreQuery::new(Box::new(TermSetQuery::new(of_kinds)), 0.0);
+    let mut clauses = vec![(TOccur::Must, Box::new(of_kinds) as Box<dyn Query>)];
     let has_required = parsed
         .clauses
         .iter()
@@ -760,6 +799,7 @@ mod tests {
                 text_hash: id.to_owned(),
             },
             content_kind: "source".to_owned(),
+            row: None,
         }
     }
 
@@ -789,33 +829,33 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            index.search(&parse("run rust").unwrap(), 10).unwrap()[0].path,
+            index.search(&parse("run rust").unwrap(), Among::All, 10).unwrap()[0].path,
             "research/rust.md"
         );
         assert_eq!(
-            index.search(&parse("検索する").unwrap(), 10).unwrap()[0].path,
+            index.search(&parse("検索する").unwrap(), Among::All, 10).unwrap()[0].path,
             "research/rust.md"
         );
         assert_eq!(
             index
-                .search(&parse("path:research -obsolete").unwrap(), 10)
+                .search(&parse("path:research -obsolete").unwrap(), Among::All, 10)
                 .unwrap()[0]
                 .path,
             "research/rust.md"
         );
         assert!(index
-            .search(&parse("title:breadcrumb").unwrap(), 10)
+            .search(&parse("title:breadcrumb").unwrap(), Among::All, 10)
             .unwrap()
             .is_empty());
         assert_eq!(
             index
-                .search(&parse("breadcrumb").unwrap(), 10)
+                .search(&parse("breadcrumb").unwrap(), Among::All, 10)
                 .unwrap()
                 .len(),
             2
         );
         assert!(index
-            .search(&parse("body:search").unwrap(), 10)
+            .search(&parse("body:search").unwrap(), Among::All, 10)
             .unwrap()
             .is_empty());
         let allowed = index
@@ -825,7 +865,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             allowed,
-            HashSet::from([("research/rust.md".to_owned(), "one".to_owned())])
+            Some(HashSet::from([("research/rust.md".to_owned(), "one".to_owned())]))
         );
     }
 
@@ -846,6 +886,7 @@ mod tests {
 
         let allowed = index
             .matching_passages(&parse("path:research meaning").unwrap())
+            .unwrap()
             .unwrap();
 
         assert_eq!(
@@ -869,7 +910,7 @@ mod tests {
         for query in ["path:...", "path:---", "normal +path:..."] {
             let parsed = parse(query).unwrap();
             assert!(index.validate_query(&parsed).is_err(), "accepted {query:?}");
-            assert!(index.search(&parsed, 10).is_err(), "searched {query:?}");
+            assert!(index.search(&parsed, Among::All, 10).is_err(), "searched {query:?}");
         }
     }
 
@@ -1049,17 +1090,17 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            old.search(&parse("original").unwrap(), 10).unwrap().len(),
+            old.search(&parse("original").unwrap(), Among::All, 10).unwrap().len(),
             1
         );
         let current = LexicalIndex::open(&index_path).unwrap();
         assert_eq!(current.generation, "commit-two");
         assert_eq!(
-            current.search(&parse("replacement").unwrap(), 10).unwrap()[0].blob_id,
+            current.search(&parse("replacement").unwrap(), Among::All, 10).unwrap()[0].blob_id,
             "three"
         );
         assert!(current
-            .search(&parse("obsolete").unwrap(), 10)
+            .search(&parse("obsolete").unwrap(), Among::All, 10)
             .unwrap()
             .is_empty());
     }

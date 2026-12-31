@@ -505,9 +505,23 @@ export interface SearchHit {
   start_line?: number;
   end_line?: number;
   snippet: string;
-  content_kind: 'source' | 'image_description';
+  content_kind: 'source' | 'image_description' | 'row';
+  /// Which row it is, for one of a table: `title` is then the row's, and `path` the CSV file it is in.
+  row?: SearchedRow;
   sources: SearchSource[];
   score: number | null;
+}
+
+export interface SearchedRow {
+  /// The note of its table, and that note's title.
+  table: string;
+  table_title?: string;
+  /// Its place among the rows of the table, counted from 0.
+  row: number;
+  /// What it is named by, in a table with a key.
+  key?: string;
+  /// The address it holds.
+  url?: string;
 }
 
 export interface SearchResponse {

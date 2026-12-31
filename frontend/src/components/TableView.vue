@@ -36,6 +36,17 @@
                 hide-details
                 class="search"
             />
+            <v-chip
+                v-for="{ column, value } of narrowed"
+                v-bind:key="`${column} ${value}`"
+                size="small"
+                closable
+                class="narrowed"
+                v-bind:close-label="`List the rows without ${value} too`"
+                v-on:click:close="widenFrom(column, value)"
+            >
+                <span class="text-truncate">{{ column }}: {{ value }}</span>
+            </v-chip>
             <span
                 v-if="held.table !== null"
                 class="text-caption text-medium-emphasis"
@@ -344,11 +355,16 @@
                                     {{ held.table.rows[place][at] }}
                                 </TableImage>
                                 <template v-else-if="column.type === 'choice' || column.type === 'choices'">
-                                    <span
+                                    <button
                                         v-for="choice of column.type === 'choice' ? [held.table.rows[place][at]] : choicesOf(held.table.rows[place][at])"
                                         v-bind:key="choice"
+                                        type="button"
                                         class="choice"
-                                    >{{ choice }}</span>
+                                        v-bind:title="`Only the rows with ${choice}`"
+                                        v-on:click.stop="narrowTo(column.name, choice)"
+                                    >
+                                        {{ choice }}
+                                    </button>
                                 </template>
                                 <template v-else>
                                     {{ cellText(column, held.table.rows[place][at]) }}
@@ -367,7 +383,7 @@
                 v-if="places.length === 0 && held.adding.length === 0"
                 class="text-medium-emphasis pa-4"
             >
-                {{ held.table.rows.length === 0 ? 'No rows yet.' : (query ?? '') === '' ? 'No row is of this view.' : 'No row holds that.' }}
+                {{ held.table.rows.length === 0 ? 'No rows yet.' : (query ?? '') === '' && narrowed.length === 0 ? 'No row is of this view.' : 'No row holds that.' }}
             </p>
         </div>
         <!-- One for all the rows, beside the button pressed. -->
@@ -431,12 +447,19 @@ import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
 import {
     type BegunRow, type Ordering, type Table, type TableAction, type TableColumn, type TableGroup,
-    begunBy, choicesOf, csvPathOf, datetimeText, groupsOf, isNumeric, matching, placesOf, shownText, sumsOf, widthsOf,
+    type SoughtRow,
+    begunBy, choicesOf, csvPathOf, datetimeText, groupsOf, isNumeric, matching, placeSought, placesOf, shownText, sumsOf, widthsOf,
 } from '@/tables';
 
 const props = defineProps<{
     /// The table's note or its CSV file.
     path: string;
+    /// The row to open, once the table is read.
+    sought?: SoughtRow;
+}>();
+const emit = defineEmits<{
+    /// The row sought is open, or the reader told that it is gone.
+    answered: [];
 }>();
 
 const router = useRouter();
@@ -460,6 +483,9 @@ const holder = computed(() => held.value.table?.note ?? csv.value);
 // The file that does not read, of those the table is in: moried begins by naming it.
 const unread = computed(() => files.entries.find((entry) => entry.path.endsWith('.csv') && held.value.error?.startsWith(`${entry.path} `))?.path ?? csv.value);
 const query = ref<string | null>('');
+// The choices the rows are narrowed to, each pressed in a row: exactly those, where a word typed finds
+// every one it is part of.
+const narrowed = ref<{ column: string; value: string }[]>([]);
 const ordering = ref<Ordering | null>(null);
 const scroller = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
@@ -524,9 +550,10 @@ const shownOrdering = computed<Ordering | null>(() => {
     const column = held.value.table?.columns.findIndex((one) => one.name === sort?.by) ?? -1;
     return ordering.value ?? (sort === undefined || column < 0 ? null : { column, descending: sort.descending });
 });
-const among = computed(() => (held.value.table === null || view.value === null || view.value.where.length === 0
-    ? undefined
-    : matching(held.value.table, view.value.where, today.value)));
+const among = computed(() => {
+    const filters = [...view.value?.where ?? [], ...narrowed.value.map(({ column, value }) => ({ column, any: [value] }))];
+    return held.value.table === null || filters.length === 0 ? undefined : matching(held.value.table, filters, today.value);
+});
 const places = computed(() => (held.value.table === null ? [] : placesOf(held.value.table, query.value ?? '', shownOrdering.value, among.value)));
 
 interface SummedGroup extends TableGroup {
@@ -595,16 +622,73 @@ watch(scroller, (element, _before, onCleanup) => {
     }
 });
 
-watch(csv, (path) => {
-    query.value = '';
-    ordering.value = null;
-    chosen.value = null;
-    folded.value = new Set();
-    dialogIsOpen.value = false;
-    menuIsOpen.value = false;
-    scroller.value?.scrollTo({ top: 0 });
-    void tables.load(path);
+// The row a link asked for, or the table where its view does not list the row, until its dialog is closed.
+let linked: HTMLElement | null = null;
+watch([csv, () => JSON.stringify(props.sought)] as const, async ([path], [before], onCleanup) => {
+    const { sought } = props;
+    let isAskedFor = sought !== undefined;
+    onCleanup(() => {
+        isAskedFor = false;
+    });
+    if (path === before && sought === undefined) {
+        return;
+    }
+    if (path !== before) {
+        query.value = '';
+        narrowed.value = [];
+        ordering.value = null;
+        chosen.value = null;
+        folded.value = new Set();
+        dialogIsOpen.value = false;
+        menuIsOpen.value = false;
+        scroller.value?.scrollTo({ top: 0 });
+    }
+    // What the browser kept of the table may be from before the row was added or changed, and its dialog
+    // would hold another row, or the row as it was.
+    await tables.load(path);
+    if (sought === undefined || !isAskedFor) {
+        return;
+    }
+    const { table, error } = held.value;
+    const place = table === null ? null : placeSought(table, sought);
+    if (place !== null) {
+        await openLinked(place);
+    }
+    else if (error === null) {
+        appStore.tellLate(`The table no longer holds the row ${'key' in sought ? sought.key : sought.name}`);
+    }
+    else {
+        // Unread, as offline, the table may hold it all the same.
+        return;
+    }
+    emit('answered');
 }, { immediate: true });
+
+async function openLinked(place: number): Promise<void> {
+    // The rows are drawn only once they are read.
+    await nextTick();
+    if (dialogIsOpen.value) {
+        return;
+    }
+    linked = scroller.value;
+    const at = items.value.findIndex((item) => item.place === place);
+    if (at >= 0) {
+        scroller.value?.scrollTo({ top: at * ROW_HEIGHT - height.value / 2 });
+        onScroll();
+        await nextTick();
+        linked = scroller.value?.querySelector(`[aria-rowindex="${held.value.adding.length + at + headerRows.value + 1}"]`) ?? null;
+    }
+    // Which the dialog gives the focus back to.
+    linked?.focus({ preventScroll: true });
+    edit(place);
+}
+watch(dialogIsOpen, (isOpen) => {
+    if (!isOpen) {
+        // By now the text above the table is drawn too.
+        linked?.scrollIntoView({ block: 'nearest' });
+        linked = null;
+    }
+});
 
 // A focused row scrolled far from is drawn no longer, and would take the focus with it: the keys that
 // scroll went to the page then, and in Firefox did nothing.
@@ -619,7 +703,7 @@ watch([first, last], () => {
 });
 
 // What was narrowed or put in another order is looked at from its start.
-watch([query, ordering, viewName], () => {
+watch([query, narrowed, ordering, viewName], () => {
     scroller.value?.scrollTo({ top: 0 });
 });
 watch(viewName, () => {
@@ -697,6 +781,18 @@ function cellText(column: TableColumn, value: string): string {
         return datetimeText(value, zones.zone);
     }
     return shownText(column, value);
+}
+
+function narrowTo(column: string, value: string): void {
+    if (!narrowed.value.some((one) => one.column === column && one.value === value)) {
+        narrowed.value = [...narrowed.value, { column, value }];
+    }
+}
+
+function widenFrom(column: string, value: string): void {
+    narrowed.value = narrowed.value.filter((one) => one.column !== column || one.value !== value);
+    // The button pressed is gone, and the focus would be on nothing.
+    scroller.value?.focus({ preventScroll: true });
 }
 
 function noteAt(path: string): RouteLocationRaw | null {
@@ -798,6 +894,15 @@ defineExpose({ reload });
     .search {
         flex: 0 1 20em;
         min-width: 10em;
+    }
+
+    // Of a long choice too, the button that lets go of it is in sight.
+    .narrowed {
+        max-width: 100%;
+
+        :deep(.v-chip__content) {
+            min-width: 0;
+        }
     }
 }
 
@@ -937,9 +1042,17 @@ td.actions {
     display: inline-block;
     margin-inline-end: 4px;
     padding: 0 6px;
+    border: none;
     border-radius: 8px;
     background: rgba(var(--v-theme-on-surface), 0.08);
+    color: inherit;
+    font: inherit;
     line-height: 1.5;
+    cursor: pointer;
+
+    &:hover {
+        background: rgba(var(--v-theme-on-surface), 0.16);
+    }
 }
 
 // Within the row, whose height says where the rows not drawn would be.

@@ -808,6 +808,47 @@ test('groups the passages of each note under its one link, in the order the note
     expect(page.url()).toBe(address);
 });
 
+test('lists each row of a table by itself, under what names it, with the address it holds', async ({ context, page }) => {
+    const row = (name: string, place: number, more: object) => ({
+        ...hit('links.csv', name, 1, `about ${name}`),
+        passage_id: `row-${place}`,
+        start_line: undefined,
+        end_line: undefined,
+        content_kind: 'row',
+        row: { table: 'links.md', table_title: 'Links', row: place, ...more },
+    });
+    await mockBackend(context, {
+        onSearch: async (route) => {
+            const request = route.request().postDataJSON();
+            await route.fulfill({
+                json: {
+                    ...emptySearchResponse(request),
+                    hits: [
+                        row('Herons', 4, { key: 'https://example.com/a?b=c&d', url: 'https://example.com/a?b=c&d' }),
+                        hit('a.md', 'Note A', 12, 'line of A'),
+                        row('50% & more', 2, { url: 'javascript:void 0' }),
+                    ],
+                },
+            });
+        },
+    });
+    await page.goto('/search?q=herons&mode=text');
+
+    const results = page.locator('#search').getByRole('listitem');
+    await expect(results).toHaveCount(3);
+    await expect(results.nth(0)).toContainText('Row of Links');
+    await expect(results.nth(0)).toContainText('about Herons');
+    const queryOf = async (at: number, name: string) => {
+        const { pathname, searchParams } = new URL(await results.nth(at).getByRole('link', { name }).getAttribute('href') ?? '', page.url());
+        return { pathname, query: Object.fromEntries(searchParams) };
+    };
+    expect(await queryOf(0, 'Herons')).toEqual({ pathname: '/note/links.md', query: { key: 'https://example.com/a?b=c&d' } });
+    await expect(results.nth(0).getByRole('link', { name: 'https://example.com/a?b=c&d' })).toHaveAttribute('href', 'https://example.com/a?b=c&d');
+    // Without a key, by the number a reader counts and by the name. An address no page has is no link.
+    await expect(results.nth(2).getByRole('link')).toHaveCount(1);
+    expect(await queryOf(2, '50% & more')).toEqual({ pathname: '/note/links.md', query: { row: '3', name: '50% & more' } });
+});
+
 // Enough notes, a passage each, to scroll the page several times over.
 async function mockManyNotes(context: BrowserContext): Promise<void> {
     await mockBackend(context, {

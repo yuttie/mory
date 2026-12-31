@@ -10,7 +10,7 @@ import { MORIED_SCALARS } from '@/frontmatter';
 import { type FrontmatterExample, eventExamples, eventNames, eventPathOf, occurrencesOf, ruleExamples, tableExamplesAt } from '@/frontmatter-examples';
 import type { FrontmatterNote } from '@/frontmatter-note';
 import { type FrontmatterPlace, frontmatterSpan, placeAt } from '@/frontmatter-place';
-import { isComputed, isSummable } from '@/metadata-problems';
+import { isComputed, isSummable, unsearchable } from '@/metadata-problems';
 import { type MetadataKey, type MetadataShape, isKeyed, isMapping, keysOf, shapesAt, valueAt } from '@/metadata-shape';
 import { type Present, daysAfter, nextHour } from '@/present';
 import { parseWallClock } from '@/recurrence';
@@ -241,7 +241,7 @@ function valuesOf({ schema, kinds, description }: MetadataShape, place: Frontmat
 
 // The columns that may be named where the cursor is: not of a row action into another table, whose
 // columns are not known here, nor one worked out where a value is to be written or a row to be named,
-// nor one of no numbers where they are to be added up.
+// nor one of no numbers where they are to be added up, nor one no row is found by where it is to be.
 function columnsAt({ path, metadata }: FrontmatterPlace): string[] {
     const fields = valueAt(['table', 'fields'], metadata);
     const isAction = path[1] === 'actions' || path[1] === 'row_actions';
@@ -250,7 +250,9 @@ function columnsAt({ path, metadata }: FrontmatterPlace): string[] {
     }
     const isRecorded = isAction || path[1] === 'key';
     const isSummed = path[1] === 'views' && path[3] === 'sum';
-    return Object.keys(fields).filter((name) => !(isRecorded && isComputed(fields[name])) && !(isSummed && !isSummable(fields[name])));
+    const isSearched = path[1] === 'search';
+    return Object.keys(fields).filter((name) => !(isRecorded && isComputed(fields[name]))
+        && !(isSummed && !isSummable(fields[name])) && !(isSearched && unsearchable(fields[name]) !== null));
 }
 
 // The name of a column as a formula reads one: `tokens` in `backend/src/tables/formula.rs`.
