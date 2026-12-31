@@ -173,9 +173,8 @@
                                 </v-btn>
                             </template>
                         </v-text-field>
-                        <TableImage
+                        <EnlargeableImage
                             v-if="column.type === 'image' && isImageName(values[column.name].trim())"
-                            class="image"
                             v-bind:path="values[column.name].trim()"
                             v-bind:note="made?.note ?? csv"
                         />
@@ -293,7 +292,7 @@ import { computed, nextTick, reactive, ref, useId, watch } from 'vue';
 
 import { mdiPlus } from '@mdi/js';
 
-import TableImage from '@/components/TableImage.vue';
+import EnlargeableImage from '@/components/EnlargeableImage.vue';
 import { statusOf } from '@/api';
 import { useAppStore } from '@/stores/app';
 import { useTablesStore } from '@/stores/tables';
@@ -883,13 +882,6 @@ function messageOf(error: unknown): string {
 <style scoped>
 .field {
     margin-bottom: 12px;
-}
-
-.image {
-    display: block;
-    max-width: 100%;
-    max-height: 240px;
-    margin-top: 8px;
 }
 
 .row-actions {

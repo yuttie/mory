@@ -1260,6 +1260,42 @@ test('draws the icons of a table before its photographs are converted', async ({
     await expect(page.getByRole('img', { name: 'photo-0' })).toHaveJSProperty('naturalWidth', 30);
 });
 
+test('shows the image of a row as wide as the window, over a form that keeps what was typed', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    await mockBackend(context, {
+        'pages.md': '---\ntable:\n    fields:\n        name: text\n        shot: image\n---\n\n# Pages\n',
+        'pages.csv': 'name,shot\ntides,tides.png\nseals,seals.png\n',
+        'tides.png': 'a whole page',
+        'seals.png': 'an icon',
+    });
+    await context.route(`${API_URL}files/**`, (route) => {
+        const size = route.request().url().includes('/tides') ? 'width="1000" height="4000"' : 'width="32" height="32"';
+        return route.fulfill({ body: `<svg xmlns="http://www.w3.org/2000/svg" ${size}/>`, contentType: 'image/svg+xml' });
+    });
+    await page.goto('/note/pages.md');
+    await rows(page).filter({ hasText: 'tides' }).click();
+    const form = dialog(page, 'Change a row of Pages');
+    await form.getByLabel('name').fill('high tides');
+    const opener = form.getByRole('button', { name: 'tides' });
+    await expect.poll(async () => (await opener.getByRole('img').boundingBox())?.height).toBe(240);
+    await opener.click();
+    const whole = page.locator('.whole');
+    await expect.poll(async () => (await whole.getByRole('img').boundingBox())?.width).toBe(1000);
+    // Longer than the window, it is read on with the keys.
+    await expect(whole).toBeFocused();
+    await page.keyboard.press('PageDown');
+    await expect.poll(() => whole.evaluate((element) => element.scrollTop)).toBeGreaterThan(300);
+    await page.keyboard.press('Escape');
+    await expect(whole).toBeHidden();
+    await expect(form.getByLabel('name')).toHaveValue('high tides');
+    await expect(opener).toBeFocused();
+
+    // An icon is drawn whole in the form already.
+    await form.getByLabel('shot').fill('seals.png');
+    await expect(form.getByRole('img', { name: 'seals' })).toHaveJSProperty('naturalWidth', 32);
+    await expect(form.getByRole('button', { name: 'seals' })).toBeDisabled();
+});
+
 test('draws an image that was not there, once the table is read again and it is', async ({ browserName, context, page }) => {
     test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
     await mockBackend(context, {
