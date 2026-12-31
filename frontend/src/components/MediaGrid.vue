@@ -56,7 +56,7 @@
                                  turn. -->
                             <img
                                 v-if="isImage(item.raw) && !failed.has(item.raw.path)"
-                                v-in-turn="apiFilesUrl + encodePath(item.raw.path)"
+                                v-in-turn="{ src: apiFilesUrl + encodePath(item.raw.path), isConverted: isConverted(item.raw.mimeType, item.raw.size) }"
                                 alt=""
                                 decoding="async"
                                 v-on:error="failed.add(item.raw.path)"
@@ -113,7 +113,7 @@ import type { Dayjs } from 'dayjs';
 
 import { apiFilesUrl } from '@/api-url';
 import { encodePath } from '@/encode-path';
-import { vInTurn } from '@/image-turns';
+import { isConverted, vInTurn } from '@/image-turns';
 
 export interface MediaItem {
     path: string;

@@ -5,7 +5,7 @@
         v-if="isListed && src !== null && src !== undrawn"
         v-bind="$attrs"
         v-bind:key="src"
-        v-in-turn="src"
+        v-in-turn="{ src, isConverted: entry === undefined || isConverted(entry.mime_type, entry.size) }"
         v-bind:alt="alt"
         decoding="async"
         v-on:error="undrawn = ($event.target as HTMLImageElement).getAttribute('src')"
@@ -18,7 +18,7 @@ import { computed, ref, watch } from 'vue';
 
 import { apiFilesUrl } from '@/api-url';
 import { encodePath } from '@/encode-path';
-import { vInTurn } from '@/image-turns';
+import { isConverted, vInTurn } from '@/image-turns';
 import { namedFile } from '@/note-links';
 import { useAppStore } from '@/stores/app';
 import { useFilesStore } from '@/stores/files';
@@ -40,16 +40,17 @@ const files = useFilesStore();
 
 // Drawn before the listing says the versions, each image would be fetched again as it does.
 const isListed = computed(() => files.entries.length > 0 || files.error !== null);
+const file = computed(() => namedFile(props.path, props.note));
+const entry = computed(() => (file.value === null ? undefined : files.listed(file.value)));
 // With the file's version, which moried does not read: the browser goes on showing what it holds of an
 // address, so an image replaced by another of its name would stay the old one until the page is loaded
 // again.
 const src = computed(() => {
-    const file = namedFile(props.path, props.note);
-    if (file === null) {
+    if (file.value === null) {
         return null;
     }
-    const version = files.versionOf(file);
-    return apiFilesUrl + encodePath(file) + (version === undefined ? '' : `?version=${encodeURIComponent(version)}`);
+    const version = entry.value?.version;
+    return apiFilesUrl + encodePath(file.value) + (version === undefined ? '' : `?version=${encodeURIComponent(version)}`);
 });
 const alt = computed(() => props.path.replace(/^.*\//, '').replace(/\.[^.]*$/, ''));
 // The address that failed, so that another one is tried whatever became of this. It is the image's own,

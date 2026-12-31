@@ -56,7 +56,7 @@ export const useFilesStore = defineStore('files', () => {
     const entriesRef: ShallowRef<ListEntry2[]> = shallowRef([]);
 
     // By path, worked out once a listing for all that ask, as a table draws many images at a time.
-    const versions = computed(() => new Map(entriesRef.value.map((entry) => [entry.path, entry.version])));
+    const byPath = computed(() => new Map(entriesRef.value.map((entry) => [entry.path, entry])));
 
     // The primary structure. A delta names paths, so applying one has to be a keyed update;
     // rebuilding `entriesRef` from this once per sync keeps the shared-array contract every
@@ -521,8 +521,8 @@ export const useFilesStore = defineStore('files', () => {
         schema: computed(() => listedSchemaRef.value),
         isLoading: computed(() => isLoadingRef.value),
         error: computed(() => errorRef.value),
-        /// The version the listing gives a file, `undefined` for one it does not hold.
-        versionOf: (path: string): string | undefined => versions.value.get(path),
+        /// What the listing says of a file, `undefined` for one it does not hold.
+        listed: (path: string): ListEntry2 | undefined => byPath.value.get(path),
 
         // Actions
         list,

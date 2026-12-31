@@ -1236,6 +1236,32 @@ test('draws an image replaced by another of its name, without the page being loa
     await expect(fern).toHaveJSProperty('naturalWidth', 200);
 });
 
+test('draws the icons of a table before its photographs are converted', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    const places = Array.from({ length: 8 }, (_, place) => place);
+    await mockBackend(context, {
+        'garden/plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n        icon: image\n---\n\n# Plants\n',
+        'garden/plants.csv': `name,photo,icon\n${places.map((place) => `plant ${place},photo-${place}.jpg,icon-${place}.png\n`).join('')}`,
+        ...Object.fromEntries(places.map((place) => [`garden/photo-${place}.jpg`, 'x'.repeat(40_000)])),
+        ...Object.fromEntries(places.map((place) => [`garden/icon-${place}.png`, 'x'])),
+    });
+    let convert = () => {};
+    const converted = new Promise<void>((resolve) => { convert = resolve; });
+    await context.route(`${API_URL}files/**`, async (route) => {
+        if (route.request().url().includes('/photo-')) {
+            await converted;
+        }
+        await route.fulfill({ body: '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>', contentType: 'image/svg+xml' });
+    });
+    await page.goto('/note/garden/plants.md');
+    for (const place of places) {
+        await expect(page.getByRole('img', { name: `icon-${place}` })).toHaveJSProperty('naturalWidth', 30);
+    }
+    await expect(page.getByRole('img', { name: 'photo-7' })).toHaveJSProperty('naturalWidth', 0);
+    convert();
+    await expect(page.getByRole('img', { name: 'photo-0' })).toHaveJSProperty('naturalWidth', 30);
+});
+
 test('draws an image that was not there, once the table is read again and it is', async ({ browserName, context, page }) => {
     test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
     await mockBackend(context, {
