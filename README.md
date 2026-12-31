@@ -32,8 +32,8 @@ shows the rows under that note and asks for new ones with fields of the right
 type, while the file stays one that any spreadsheet or script opens. A large
 table goes on in further files, `item.2.csv` after `item.csv`, so that a row
 added costs little however many there are. The note may also have columns worked
-out from others, views that group the rows and add them up, and buttons that
-begin a new row from what is mostly the same.
+out from others or showing an image, views that group the rows and add them up,
+and buttons that begin a new row from what is mostly the same.
 
 mory is a **personal tool for private use only**. It is intentionally designed
 without multi-user support or collaboration features. This single-user focus
