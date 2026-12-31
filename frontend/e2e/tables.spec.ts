@@ -1466,3 +1466,41 @@ test('opens a row found by the search, and says nothing of it to a reader who ha
     await expect(page.getByText('no longer holds')).toBeHidden();
     await expect(opened).toBeHidden();
 });
+
+test('narrows the rows to those with a choice pressed, and lets go of it', async ({ context, page }) => {
+    await mockBackend(context, SOUGHT);
+    await page.goto('/note/links.md');
+    await expect(rows(page)).toHaveCount(1);
+    await page.getByRole('button', { name: 'All rows' }).click();
+    const count = page.getByRole('status').filter({ hasText: 'row' });
+    await expect(count).toHaveText('100 rows');
+
+    // Exactly that one, where the word typed would find google too.
+    await rows(page).filter({ hasText: 'Page 98' }).getByRole('button', { name: 'go' }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(count).toHaveText('50 of 100 rows');
+    await expect(rows(page).first()).toContainText('Page 98');
+    await expect(rows(page).nth(1)).toContainText('Page 96');
+
+    await page.getByRole('button', { name: 'List the rows without go too' }).click();
+    await expect(count).toHaveText('100 rows');
+    await expect(page.locator('.scroller')).toBeFocused();
+    // One of several in a cell, and then of another column as well.
+    await rows(page).filter({ hasText: 'Page 99' }).getByRole('button', { name: 'web' }).click();
+    await expect(count).toHaveText('50 of 100 rows');
+    await rows(page).first().getByRole('button', { name: 'site' }).click();
+    await expect(count).toHaveText('49 of 100 rows');
+});
+
+test('lets go of a long choice on a narrow screen', async ({ context, page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const long = 'The first of several words of one choice that says far more than a tag has to';
+    await mockBackend(context, { ...SOUGHT, 'links.csv': `page,title,tags,kind\nhttps://example.com/1,Page 1,${long},paper\nhttps://example.com/2,Page 2,go,paper\n` });
+    await page.goto('/note/links.md');
+    await rows(page).getByRole('button', { name: long }).click();
+    await expect(rows(page)).toHaveCount(1);
+    const close = page.getByRole('button', { name: `List the rows without ${long} too` });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    await close.click();
+    await expect(rows(page)).toHaveCount(2);
+});
