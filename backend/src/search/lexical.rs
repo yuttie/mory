@@ -235,7 +235,9 @@ impl LexicalIndex {
         build_query(&self.index, self.fields, parsed, Among::All).map(|_| ())
     }
 
-    pub fn matching_passages(&self, parsed: &ParsedQuery) -> Result<HashSet<PassageKey>> {
+    /// The passages that what a query requires or excludes lets through, or `None` where it does
+    /// neither, and so lets through every one.
+    pub fn matching_passages(&self, parsed: &ParsedQuery) -> Result<Option<HashSet<PassageKey>>> {
         let hard_filters = ParsedQuery {
             clauses: parsed
                 .clauses
@@ -244,11 +246,14 @@ impl LexicalIndex {
                 .cloned()
                 .collect(),
         };
+        if hard_filters.clauses.is_empty() {
+            return Ok(None);
+        }
         let query = build_query(&self.index, self.fields, &hard_filters, Among::All)?;
         let searcher = self.reader.searcher();
         let count = searcher.num_docs() as usize;
         if count == 0 {
-            return Ok(HashSet::new());
+            return Ok(Some(HashSet::new()));
         }
         let docs = searcher.search(&query, &TopDocs::with_limit(count).order_by_score())?;
         let mut passages = HashSet::with_capacity(docs.len());
@@ -261,7 +266,7 @@ impl LexicalIndex {
                 passages.insert((path, passage_id));
             }
         }
-        Ok(passages)
+        Ok(Some(passages))
     }
 }
 
@@ -860,7 +865,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             allowed,
-            HashSet::from([("research/rust.md".to_owned(), "one".to_owned())])
+            Some(HashSet::from([("research/rust.md".to_owned(), "one".to_owned())]))
         );
     }
 
@@ -881,6 +886,7 @@ mod tests {
 
         let allowed = index
             .matching_passages(&parse("path:research meaning").unwrap())
+            .unwrap()
             .unwrap();
 
         assert_eq!(

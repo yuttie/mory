@@ -2537,6 +2537,7 @@ dependencies = [
  "chrono-tz",
  "criterion",
  "dotenv",
+ "futures-util",
  "git2",
  "hkdf 0.12.4",
  "httpdate",

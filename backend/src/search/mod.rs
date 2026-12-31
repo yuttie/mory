@@ -24,6 +24,7 @@ use axum::{
     Json,
 };
 use chrono::Utc;
+use futures_util::TryStreamExt;
 use git2::{Oid, Repository};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -1029,7 +1030,6 @@ impl SearchManager {
         parsed: &ParsedQuery,
         limit: usize,
     ) -> std::result::Result<Vec<SearchHit>, SemanticSearchError> {
-        let mut snapshot = begin_semantic_snapshot(&self.cache_db, commit).await?;
         let lexical = self
             .lexical
             .read()
@@ -1045,65 +1045,61 @@ impl SearchManager {
                 .await
                 .map_err(|error| SemanticSearchError::Internal(error.into()))?
                 .map_err(SemanticSearchError::Internal)?;
-        let rows = sqlx::query(
-            "SELECT p.path, p.blob_id, p.passage_id, p.mime_type, p.title,
-                    p.start_line, p.end_line, p.snippet, p.content_kind, p.row_place, e.vector
-             FROM search_passage p
-             JOIN search_embedding e
-               ON e.passage_id = p.passage_id AND e.text_hash = p.text_hash
-              AND e.model = ? AND e.dimensions = ? AND e.template = ?
-              AND e.state = 'ready';",
-        )
-        .bind(&self.config.embedding_model)
-        .bind(self.config.embedding_dimensions as i64)
-        .bind(EMBEDDING_TEMPLATE)
-        .fetch_all(&mut *snapshot)
-        .await
-        .map_err(|error| SemanticSearchError::Internal(error.into()))?;
+        // Begun before the provider is asked, which takes long enough for a save to be indexed
+        // meanwhile. The passages are read after it, each weighed as it comes and never all held: at
+        // 6 KiB a vector, those of 30,000 come to 180 MiB.
+        let mut snapshot = begin_semantic_snapshot(&self.cache_db, commit).await?;
+        let query_vector = self
+            .embed_interactive(&parsed.semantic_text())
+            .await
+            .map_err(SemanticSearchError::Provider)?;
+        let mut best = Best::new(limit);
+        let mut corrupt = Vec::new();
+        {
+            let mut rows = sqlx::query(
+                "SELECT p.path, p.blob_id, p.passage_id, p.mime_type, p.title,
+                        p.start_line, p.end_line, p.snippet, p.content_kind, p.row_place, e.vector
+                 FROM search_passage p
+                 JOIN search_embedding e
+                   ON e.passage_id = p.passage_id AND e.text_hash = p.text_hash
+                  AND e.model = ? AND e.dimensions = ? AND e.template = ?
+                  AND e.state = 'ready';",
+            )
+            .bind(&self.config.embedding_model)
+            .bind(self.config.embedding_dimensions as i64)
+            .bind(EMBEDDING_TEMPLATE)
+            .fetch(&mut *snapshot);
+            while let Some(row) = rows
+                .try_next()
+                .await
+                .map_err(|error| SemanticSearchError::Internal(error.into()))?
+            {
+                let path: String = row.get("path");
+                let passage_id: String = row.get("passage_id");
+                let key = (path, passage_id);
+                if allowed.as_ref().is_some_and(|allowed| !allowed.contains(&key)) {
+                    continue;
+                }
+                let vector = row
+                    .try_get::<&[u8], _>("vector")
+                    .ok()
+                    .and_then(|bytes| decode_vector(bytes, self.config.embedding_dimensions));
+                let (path, passage_id) = key;
+                let Some(vector) = vector else {
+                    corrupt.push(passage_id);
+                    continue;
+                };
+                best.weigh(
+                    row.get::<&str, _>("content_kind") == lexical::ROW,
+                    dot(&query_vector, &vector),
+                    |score| semantic_hit(&row, path, passage_id, score),
+                );
+            }
+        }
         snapshot
             .commit()
             .await
             .map_err(|error| SemanticSearchError::Internal(error.into()))?;
-        let mut corrupt = Vec::new();
-        let candidates = rows
-            .into_iter()
-            .filter_map(|row| {
-                let path: String = row.get("path");
-                let passage_id: String = row.get("passage_id");
-                if !allowed.contains(&(path.clone(), passage_id.clone())) {
-                    return None;
-                }
-                let vector = row
-                    .try_get::<Vec<u8>, _>("vector")
-                    .ok()
-                    .and_then(|bytes| decode_vector(&bytes, self.config.embedding_dimensions));
-                let Some(vector) = vector else {
-                    corrupt.push(passage_id);
-                    return None;
-                };
-                Some(SemanticCandidate {
-                    path,
-                    blob_id: row.get("blob_id"),
-                    passage_id,
-                    mime_type: row.get("mime_type"),
-                    title: row.get("title"),
-                    start_line: row
-                        .try_get::<i64, _>("start_line")
-                        .ok()
-                        .map(|value| value as usize),
-                    end_line: row
-                        .try_get::<i64, _>("end_line")
-                        .ok()
-                        .map(|value| value as usize),
-                    snippet: row.get("snippet"),
-                    content_kind: row.get("content_kind"),
-                    row: row
-                        .get::<Option<String>, _>("row_place")
-                        .and_then(|place| serde_json::from_str(&place).ok()),
-                    vector,
-                })
-            })
-            .collect::<Vec<_>>();
         if !corrupt.is_empty() {
             let mut transaction = self
                 .cache_db_writer
@@ -1129,28 +1125,33 @@ impl SearchManager {
                 .await
                 .map_err(|error| SemanticSearchError::Internal(error.into()))?;
         }
-        let query_vector = self
-            .embed_interactive(&parsed.semantic_text())
-            .await
-            .map_err(SemanticSearchError::Provider)?;
-        let hits = tokio::task::spawn_blocking(move || {
-            score_semantic_candidates(candidates, &query_vector, limit)
-        })
-        .await
-        .map_err(|error| SemanticSearchError::Internal(error.into()))?;
+        let hits = best.hits();
+        self.mark_embeddings_used();
+        Ok(hits)
+    }
+
+    /// Has the embeddings in use outlast `garbage_collect_embeddings` by its 30 days, once they are not.
+    /// It is told once a day and beside the search, which it held up for longer than it took: it writes
+    /// to every one of them.
+    fn mark_embeddings_used(&self) {
         let now = Utc::now().timestamp();
-        let _ = sqlx::query(
+        let update = sqlx::query(
             "UPDATE search_embedding SET last_used = ?
              WHERE model = ? AND dimensions = ? AND template = ? AND state = 'ready'
+               AND last_used < ?
                AND passage_id IN (SELECT passage_id FROM search_passage);",
         )
         .bind(now)
-        .bind(&self.config.embedding_model)
+        .bind(self.config.embedding_model.clone())
         .bind(self.config.embedding_dimensions as i64)
         .bind(EMBEDDING_TEMPLATE)
-        .execute(&self.cache_db_writer)
-        .await;
-        Ok(hits)
+        .bind(now - 24 * 60 * 60);
+        let writer = self.cache_db_writer.clone();
+        tokio::spawn(async move {
+            if let Err(error) = update.execute(&writer).await {
+                tracing::warn!("The embeddings in use could not be marked so: {error:#}");
+            }
+        });
     }
 
     async fn garbage_collect_embeddings(&self) -> Result<()> {
@@ -1795,62 +1796,74 @@ fn validate_query_at(
         .map_err(QueryValidationError::Invalid)
 }
 
-#[derive(Debug)]
-struct SemanticCandidate {
-    path: String,
-    blob_id: String,
-    passage_id: String,
-    mime_type: String,
-    title: Option<String>,
-    start_line: Option<usize>,
-    end_line: Option<usize>,
-    snippet: String,
-    content_kind: String,
-    row: Option<Place>,
-    vector: Vec<f32>,
+/// The passages that fit a query best, of those weighed so far: `limit` of the notes' and as many of
+/// the rows'.
+struct Best {
+    limit: usize,
+    notes: Vec<SearchHit>,
+    rows: Vec<SearchHit>,
 }
 
-/// The best of the candidates, `limit` of the notes' and as many of the rows'.
-fn score_semantic_candidates(
-    candidates: Vec<SemanticCandidate>,
-    query: &[f32],
-    limit: usize,
-) -> Vec<SearchHit> {
-    let mut hits = candidates
-        .into_iter()
-        .filter_map(|candidate| {
-            let score = dot(query, &candidate.vector);
-            score.is_finite().then_some(SearchHit {
-                path: candidate.path,
-                blob_id: candidate.blob_id,
-                passage_id: candidate.passage_id,
-                mime_type: candidate.mime_type,
-                title: candidate.title,
-                start_line: candidate.start_line,
-                end_line: candidate.end_line,
-                snippet: candidate.snippet,
-                content_kind: candidate.content_kind,
-                row: candidate.row.map(RowHit::from),
-                sources: vec![SearchMode::Semantic],
-                score: Some(score),
-            })
-        })
-        .collect::<Vec<_>>();
-    hits.sort_by(|left, right| {
-        right
-            .score
-            .unwrap_or_default()
-            .total_cmp(&left.score.unwrap_or_default())
-            .then_with(|| left.path.cmp(&right.path))
-            .then_with(|| left.passage_id.cmp(&right.passage_id))
-    });
-    let (mut notes, mut rows) = (0, 0);
-    hits.retain(|hit| {
-        let taken = if hit.row.is_some() { &mut rows } else { &mut notes };
-        *taken += 1;
-        *taken <= limit
-    });
-    hits
+impl Best {
+    fn new(limit: usize) -> Self {
+        Best { limit, notes: Vec::new(), rows: Vec::new() }
+    }
+
+    fn weigh(&mut self, is_row: bool, score: f32, hit: impl FnOnce(f32) -> SearchHit) {
+        if !score.is_finite() {
+            return;
+        }
+        let held = if is_row { &mut self.rows } else { &mut self.notes };
+        held.push(hit(score));
+        // Put in order once in a while rather than at each, as nearly every one is let go of.
+        if held.len() >= 4 * self.limit.max(1) {
+            Self::keep(held, self.limit);
+        }
+    }
+
+    fn keep(held: &mut Vec<SearchHit>, limit: usize) {
+        held.sort_by(closest_first);
+        held.truncate(limit);
+    }
+
+    fn hits(mut self) -> Vec<SearchHit> {
+        Self::keep(&mut self.notes, self.limit);
+        Self::keep(&mut self.rows, self.limit);
+        let mut hits = self.notes;
+        hits.append(&mut self.rows);
+        hits.sort_by(closest_first);
+        hits
+    }
+}
+
+fn closest_first(left: &SearchHit, right: &SearchHit) -> std::cmp::Ordering {
+    right
+        .score
+        .unwrap_or_default()
+        .total_cmp(&left.score.unwrap_or_default())
+        .then_with(|| left.path.cmp(&right.path))
+        .then_with(|| left.passage_id.cmp(&right.passage_id))
+}
+
+fn semantic_hit(row: &SqliteRow, path: String, passage_id: String, score: f32) -> SearchHit {
+    let line = |name: &str| row.try_get::<i64, _>(name).ok().map(|line| line as usize);
+    SearchHit {
+        path,
+        blob_id: row.get("blob_id"),
+        passage_id,
+        mime_type: row.get("mime_type"),
+        title: row.get("title"),
+        start_line: line("start_line"),
+        end_line: line("end_line"),
+        snippet: row.get("snippet"),
+        content_kind: row.get("content_kind"),
+        row: row
+            .get::<Option<&str>, _>("row_place")
+            .and_then(|place| serde_json::from_str::<Place>(place).ok())
+            .map(RowHit::from),
+        sources: vec![SearchMode::Semantic],
+        score: Some(score),
+    }
 }
 
 fn normalize_vector(mut vector: Vec<f32>, dimensions: usize) -> Result<Vec<f32>> {

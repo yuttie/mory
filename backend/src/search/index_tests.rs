@@ -1,7 +1,7 @@
 //! What a save comes to in the search index: the files it changed are read again, and what is held of
 //! the others stays.
 
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use tempfile::TempDir;
 
 use super::*;
@@ -28,7 +28,10 @@ impl Indexed {
 
     /// An index begun now, of whatever `fixture` holds.
     async fn of(fixture: RepoFixture) -> Self {
-        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        Self::cached_in(SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap(), fixture).await
+    }
+
+    async fn cached_in(pool: SqlitePool, fixture: RepoFixture) -> Self {
         crate::init_cache_database(&mut pool.acquire().await.unwrap()).await.unwrap();
         let directory = tempfile::tempdir().unwrap();
         let repo = Repository::open(fixture.repo.path()).unwrap();
@@ -312,6 +315,34 @@ async fn a_search_by_meaning_gives_the_closest_rows_and_the_closest_notes() {
     assert_eq!(titles("a book").await, ["Book 0", "Book 1", "Book 2", "Note 0", "Note 1", "Note 2"]);
     assert_eq!(titles("a book -title:0 -title:1").await, ["Book 2", "Book 3", "Book 4", "Note 2", "Note 3", "Note 4"]);
     assert_eq!(titles("a book +path:md").await, ["Note 0", "Note 1", "Note 2"]);
+}
+
+#[tokio::test]
+async fn a_search_by_meaning_outlasts_a_save_made_while_the_provider_is_asked() {
+    let directory = tempfile::tempdir().unwrap();
+    // Read while it is written, as moried's cache is and one in memory cannot be.
+    let file = SqliteConnectOptions::new().filename(directory.path().join("cache.sqlite")).create_if_missing(true).journal_mode(SqliteJournalMode::Wal);
+    let pool = SqlitePoolOptions::new().max_connections(4).connect_with(file).await.unwrap();
+    let mut indexed = Indexed::cached_in(pool, RepoFixture::new()).await;
+    indexed.fixture.set_head("refs/heads/main");
+    indexed.commit(&[("a.md", Some("# Heron\n"))]).await;
+    let head = indexed.head.unwrap();
+    while indexed.manager.ingest_embedding_batch().await.unwrap() == Wake::Now {}
+
+    let asked = indexed.manager.provider_gate.lock().await;
+    let query = parse("heron").unwrap();
+    let search = indexed.manager.search_semantic(head, &query, 10);
+    let save = async {
+        while indexed.manager.interactive_waiters.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        indexed.fixture.commit_at("refs/heads/main", &[head], &[("b.md", Some("# Egret\n"))], 1_000_001, 0, "Change");
+        indexed.index().await;
+        drop(asked);
+    };
+    let (found, ()) = tokio::join!(search, save);
+    let titles: Vec<_> = found.map_err(|_| "refused").unwrap().into_iter().map(|hit| hit.title.unwrap()).collect();
+    assert_eq!(titles, ["Heron"]);
 }
 
 #[tokio::test]
