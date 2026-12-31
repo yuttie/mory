@@ -1436,7 +1436,26 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     partial.persist(path).map(|_| ()).map_err(|error| error.error)
 }
 
+/// The largest image served as it is. A conversion saves little of one so small, and most are icons
+/// or line drawings, which come out of it blurred and in other colours.
+const SMALL_IMAGE: usize = 32 * 1024;
+
+/// Whether an image is served as the file it is: a small one of a type every browser draws, and an
+/// ICO of any size, as it holds one icon in several sizes and is converted to an animation of them.
+/// An SVG is converted, as a browser given its address would run a script in it.
+fn is_served_whole(content: &[u8], path: &Path) -> bool {
+    mime_guess::from_path(path).first().is_some_and(|mime| match mime.essence_str() {
+        "image/x-icon" => true,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/bmp" => content.len() <= SMALL_IMAGE,
+        _ => false,
+    })
+}
+
 async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
+    if is_served_whole(&content, path) {
+        return content_response(content, path);
+    }
+
     // Build cache path
     let cache_root = PathBuf::from(env::var("MORIED_IMAGE_CACHE_DIR")
         .expect("MORIED_IMAGE_CACHE_DIR must be set"));
