@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use super::{json_result, tool_error, tools::safe_path};
 use crate::models::AppState;
 use crate::tables::arrangement::{self, Action, Arrangement, Group};
-use crate::tables::{Change, Changed, Column, Problem, Refused, Values, View};
+use crate::tables::{Change, Changed, Column, Kind, Problem, Refused, Values, View};
 
 /// The most rows `read_table` gives at once, and how many it gives unless told.
 const MAX_ROWS: usize = 500;
@@ -75,7 +75,8 @@ pub struct ReadArgs {
     /// Only the rows whose cells hold exactly these texts, by column: `{"day": "2026-12-20"}`.
     #[serde(default, rename = "where")]
     pub matching: Option<Values>,
-    /// Only the rows whose text in some cell contains this, in either case.
+    /// Only the rows whose text in some cell contains this, in either case. The path of an image is
+    /// not looked in.
     #[serde(default)]
     pub containing: Option<String>,
     /// Only the rows of a view the table declares, with its groups and sums. The other arguments
@@ -181,12 +182,14 @@ fn rows_asked_for<'a>(table: &'a View, args: &ReadArgs, today: chrono::NaiveDate
         wanted.push((place.ok_or_else(|| format!("{} has no column {name}.", table.csv))?, value.0.as_str()));
     }
     let containing = args.containing.as_deref().map(str::to_lowercase);
+    // As in the web app, which shows the image rather than its path.
+    let texts: Vec<usize> = (0..table.columns.len()).filter(|place| table.columns[*place].kind != Kind::Image).collect();
     let matched: Vec<usize> = arrangement::matching(&table.columns, &table.rows, view.map_or(&[], |view| &view.filters), today)
         .into_iter()
         .filter(|row| {
             let cells = &table.rows[*row];
             wanted.iter().all(|(place, value)| cells[*place] == *value)
-                && containing.as_ref().is_none_or(|text| cells.iter().any(|cell| cell.to_lowercase().contains(text)))
+                && containing.as_ref().is_none_or(|text| texts.iter().any(|place| cells[*place].to_lowercase().contains(text)))
         })
         .collect();
     let groups = group.map(|group| arrangement::grouped(&table.columns, &table.rows, &matched, group, sum));
@@ -391,10 +394,12 @@ mod tests {
     #[test]
     fn the_last_rows_that_match_are_given_with_their_numbers() {
         let column = |name: &str| Column::text(name, true);
+        let mut photo = column("photo");
+        photo.kind = Kind::Image;
         let table = View {
             note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), files: Vec::new(), key: None,
-            columns: vec![column("day"), column("item")],
-            rows: (0..10).map(|row| vec![format!("d{}", row % 2), format!("Item {row}")]).collect(),
+            columns: vec![column("day"), column("item"), photo],
+            rows: (0..10).map(|row| vec![format!("d{}", row % 2), format!("Item {row}"), format!("photos/item {}.png", row / 2)]).collect(),
             views: Vec::new(), actions: Vec::new(), row_actions: Vec::new(), derived: Vec::new(),
             problems: Vec::new(), problem_count: 0, suggestion: None,
         };
@@ -410,7 +415,7 @@ mod tests {
     #[test]
     fn rows_are_put_together_and_added_up_as_asked_or_as_a_view_does() {
         let mut number = Column::text("amount", true);
-        number.kind = crate::tables::Kind::Number;
+        number.kind = Kind::Number;
         let table = View {
             note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), files: Vec::new(), key: None,
             columns: vec![Column::text("day", true), number],

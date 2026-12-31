@@ -119,6 +119,13 @@ describe('placesOf', () => {
         expect(placesOf(table, 'tape', null)).toEqual([]);
     });
 
+    it('looks for no word in the path of an image, which is not shown', () => {
+        const columns = [column('name', 'text'), column('photo', 'image')];
+        const rows = [['pen', 'photos/paper.png'], ['paper', 'photos/pen.png']];
+        expect(placesOf({ columns, rows }, 'pen', null)).toEqual([0]);
+        expect(placesOf({ columns, rows }, 'png', null)).toEqual([]);
+    });
+
     it('takes a column gone since for none', () => {
         expect(placesOf(table, '', { column: 9, descending: false })).toEqual([3, 2, 1, 0]);
     });

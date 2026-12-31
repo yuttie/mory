@@ -202,12 +202,14 @@ export interface Ordering {
     descending: boolean;
 }
 
-/// The places of the rows to show: those with every word of `query` in some cell, in either case,
+/// The places of the rows to show: those with every word of `query` in the texts shown, in either case,
 /// and in the order asked for, or without one the last first, which is what was just recorded.
 export function placesOf(table: Pick<Table, 'columns' | 'rows'>, query: string, ordering: Ordering | null, among: number[] = [...table.rows.keys()]): number[] {
     const words = query.toLowerCase().split(/\s+/u).filter((word) => word !== '');
+    // An image is shown, and not the path it is at.
+    const read = table.columns.flatMap(({ type }, at) => (type === 'image' ? [] : [at]));
     const places = words.length === 0 ? [...among] : among.filter((place) => {
-        const text = table.rows[place].join('\n').toLowerCase();
+        const text = read.map((at) => table.rows[place][at]).join('\n').toLowerCase();
         return words.every((word) => text.includes(word));
     });
     if (ordering === null || table.columns[ordering.column] === undefined) {
