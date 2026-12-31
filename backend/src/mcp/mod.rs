@@ -838,8 +838,9 @@ impl Mory {
                        them, and `offset` goes further back. Each row has its number, which the \
                        tools that change a row take together with the `version`, and the cells \
                        that hold something. A column of the type relation names a row of the \
-                       table `to` by that table's key, and one with a `formula` is worked out and \
-                       written nowhere. `group` and `sum` add columns up, by day say, rather than \
+                       table `to` by that table's key, one of the type note or image a file by its \
+                       path, as add_table_rows takes one, and one with a `formula` is worked \
+                       out and written nowhere. `group` and `sum` add columns up, by day say, rather than \
                        leave the sums to be made from the rows, and `view` narrows, \
                        groups and adds up as one of the table's `views` says, with the rows still \
                        in the order recorded and every column given. `actions` and `row_actions` are the ways its reader \
@@ -862,8 +863,11 @@ impl Mory {
                        out takes its default, which may be today's date; one given an empty text \
                        is left empty. Dates are bare (`2026-03-15`), datetimes carry their offset \
                        (`2026-03-15 09:00:00+09:00`), a choice is one of its options, several \
-                       choices are a list, and a relation is the key of a row that is already in \
-                       the table it names. A value its column does not take is refused, naming \
+                       choices are a list, a relation is the key of a row that is already in the \
+                       table it names, and a note or an image is the path of a file that is there, \
+                       which create_note or upload_file puts there first: from the root after a \
+                       leading slash, from the table's note without one, and as the file is named, \
+                       a space as a space and not as `%20`. A value its column does not take is refused, naming \
                        why, and nothing is added. To make a table, make its note with \
                        create_note, with a `table:` block: `table: { fields: { day: date, slot: \
                        [am, pm], weight: { type: number, unit: kg }, item: { type: relation, to: \

@@ -5,7 +5,7 @@
 import { daysAfter } from '@/present';
 import { taskInstant, withOffset } from '@/urgency';
 
-export type ColumnType = 'text' | 'integer' | 'number' | 'date' | 'datetime' | 'checkbox' | 'choice' | 'choices' | 'relation' | 'url' | 'note';
+export type ColumnType = 'text' | 'integer' | 'number' | 'date' | 'datetime' | 'checkbox' | 'choice' | 'choices' | 'relation' | 'url' | 'note' | 'image';
 
 export interface TableColumn {
     name: string;
@@ -425,8 +425,13 @@ function comparisonOf(type: ColumnType): (a: string, b: string) => number {
 
 const orLast = (value: number): number => (Number.isNaN(value) ? Number.MAX_VALUE : value);
 
+/// Whether a file of this name is an image a column may name, as `IMAGES` in `backend/src/tables.rs` says.
+export function isImageName(path: string): boolean {
+    return /\.(?:png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(path);
+}
+
 /// Why `value` cannot be what the column holds, as far as can be told without asking moried: a row
-/// named in another table, and a note, are moried's to look for.
+/// named in another table, and a file, are moried's to look for.
 export function faultOf(column: TableColumn, value: string, isKey: boolean): string | null {
     if (value === '') {
         return column.required || isKey ? 'Required' : null;
@@ -442,6 +447,8 @@ export function faultOf(column: TableColumn, value: string, isKey: boolean): str
                 : null;
         case 'url':
             return /^https?:\/\/[^\s]+$/i.test(value) ? null : 'An http or https address';
+        case 'image':
+            return isImageName(value) ? null : 'The path of an image, such as a .png or a .jpg';
         default:
             return null;
     }

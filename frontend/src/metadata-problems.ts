@@ -12,6 +12,7 @@ import metadataSchema from '@/metadata-schema.json';
 import { isMapping } from '@/metadata-shape';
 import { isPlanDate } from '@/plans';
 import { readDatetime } from '@/recurrence';
+import { isImageName } from '@/tables';
 import { isWrittenTaskDate, taskInstant } from '@/urgency';
 
 /// One mistake.
@@ -266,6 +267,8 @@ function isCellRead(type: string, text: string, options: readonly string[] | nul
         }
         case 'url':
             return /^https?:\/\/\S+$/i.test(text) && URL.canParse(text);
+        case 'image':
+            return isImageName(text) && !text.includes('\0');
         default:
             return !text.includes('\0');
     }
@@ -447,6 +450,9 @@ function fieldErrors(metadata: unknown): MetadataProblem[] {
     }
     else if (isComputed(fields[String(key)])) {
         problems.push({ at: '/table/key', message: `names a column that is worked out, where a row is named by one recorded: "${describeValue(key)}"` });
+    }
+    else if (key !== undefined && key !== null && typeOf(fields[String(key)]) === 'image') {
+        problems.push({ at: '/table/key', message: `names a column of images, where a row is named by a text: "${describeValue(key)}"` });
     }
     else if (key !== undefined && key !== null && Object(fields[String(key)]).required === false) {
         problems.push({ at: `/table/fields/${pointer(String(key))}/required`, message: 'must not be false for the key of the table, which every row has' });

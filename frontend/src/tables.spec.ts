@@ -131,6 +131,8 @@ describe('faultOf', () => {
         expect(faultOf(column('a', 'number'), '-1.5', false)).toBeNull();
         expect(faultOf(column('a', 'url'), 'javascript:alert(1)', false)).not.toBeNull();
         expect(faultOf(column('a', 'url'), 'https://example.com/', false)).toBeNull();
+        expect(faultOf(column('a', 'image'), 'note.md', false)).not.toBeNull();
+        expect(faultOf(column('a', 'image'), '/photos/pen.JPG', false)).toBeNull();
     });
 
     it('needs a value where one is required, and for the key', () => {

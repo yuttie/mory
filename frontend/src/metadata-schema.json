@@ -667,6 +667,25 @@
             "required": ["type"],
             "additionalProperties": false
         },
+        "table-image": {
+            "description": "An image of the repository, by its path from the table's note, or from the root after a slash: a PNG, JPEG, GIF, WebP, AVIF, SVG, BMP or ICO file.",
+            "type": "object",
+            "properties": {
+                "type": {
+                    "description": "An image of the repository, by its path from the table's note, or from the root after a slash: a PNG, JPEG, GIF, WebP, AVIF, SVG, BMP or ICO file.",
+                    "const": "image"
+                },
+                "required": { "description": "Whether each row must hold one.", "type": "boolean" },
+                "default": {
+                    "description": "What a new row holds unless it says otherwise.",
+                    "type": "string",
+                    "pattern": "^(?!=).+$",
+                    "examples": ["/plot.png"]
+                }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+        },
         "table-formula": {
             "description": "How the column is worked out: with + - * / ^ over the numbers of the row, those of a row a relation names after a dot, and sum, count, min, max or average of the rows of another table that name this one. A name with a space or a sign in it goes between backquotes.",
             "type": "string",
@@ -702,7 +721,7 @@
             "oneOf": [
                 {
                     "type": "string",
-                    "enum": ["text", "integer", "number", "date", "datetime", "checkbox", "choices", "url", "note"]
+                    "enum": ["text", "integer", "number", "date", "datetime", "checkbox", "choices", "url", "note", "image"]
                 },
                 { "$ref": "#/definitions/table-options" },
                 { "$ref": "#/definitions/table-formula" },
@@ -717,7 +736,8 @@
                 { "$ref": "#/definitions/table-choices" },
                 { "$ref": "#/definitions/table-relation" },
                 { "$ref": "#/definitions/table-url" },
-                { "$ref": "#/definitions/table-note" }
+                { "$ref": "#/definitions/table-note" },
+                { "$ref": "#/definitions/table-image" }
             ]
         },
         "table": {
