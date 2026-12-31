@@ -56,12 +56,10 @@
                                  turn. -->
                             <img
                                 v-if="isImage(item.raw) && !failed.has(item.raw.path)"
-                                v-thumbnail="item.raw.path"
-                                v-bind:src="admitted.has(item.raw.path) ? apiFilesUrl + encodePath(item.raw.path) : undefined"
+                                v-in-turn="apiFilesUrl + encodePath(item.raw.path)"
                                 alt=""
                                 decoding="async"
-                                v-on:load="finish(item.raw.path)"
-                                v-on:error="finish(item.raw.path); failed.add(item.raw.path)"
+                                v-on:error="failed.add(item.raw.path)"
                             >
                             <v-icon
                                 v-else
@@ -98,8 +96,7 @@
 </template>
 
 <script lang="ts" setup>
-import { onBeforeUnmount, reactive } from 'vue';
-import type { Directive } from 'vue';
+import { reactive } from 'vue';
 import type { RouteLocationRaw } from 'vue-router';
 import type { DataTableSortItem } from 'vuetify';
 
@@ -116,6 +113,7 @@ import type { Dayjs } from 'dayjs';
 
 import { apiFilesUrl } from '@/api-url';
 import { encodePath } from '@/encode-path';
+import { vInTurn } from '@/image-turns';
 
 export interface MediaItem {
     path: string;
@@ -138,11 +136,6 @@ const CUSTOM_KEY_SORT = {
     time: (a: Dayjs, b: Dayjs) => a.valueOf() - b.valueOf(),
 };
 
-// How many thumbnails are fetched at once. moried converts each image it has not served before in an
-// ImageMagick process of its own, so the 15 to 25 thumbnails a window shows would otherwise start as
-// many at once, on what may be a small server.
-const MAX_LOADING = 4;
-
 // Props
 defineProps<{
     items: MediaItem[];
@@ -156,70 +149,8 @@ const sortBy = defineModel<DataTableSortItem[]>('sortBy', { required: true });
 // Reactive states
 // The images that could not be loaded, drawn as broken rather than as an empty square.
 const failed = reactive(new Set<string>());
-// The images given their turn to load, which keep it once loaded.
-const admitted = reactive(new Set<string>());
-
-// The images in sight waiting for a turn, first come first served, and those loading in theirs.
-const waiting = new Set<string>();
-const loading = new Set<string>();
-
-// A thumbnail is fetched once in sight. `loading="lazy"` leaves that to the browser, which deems a
-// whole page of thumbnails close enough to sight to fetch at once.
-const observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-        const path = (entry.target as HTMLElement).dataset.path;
-        if (path === undefined || admitted.has(path)) {
-            continue;
-        }
-        if (entry.isIntersecting) {
-            waiting.add(path);
-        }
-        else {
-            waiting.delete(path);
-        }
-    }
-    admit();
-});
-
-// An image's turn ends with its load or its failure, or with its tile, as a new page or sort
-// takes the tile away: one gone half loaded asks again if it comes back.
-const vThumbnail: Directive<HTMLImageElement, string> = {
-    mounted(element, { value }) {
-        element.dataset.path = value;
-        observer.observe(element);
-    },
-    unmounted(element, { value }) {
-        observer.unobserve(element);
-        waiting.delete(value);
-        if (loading.has(value)) {
-            admitted.delete(value);
-            finish(value);
-        }
-    },
-};
-
-onBeforeUnmount(() => {
-    observer.disconnect();
-});
 
 // Methods
-function admit() {
-    for (const path of waiting) {
-        if (loading.size >= MAX_LOADING) {
-            break;
-        }
-        waiting.delete(path);
-        loading.add(path);
-        admitted.add(path);
-    }
-}
-
-function finish(path: string) {
-    if (loading.delete(path)) {
-        admit();
-    }
-}
-
 function sortOrderOf(key: string): 'asc' | 'desc' | undefined {
     const order = sortBy.value.find((item) => item.key === key)?.order;
     return order === 'asc' || order === 'desc' ? order : undefined;
