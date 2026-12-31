@@ -169,6 +169,7 @@ export function fieldExamples(taken: readonly string[] = []): FrontmatterExample
         field('Yes or no', 'Done', 'checkbox'),
         field('A number worked out', 'Total', '=${Weight} * ${Boxes}'),
         field('A note of its own', 'Note', 'note'),
+        field('An image', 'Photo', 'image'),
     ];
 }
 

@@ -65,10 +65,11 @@ pub enum Kind {
     Relation,
     Url,
     Note,
+    Image,
 }
 
 impl Kind {
-    const ALL: [(&'static str, Kind); 11] = [
+    const ALL: [(&'static str, Kind); 12] = [
         ("text", Kind::Text),
         ("integer", Kind::Integer),
         ("number", Kind::Number),
@@ -80,12 +81,25 @@ impl Kind {
         ("relation", Kind::Relation),
         ("url", Kind::Url),
         ("note", Kind::Note),
+        ("image", Kind::Image),
     ];
 
     fn named(name: &str) -> Option<Kind> {
         Self::ALL.iter().find(|(known, _)| *known == name).map(|(_, kind)| *kind)
     }
+
+    /// What a cell names by its path, for a type that names a file of the repository.
+    fn file(self) -> Option<&'static str> {
+        match self {
+            Kind::Note => Some("note"),
+            Kind::Image => Some("image"),
+            _ => None,
+        }
+    }
 }
+
+/// How the name of an image ends: of the types every browser draws, since it is there to be seen.
+const IMAGES: [&str; 9] = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".bmp", ".ico"];
 
 /// What parts the values of a `choices` cell.
 const SEPARATOR: char = ';';
@@ -146,7 +160,7 @@ impl Column {
         }
     }
 
-    /// Why `text` is no value of the column, by its form alone: whether a row or a note it names
+    /// Why `text` is no value of the column, by its form alone: whether a row or a file it names
     /// is there is asked of the repository.
     fn fault(&self, text: &str) -> Option<String> {
         if text.contains('\0') {
@@ -185,6 +199,8 @@ impl Column {
                 || text.contains(char::is_whitespace)
                 || url::Url::parse(text).is_err())
                 .then(|| format!("\"{text}\" is not an http or https address")),
+            Kind::Image => (!IMAGES.iter().any(|end| text.to_ascii_lowercase().ends_with(end)))
+                .then(|| format!("\"{text}\" is not the name of an image, which ends with one of {}", IMAGES.join(", "))),
         }
     }
 
@@ -284,6 +300,9 @@ pub fn schema_of(note: &str, metadata: Option<&Value>) -> Option<Schema> {
         Some(key) => match scalar(key).filter(|key| schema.columns.iter().any(|column| column.name == *key)) {
             Some(key) if schema.columns.iter().any(|column| column.name == key && column.formula.is_some()) => {
                 schema.problems.push(format!("The key {key} is worked out, where one is recorded: another row could come to be named so."));
+            },
+            Some(key) if schema.columns.iter().any(|column| column.name == key && column.kind == Kind::Image) => {
+                schema.problems.push(format!("The key {key} is an image, where a row is named by a text: a relation would show the path of a file, which changes as it is moved."));
             },
             Some(key) => {
                 // Still the key: what names its rows is not lost with it.
@@ -459,6 +478,23 @@ fn spelled(note: &str, path: &str, like: &str) -> String {
         Some(below) if !like.starts_with('/') => below.to_owned(),
         _ => format!("/{path}"),
     }
+}
+
+/// The note of the table whose rows are at `csv`.
+fn note_of(csv: &str) -> String {
+    paths_of(csv).map(|(note, _)| note).unwrap_or_default()
+}
+
+/// Whether two tables are in one directory, from which each names a file alike.
+fn is_beside(one: &str, other: &str) -> bool {
+    let directory = |csv: &str| csv.rsplit_once('/').map(|(directory, _)| directory.to_owned());
+    directory(one) == directory(other)
+}
+
+/// How the table at `to` names the file the one at `from` names by `path`.
+fn named_from(from: &str, to: &str, path: &str) -> String {
+    let file = if is_beside(from, to) { None } else { resolve(&note_of(from), path) };
+    file.map_or_else(|| path.to_owned(), |file| spelled(&note_of(to), &file, path))
 }
 
 /// The note and the CSV file of the table either names. `None` for a path that is neither.
@@ -921,14 +957,32 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
         };
         match calculation.kind(&table.csv, &name).and_then(|kind| Ok((kind, calculation.work_out(&table.csv, expression)?))) {
             Ok((kind, cells)) => {
-                // A row or a note is linked from the table that names it, and only shown here.
-                column.kind = if matches!(kind, Kind::Relation | Kind::Note) { Kind::Text } else { kind };
+                // A row or a file is found from the table that names it, and its name only shown here.
+                column.kind = if kind == Kind::Relation || kind.file().is_some() { Kind::Text } else { kind };
                 worked_out.insert(name, cells.iter().map(calculation::Value::shown).collect());
             },
             Err(why) => found(None, Some(&name), format!("{name} is not worked out: {why}.")),
         }
     }
     let arranged = arranged(table, &columns, &calculation, &mut found);
+    // A file a new row begins with, which is refused as it is added where none is there.
+    let absent = |csv: &str, column: &Column, path: &str| column.kind.file()
+        .filter(|_| !path.is_empty() && !resolve(&note_of(csv), path).is_some_and(|path| files.blobs.contains_key(&path)));
+    for column in columns.iter().map(|(column, _)| column) {
+        if let Some((path, file)) = column.default.as_ref().and_then(|path| Some((path, absent(&table.csv, column, path)?))) {
+            found(None, Some(&column.name), format!("There is no {file} at {path}, the default of {}, so a new row that names no other is refused.", column.name));
+        }
+    }
+    for action in arranged.actions.iter().chain(&arranged.row_actions) {
+        let into = action.into.as_ref().unwrap_or(&table.csv);
+        // What a formula comes to differs from row to row.
+        for setting in action.set.iter().filter(|setting| setting.derived.is_none()) {
+            let column = calculation.table(into).ok().and_then(|there| there.column_named(&setting.column));
+            if let Some((path, file)) = setting.text.as_ref().zip(column).and_then(|(path, column)| Some((path, absent(into, &column, path)?))) {
+                found(None, action.into.is_none().then_some(setting.column.as_str()), format!("There is no {file} at {path}, which the action {} sets {} to.", action.name, setting.column));
+            }
+        }
+    }
     for (column, place) in &columns {
         let name = Some(column.name.as_str());
         if table.schema.as_ref().is_some_and(|schema| !schema.unread) && !column.declared {
@@ -973,8 +1027,8 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
             else if named.as_ref().is_some_and(|keys| !keys.contains(text)) {
                 found(Some(row), name, format!("\"{text}\" is no row of {}.", column.to.as_deref().unwrap_or_default()));
             }
-            else if column.kind == Kind::Note && !resolve(&note, text).is_some_and(|path| files.blobs.contains_key(&path)) {
-                found(Some(row), name, format!("There is no note at {text}."));
+            else if let Some(file) = column.kind.file().filter(|_| !resolve(&note, text).is_some_and(|path| files.blobs.contains_key(&path))) {
+                found(Some(row), name, format!("There is no {file} at {text}."));
             }
         }
     }
@@ -1047,11 +1101,22 @@ fn arranged(table: &Table, columns: &[(Column, Option<usize>)], calculation: &Ca
                 // What a formula comes to is held to its column as the row is added.
                 let text = if setting.expression.is_some() { None } else { setting.text.as_deref() };
                 arrangement::taken(&column, text.unwrap_or_default())?;
+                // The cell as it is, but for a path, which would name another file from there, or none.
+                let named = |name: &String| columns.iter().find(|(column, _)| column.name == *name && column.kind.file().is_some())?.1;
+                let path = setting.from.as_ref().filter(|_| !is_beside(&table.csv, into)).and_then(|from| Some((from.clone(), named(from)?)));
+                if let Some((from, place)) = path {
+                    setting.from = None;
+                    setting.text = Some(if from.chars().all(|letter| letter.is_alphanumeric() || letter == '_') { format!("={from}") } else { format!("=`{from}`") });
+                    setting.derived = Some(arranged.derived.len() + derived.len());
+                    derived.push(table.rows.iter().map(|row| named_from(&table.csv, into, row.get(place))).collect());
+                }
             }
             if let Some(expression) = &setting.expression {
                 let cells = calculation.work_out(&table.csv, expression).map_err(|why| format!("{}: {why}", setting.column))?;
+                let is_path = calculation.kind_of(&table.csv, expression).is_ok_and(|kind| kind.file().is_some());
+                let into = action.into.as_deref().filter(|_| is_path).unwrap_or(&table.csv);
                 setting.derived = Some(arranged.derived.len() + derived.len());
-                derived.push(cells.iter().map(calculation::Value::shown).collect());
+                derived.push(cells.iter().map(|cell| named_from(&table.csv, into, &cell.shown())).collect());
             }
             Ok(setting)
         }).collect::<Result<Vec<_>, String>>();
@@ -1598,13 +1663,12 @@ impl Work<'_> {
                     return Err(Refused(format!("{name}: \"{value}\" is no row of {to}. Add it there first.")));
                 }
             },
-            (Kind::Note, _) => {
-                let there = resolve(&self.own, value).is_some_and(|path| self.files.blobs.contains_key(&path));
-                if !there {
-                    return Err(Refused(format!("{name}: there is no note at {value}.")));
+            _ => {
+                let there = || resolve(&self.own, value).is_some_and(|path| self.files.blobs.contains_key(&path));
+                if let Some(file) = column.kind.file().filter(|_| !there()) {
+                    return Err(Refused(format!("{name}: there is no {file} at {value}.")));
                 }
             },
-            _ => {},
         }
         Ok(())
     }
@@ -1835,8 +1899,8 @@ pub(crate) fn keeping(repo: &Repository, index: &Index, path: &str, content: Opt
 }
 
 /// Have the tables go on naming what `renames` moved, in `index`, which holds it moved already:
-/// the file a relation names, and the note a row does. What of a schema cannot be edited in place is
-/// left, and says itself that it names no table.
+/// the file a relation names, and the note or the image a row does. What of a schema cannot be edited
+/// in place is left, and says itself that it names no table.
 pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, String)]) -> Result<()> {
     let files = Files::new(repo, index);
     // A table whose first file is not there, as before its first row, has none to be moved by, but it
@@ -1856,12 +1920,15 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
     let mut written = Vec::new();
     for note in notes {
         let old = then.get(note.as_str()).copied().unwrap_or(&note);
-        // How a link written in the old place is spelt in the new one, where it must change.
-        let respelt = |link: &str| -> Option<String> {
+        // How a link written from the note `old` is spelt from `new`, where it must change.
+        let respelt_from = |old: &str, new: &str, link: &str| -> Option<String> {
             let named = resolve(old, link)?;
             let named = now.get(named.as_str()).map_or(named.clone(), |to| (*to).to_owned());
-            (resolve(&note, link).as_deref() != Some(&named)).then(|| spelled(&note, &named, link))
+            (resolve(new, link).as_deref() != Some(&named)).then(|| spelled(new, &named, link))
         };
+        let respelt = |link: &str| respelt_from(old, &note, link);
+        let is_from = |note: &str, link: &str| resolve(note, link).is_some_and(|path| files.blobs.contains_key(&path));
+        let there = |link: &str| is_from(&note, link);
         let (metadata, _) = files.note(&note);
         let Some(schema) = schema_of(&note, metadata.as_ref()) else {
             continue;
@@ -1876,6 +1943,37 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
             })
             .collect();
         let entries = |key: &str| metadata.as_ref().and_then(|metadata| metadata.get("table")?.get(key)?.as_mapping()).into_iter().flatten();
+        // What a new row begins with, and what a view asks for, of a column that names files. One that
+        // names no file is no path to keep, and a name the column does not take would leave it unread.
+        let followed = |schema: &Schema, old: &str, new: &str, column: &str, path: &str| -> Option<String> {
+            let column = schema.columns.iter().find(|known| known.name == column && known.kind.file().is_some())?;
+            respelt_from(old, new, path).filter(|now| is_from(new, now) && column.fault(now).is_none())
+        };
+        edits.extend(entries("fields").filter_map(|(name, field)| {
+            let (name, path) = (name.as_str()?, field.get("default")?.as_str()?);
+            Some((vec!["fields", name, "default"], path.to_owned(), followed(&schema, old, &note, name, path)?))
+        }));
+        for (key, values) in [("actions", "set"), ("row_actions", "set"), ("views", "where")] {
+            for (name, of) in entries(key).filter_map(|(name, of)| Some((name.as_str()?, of))) {
+                // An action into another table sets the columns of that one, by paths from there.
+                let other = of.get("into").and_then(Value::as_str).filter(|_| key == "row_actions").and_then(|into| {
+                    let before = resolve(old, into)?;
+                    let after = now.get(before.as_str()).map_or(before.clone(), |to| (*to).to_owned());
+                    let after = note_of(&after);
+                    Some((schema_of(&after, files.note(&after).0.as_ref())?, note_of(&before), after))
+                });
+                let (schema, old, new) = match &other {
+                    Some((schema, old, new)) => (schema, old.as_str(), new.as_str()),
+                    None if of.get("into").is_some_and(|into| !into.is_null()) => continue,
+                    None => (&schema, old, note.as_str()),
+                };
+                for (column, value) in of.get(values).and_then(Value::as_mapping).into_iter().flatten().filter_map(|(column, value)| Some((column.as_str()?, value))) {
+                    // A view may ask for any of several.
+                    let paths = value.as_sequence().map_or(std::slice::from_ref(value), Vec::as_slice).iter().filter_map(Value::as_str);
+                    edits.extend(paths.filter_map(|path| Some((vec![key, name, values, column], path.to_owned(), followed(schema, old, new, column, path)?))));
+                }
+            }
+        }
         let mut formulas: Vec<(Vec<&str>, &str)> = Vec::new();
         for (name, field) in entries("fields").filter_map(|(name, field)| Some((name.as_str()?, field))) {
             formulas.extend(field.as_str().map(|formula| (vec!["fields", name], formula)));
@@ -1915,16 +2013,15 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
                 written.push((note.clone(), edited));
             }
         }
-        if schema.columns.iter().any(|column| column.kind == Kind::Note) {
+        if schema.columns.iter().any(|column| column.kind.file().is_some()) {
             if let Ok(Some(mut table)) = Table::read(&files, &note) {
                 for (column, place) in table.columns() {
-                    let (Kind::Note, Some(place)) = (column.kind, place) else {
+                    let (Some(_), Some(place)) = (column.kind.file(), place) else {
                         continue;
                     };
                     for row in 0..table.rows.len() {
                         // A cell that names no file is no path to keep, and stays as it was written.
-                        let there = |link: &String| resolve(&note, link).is_some_and(|path| files.blobs.contains_key(&path));
-                        if let Some(link) = respelt(table.rows.get(row).get(place)).filter(there) {
+                        if let Some(link) = respelt(table.rows.get(row).get(place)).filter(|link| there(link)) {
                             table.rows.set(row, place, &link);
                         }
                     }
@@ -1952,12 +2049,17 @@ fn respelt_in(text: &str, place: &[&str], from: &str, to: &str) -> Option<String
         // The listing has every name as text, where the note may have a number.
         value = value.as_mapping_mut()?.iter_mut().find(|(name, _)| scalar(name).as_deref() == Some(*step))?.1;
     }
-    *value = to.into();
+    let is_listed = value.is_sequence();
+    match value.as_sequence_mut() {
+        Some(items) => *items.iter_mut().find(|item| item.as_str() == Some(from))? = to.into(),
+        None => *value = to.into(),
+    }
     // As each style of quotes spells it, and as plain text.
     let single = |text: &str| format!("'{}'", text.replace('\'', "''"));
     let double = |text: &str| serde_json::to_string(text).ok();
     let old = [double(from)?, single(from), from.to_owned()].map(|old| regex::escape(&old)).join("|");
-    let spelt = regex::Regex::new(&format!(r#"(?m){}['"]?[ \t]*:[ \t]*({old})"#, regex::escape(place.last()?))).ok()?;
+    let before = if is_listed { r"[\[,\s]".to_owned() } else { format!(r#"{}['"]?[ \t]*:[ \t]*"#, regex::escape(place.last()?)) };
+    let spelt = regex::Regex::new(&format!("(?m){before}({old})")).ok()?;
     let plain = to.chars().all(|letter| letter.is_alphanumeric() || "/._-".contains(letter));
     let start = text.find(&block)?;
     let renamed = spelt.captures_iter(&block).find_map(|found| {

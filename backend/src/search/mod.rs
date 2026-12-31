@@ -57,6 +57,23 @@ const FAILED_IMAGE_COUNT_SQL: &str =
              )
        );";
 
+/// The images there are to describe, which an icon is only if it was tried when they still were.
+const IMAGE_COUNT_SQL: &str =
+    "SELECT count(DISTINCT e.blob_id) FROM entry e
+     WHERE e.path NOT LIKE '.mory/%' AND e.path != '.mory'
+       AND e.mime_type IN (
+           'image/jpeg', 'image/png', 'image/webp', 'image/gif',
+           'image/bmp', 'image/tiff'
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM search_image_size s WHERE s.blob_id = e.blob_id
+             AND max(s.width, s.height) <= ?
+             AND NOT EXISTS (
+                 SELECT 1 FROM search_image_description d WHERE d.blob_id = e.blob_id
+                   AND d.model = ? AND d.prompt_version = ? AND d.preprocess = ? AND d.detail = ?
+             )
+       );";
+
 #[derive(Debug, Clone)]
 pub struct SearchConfig {
     pub index_dir: PathBuf,
@@ -678,7 +695,20 @@ impl SearchManager {
         .await?
         .into_iter()
         .collect::<HashMap<_, _>>();
-        let selected = match next_image(&snapshot.entries, &attempts, now) {
+        let untried = snapshot
+            .entries
+            .iter()
+            .filter(|entry| may_be_described(entry))
+            .map(|entry| entry.blob_id.as_str())
+            .filter(|blob| !attempts.contains_key(*blob));
+        let icons = self
+            .image_sizes(untried)
+            .await?
+            .into_iter()
+            .filter(|(_, (width, height))| image::is_icon(*width, *height))
+            .map(|(blob_id, _)| blob_id)
+            .collect::<HashSet<_>>();
+        let selected = match next_image(&snapshot.entries, &attempts, &icons, now) {
             NextImage::Due(entry) => entry.clone(),
             NextImage::RetryAt(retry) => return Ok(Wake::at(retry, now)),
             NextImage::Idle => return Ok(Wake::Never),
@@ -1169,11 +1199,14 @@ impl SearchManager {
         let (image_total, described_images, image_failed) = if let Some(model) =
             &self.config.vision_model
         {
-            let image_total: i64 = sqlx::query_scalar(
-                "SELECT count(DISTINCT blob_id) FROM entry
-                 WHERE path NOT LIKE '.mory/%' AND path != '.mory'
-                   AND mime_type IN ('image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp', 'image/tiff');",
-            ).fetch_one(&mut *snapshot).await?;
+            let image_total: i64 = sqlx::query_scalar(IMAGE_COUNT_SQL)
+                .bind(image::ICON_SIDE as i64)
+                .bind(model)
+                .bind(image::PROMPT_VERSION)
+                .bind(image::PREPROCESS_VERSION)
+                .bind(image::DETAIL)
+                .fetch_one(&mut *snapshot)
+                .await?;
             let described: i64 = sqlx::query_scalar(
                 "SELECT count(DISTINCT blob_id) FROM search_passage WHERE content_kind = 'image_description';",
             ).fetch_one(&mut *snapshot).await?;
@@ -1237,7 +1270,7 @@ impl SearchManager {
 
 impl SearchManager {
     /// The images of the listing that semantic search cannot find by what they show, or can find
-    /// only by their layout.
+    /// only by their layout. An icon is left out on purpose, and no fault to report.
     async fn image_report(&self) -> Result<ImageReport> {
         let snapshot = SearchSnapshot::read(&self.cache_db).await?;
         let commit = snapshot.commit.to_string();
@@ -1257,11 +1290,7 @@ impl SearchManager {
         let mut images = snapshot
             .entries
             .iter()
-            .filter(|entry| {
-                entry.path != ".mory"
-                    && !entry.path.starts_with(".mory/")
-                    && image::supported(&entry.mime_type, std::path::Path::new(&entry.path))
-            })
+            .filter(|entry| may_be_described(entry))
             .collect::<Vec<_>>();
         images.sort_by(|a, b| a.path.cmp(&b.path));
         let mut failures = HashMap::new();
@@ -1436,21 +1465,25 @@ enum NextImage<'a> {
     Idle,
 }
 
-/// The first image in the listing that can be described now, or else when one can be.
+/// Whether an entry is an image semantic search is to find by what it shows.
+fn may_be_described(entry: &SnapshotEntry) -> bool {
+    entry.path != ".mory"
+        && !entry.path.starts_with(".mory/")
+        && image::supported(&entry.mime_type, std::path::Path::new(&entry.path))
+}
+
+/// The first image in the listing that can be described now, or else when one can be. None of
+/// `icons`, by their blobs, is.
 fn next_image<'a>(
     entries: &'a [SnapshotEntry],
     attempts: &HashMap<String, ImageAttempt>,
+    icons: &HashSet<String>,
     now: i64,
 ) -> NextImage<'a> {
     let mut earliest_retry: Option<i64> = None;
-    for entry in entries {
-        if entry.path == ".mory"
-            || entry.path.starts_with(".mory/")
-            || !image::supported(&entry.mime_type, std::path::Path::new(&entry.path))
-        {
-            continue;
-        }
+    for entry in entries.iter().filter(|entry| may_be_described(entry)) {
         match attempts.get(&entry.blob_id) {
+            None if icons.contains(&entry.blob_id) => {},
             None => return NextImage::Due(entry),
             Some(attempt) if attempt.state == "pending" => match attempt.next_retry {
                 Some(retry) if retry > now => {
@@ -3063,6 +3096,37 @@ mod tests {
         assert_eq!(current, "new");
     }
 
+    /// A search over the images `pool` lists, whose descriptions nothing is asked for.
+    fn image_manager(directory: &std::path::Path, repo: Repository, pool: &SqlitePool) -> SearchManager {
+        SearchManager {
+            config: SearchConfig {
+                index_dir: directory.join("index"),
+                semantic_enabled: true,
+                embedding_model: "model".to_owned(),
+                embedding_dimensions: 2,
+                vision_model: Some("vision".to_owned()),
+            },
+            repo: Arc::new(std::sync::Mutex::new(repo)),
+            cache_db: pool.clone(),
+            cache_db_writer: pool.clone(),
+            lexical: RwLock::new(None),
+            status: RwLock::new(ManagerStatus {
+                state: "updating".to_owned(),
+                indexed_commit: None,
+                message: None,
+            }),
+            writer: AsyncMutex::new(()),
+            provider: Arc::new(DeterministicEmbeddingProvider),
+            provider_gate: AsyncMutex::new(()),
+            interactive_waiters: AtomicUsize::new(0),
+            vision_client: reqwest::Client::new(),
+            embedding_backoff: ProviderBackoff::new("Embedding"),
+            image_backoff: ProviderBackoff::new("Image description"),
+            force_rebuild: AtomicBool::new(false),
+            rebuild_requested: Notify::new(),
+        }
+    }
+
     #[tokio::test]
     async fn reports_the_images_search_cannot_read() {
         use sqlx::sqlite::SqlitePoolOptions;
@@ -3141,33 +3205,7 @@ mod tests {
             .await
             .unwrap();
         }
-        let manager = SearchManager {
-            config: SearchConfig {
-                index_dir: directory.path().join("index"),
-                semantic_enabled: true,
-                embedding_model: "model".to_owned(),
-                embedding_dimensions: 2,
-                vision_model: Some("vision".to_owned()),
-            },
-            repo: Arc::new(std::sync::Mutex::new(repo)),
-            cache_db: pool.clone(),
-            cache_db_writer: pool.clone(),
-            lexical: RwLock::new(None),
-            status: RwLock::new(ManagerStatus {
-                state: "updating".to_owned(),
-                indexed_commit: None,
-                message: None,
-            }),
-            writer: AsyncMutex::new(()),
-            provider: Arc::new(DeterministicEmbeddingProvider),
-            provider_gate: AsyncMutex::new(()),
-            interactive_waiters: AtomicUsize::new(0),
-            vision_client: reqwest::Client::new(),
-            embedding_backoff: ProviderBackoff::new("Embedding"),
-            image_backoff: ProviderBackoff::new("Image description"),
-            force_rebuild: AtomicBool::new(false),
-            rebuild_requested: Notify::new(),
-        };
+        let manager = image_manager(directory.path(), repo, &pool);
 
         let report = serde_json::to_value(manager.image_report().await.unwrap()).unwrap();
 
@@ -3607,8 +3645,10 @@ mod tests {
             image_entry("later.png", "later", "image/png"),
             image_entry("waiting.png", "waiting", "image/png"),
             image_entry("due.png", "due", "image/png"),
+            image_entry("icon.png", "icon", "image/png"),
             image_entry("new.png", "new", "image/png"),
         ];
+        let icons = HashSet::from(["icon".to_owned()]);
         let attempts = HashMap::from([
             ("ready".to_owned(), image_attempt("ready", None)),
             ("failed".to_owned(), image_attempt("failed", None)),
@@ -3617,7 +3657,7 @@ mod tests {
             ("due".to_owned(), image_attempt("pending", Some(100))),
         ]);
 
-        let next = |entries: &[SnapshotEntry], now| match next_image(entries, &attempts, now) {
+        let next = |entries: &[SnapshotEntry], now| match next_image(entries, &attempts, &icons, now) {
             NextImage::Due(entry) => format!("due {}", entry.path),
             NextImage::RetryAt(retry) => format!("retry at {retry}"),
             NextImage::Idle => "idle".to_owned(),
@@ -3627,6 +3667,75 @@ mod tests {
         assert_eq!(next(&entries[..6], 100), "retry at 101");
         assert_eq!(next(&entries[..6], 101), "due waiting.png");
         assert_eq!(next(&entries[..4], 100), "idle");
+        assert_eq!(next(&entries[7..8], 100), "idle");
+        assert!(image::is_icon(64, 16) && !image::is_icon(65, 16) && !image::is_icon(16, 65));
+    }
+
+    #[tokio::test]
+    async fn an_icon_is_neither_described_nor_waited_for() {
+        use sqlx::sqlite::SqlitePoolOptions;
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::init_cache_database(&mut pool.acquire().await.unwrap())
+            .await
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path().join("repo")).unwrap();
+        // The header of a PNG says its size, and is all that is read of it.
+        let png = |width: u32, height: u32| {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            png.extend(width.to_be_bytes());
+            png.extend(height.to_be_bytes());
+            png.extend([8, 6, 0, 0, 0]);
+            repo.blob(&png).unwrap().to_string()
+        };
+        let (icon, wide) = (png(64, 16), png(65, 16));
+        const LIST: &str = "INSERT INTO entry VALUES (?, ?, 0, 'image/png', '{}', NULL, 0, 0, 1, 0, '[]');";
+        sqlx::query(LIST).bind("icon.png").bind(&icon).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO cache_state VALUES ('commit_id', ?);")
+            .bind("1".repeat(40))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO search_state VALUES ('passage_commit', ?);")
+            .bind("1".repeat(40))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let manager = image_manager(directory.path(), repo, &pool);
+
+        assert_eq!(manager.ingest_image_description().await.unwrap(), Wake::Never);
+        let tried: i64 = sqlx::query_scalar("SELECT count(*) FROM search_image_description;")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tried, 0);
+        let status = manager.semantic_status_for(Oid::from_str(&"1".repeat(40)).unwrap()).await.unwrap();
+        assert_eq!((status.state.as_str(), status.total), ("ready", 0));
+
+        sqlx::query(LIST).bind("wide.png").bind(wide).execute(&pool).await.unwrap();
+        let status = manager.semantic_status_for(Oid::from_str(&"1".repeat(40)).unwrap()).await.unwrap();
+        assert_eq!((status.state.as_str(), status.total), ("indexing", 1));
+
+        // One described before icons were left out stays among the images there are.
+        sqlx::query(
+            "INSERT INTO search_image_description
+             (blob_id, model, prompt_version, preprocess, detail, state, last_used)
+             VALUES (?, 'vision', ?, ?, ?, 'ready', 0);",
+        )
+        .bind(icon)
+        .bind(image::PROMPT_VERSION)
+        .bind(image::PREPROCESS_VERSION)
+        .bind(image::DETAIL)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let status = manager.semantic_status_for(Oid::from_str(&"1".repeat(40)).unwrap()).await.unwrap();
+        assert_eq!(status.total, 2);
     }
 
     #[test]

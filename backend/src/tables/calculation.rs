@@ -254,7 +254,15 @@ impl<'a> Calculation<'a> {
                 [relation, rest @ ..] => {
                     let there = self.named_by(csv, relation)?;
                     let rows = self.rows_by_key(&there)?;
-                    let cells = self.cells_of(&there, &Expression::Name(rest.to_vec()))?;
+                    let named = Expression::Name(rest.to_vec());
+                    let mut cells = self.cells_of(&there, &named)?;
+                    // The path of a file is from the directory of the table that holds it.
+                    if !super::is_beside(&there, csv) && self.kind_of(&there, &named)?.file().is_some() {
+                        cells = Rc::new(cells.iter().map(|cell| match cell {
+                            Value::Text(path) => Value::Text(super::named_from(&there, csv, path)),
+                            other => other.clone(),
+                        }).collect());
+                    }
                     self.column(csv, relation)?
                         .iter()
                         .map(|key| match key {

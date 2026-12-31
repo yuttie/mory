@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { linkedFile } from '@/note-links';
+import { linkedFile, namedFile } from '@/note-links';
 
 describe('linkedFile', () => {
     it('reads a link that starts with a slash from the repository root', () => {
@@ -74,5 +74,15 @@ describe('linkedFile', () => {
         'plot-2024-01-01T09:30.png',
     ])('names no file of the repository by %s', (href) => {
         expect(linkedFile(href, 'linux/notifications.md')).toBeNull();
+    });
+});
+
+describe('namedFile', () => {
+    it('finds a file as a link does, by the name it has', () => {
+        expect(namedFile('photos/pen.png', 'log/item.md')).toBe('log/photos/pen.png');
+        expect(namedFile('../pen.png', 'log/item.md')).toBe('pen.png');
+        expect(namedFile('/50%20off #1?.png', 'log/item.md')).toBe('50%20off #1?.png');
+        expect(namedFile('shot-2026-01-01T09:30.png', 'log/item.md')).toBe('log/shot-2026-01-01T09:30.png');
+        expect(namedFile('../../pen.png', 'log/item.md')).toBeNull();
     });
 });

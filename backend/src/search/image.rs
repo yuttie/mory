@@ -21,6 +21,9 @@ pub const SENT_SIDE: u64 = 2048;
 /// sent. Text in an image sent at a quarter of its size was transcribed in full; in one sent at a
 /// fourteenth it was not legible at all.
 const LEGIBLE_REDUCTION: u64 = 5;
+/// The longest side of an icon, such as one a web site shows beside its name. It holds no text and
+/// little a search would ask for, and a table may name thousands, each of which would cost a request.
+pub const ICON_SIDE: u64 = 64;
 // What an image may decode to, as a small server must hold it beside moried, Git and a web server.
 // A decoder keeps buffers the limits below do not count, up to 8 bytes a pixel for a progressive
 // CMYK JPEG, so at this bound ImageMagick peaks at about 320 MB resident and spills at most 530 MB
@@ -267,6 +270,10 @@ pub fn sent_size(width: u64, height: u64) -> (u64, u64) {
     }
     let scaled = |side: u64| ((side * SENT_SIDE + longest / 2) / longest).max(1);
     (scaled(width), scaled(height))
+}
+
+pub fn is_icon(width: u64, height: u64) -> bool {
+    width.max(height) <= ICON_SIDE
 }
 
 /// Whether an image is scaled down so far to be sent that text in it is likely too small to read,

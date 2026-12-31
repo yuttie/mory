@@ -232,7 +232,18 @@
                             v-bind:key="column.name"
                             v-bind:class="{ number: isNumeric(column) }"
                         >
-                            {{ cellText(column, row[column.name] ?? '') }}
+                            <TableImage
+                                v-if="column.type === 'image' && (row[column.name] ?? '') !== ''"
+                                class="image"
+                                v-bind:path="row[column.name]"
+                                v-bind:note="holder"
+                                v-bind:table="held.table"
+                            >
+                                {{ row[column.name] }}
+                            </TableImage>
+                            <template v-else>
+                                {{ cellText(column, row[column.name] ?? '') }}
+                            </template>
                         </td>
                     </tr>
                     <tr
@@ -323,6 +334,15 @@
                                 >
                                     {{ held.table.rows[place][at].replace(/^.*\//, '').replace(/\.md$/, '') }}
                                 </router-link>
+                                <TableImage
+                                    v-else-if="column.type === 'image'"
+                                    class="image"
+                                    v-bind:path="held.table.rows[place][at]"
+                                    v-bind:note="holder"
+                                    v-bind:table="held.table"
+                                >
+                                    {{ held.table.rows[place][at] }}
+                                </TableImage>
                                 <template v-else-if="column.type === 'choice' || column.type === 'choices'">
                                     <span
                                         v-for="choice of column.type === 'choice' ? [held.table.rows[place][at]] : choicesOf(held.table.rows[place][at])"
@@ -400,9 +420,10 @@ import {
     mdiUnfoldLessHorizontal, mdiUnfoldMoreHorizontal,
 } from '@mdi/js';
 
+import TableImage from '@/components/TableImage.vue';
 import TableRowDialog from '@/components/TableRowDialog.vue';
 import { routeForMime } from '@/file-route';
-import { linkedFile } from '@/note-links';
+import { namedFile } from '@/note-links';
 import { presentIn } from '@/present';
 import { useAppStore } from '@/stores/app';
 import { useFilesStore } from '@/stores/files';
@@ -434,6 +455,8 @@ const ALL_ROWS = ' ';
 
 const csv = computed(() => csvPathOf(props.path));
 const held = computed(() => tables.of(csv.value));
+// What the paths its cells hold are from the directory of.
+const holder = computed(() => held.value.table?.note ?? csv.value);
 // The file that does not read, of those the table is in: moried begins by naming it.
 const unread = computed(() => files.entries.find((entry) => entry.path.endsWith('.csv') && held.value.error?.startsWith(`${entry.path} `))?.path ?? csv.value);
 const query = ref<string | null>('');
@@ -615,6 +638,10 @@ watch(() => [...new Set((held.value.table?.row_actions ?? []).flatMap((action) =
 // an unchanged table in a few bytes.
 function reload(): void {
     void tables.load(csv.value);
+    // The images it names may be others now, as the listing says by their versions.
+    files.refresh().catch(() => {
+        // The table says why it could not be read, and the images stay as they are.
+    });
 }
 onMounted(() => window.addEventListener('focus', reload));
 onUnmounted(() => {
@@ -672,9 +699,9 @@ function cellText(column: TableColumn, value: string): string {
     return shownText(column, value);
 }
 
-function noteAt(link: string): RouteLocationRaw | null {
-    const file = linkedFile(encodeURI(link).replace(/[?#]/g, encodeURIComponent), held.value.table?.note ?? csv.value);
-    return file === null ? null : routeForMime(file.path, 'text/markdown');
+function noteAt(path: string): RouteLocationRaw | null {
+    const file = namedFile(path, holder.value);
+    return file === null ? null : routeForMime(file, 'text/markdown');
 }
 
 function onRowClick(event: MouseEvent, place: number): void {
@@ -913,6 +940,19 @@ td.actions {
     border-radius: 8px;
     background: rgba(var(--v-theme-on-surface), 0.08);
     line-height: 1.5;
+}
+
+// Within the row, whose height says where the rows not drawn would be.
+.image {
+    display: inline-block;
+    max-width: 100%;
+    max-height: 26px;
+    vertical-align: middle;
+
+    // Its name is no text of the row, to be seen for a moment before its turn to be fetched.
+    &:not([src]) {
+        visibility: hidden;
+    }
 }
 
 .to-row {

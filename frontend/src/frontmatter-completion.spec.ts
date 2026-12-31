@@ -384,7 +384,7 @@ describe('completionsAt, a table', () => {
 
     it('offers the types a column may have by its name alone', () => {
         const offered = labels(table('    day: |\n'));
-        expect(offered).toEqual(expect.arrayContaining(['text', 'number', 'date', 'note']));
+        expect(offered).toEqual(expect.arrayContaining(['text', 'number', 'date', 'note', 'image']));
         expect(offered).not.toContain('relation');
     });
 

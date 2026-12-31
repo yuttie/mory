@@ -20,6 +20,7 @@ read:
               item: { type: relation, to: item.csv }
               link: url
               memo: note
+              photo: image
     # A key left empty is not set.
     - table:
           key:
@@ -35,6 +36,7 @@ read:
               count: { type: integer, default: '1234567890123456', unit: 100 }
               item: { type: relation, to: item.csv, default: true }
               memo: { type: note, default: 2026 }
+              photo: { type: image, required: true, default: photos/none.PNG }
               link: { type: url, default: 'HTTPS://example.com/' }
               tags: { type: choices, default: a;b }
               size: { type: choice, options: [1, 2], default: '1' }
@@ -79,6 +81,18 @@ read:
               one: { where: { day: [2026-12-20, 2026-12-21], at: '2026-12-20 08:00:00+09:00', slot: [am, ''], tags: x;y, done: false, name: =x, n: 1.5, twice: three } }
     # White space around what quotes hold is no part of it.
     - table: { fields: { a: number, b: { formula: ' =a + 1 ' }, day: date }, views: { x: { where: { day: ['last 10d '] } } } }
+    # Every ending an image may have.
+    - table:
+          fields:
+              a: { type: image, default: a.png }
+              b: { type: image, default: a.jpg }
+              c: { type: image, default: a.jpeg }
+              d: { type: image, default: a.gif }
+              e: { type: image, default: a.webp }
+              f: { type: image, default: a.avif }
+              g: { type: image, default: a.svg }
+              h: { type: image, default: a.bmp }
+              i: { type: image, default: a.ico }
 refused:
     - table: { fields: { day: date, twice: { formula: day * 2 } } }
     - table: { fields: { a: number, b: { formula: =a, type: number } } }
@@ -88,6 +102,7 @@ refused:
     - table: { fields: { a: = } }
     - table: { fields: { b: =1 + 2 } }
     - table: { key: b, fields: { a: number, b: =a } }
+    - table: { key: photo, fields: { photo: image } }
     - table: { fields: { a: number }, views: [a] }
     - table: { fields: { a: number }, views: { x: [a] } }
     - table: { fields: { a: number }, views: { x: { group: b } } }
@@ -183,6 +198,11 @@ refused:
     - table: { fields: { weight: { type: number, default: 12345678901234567 } } }
     - table: { fields: { link: { type: url, default: 'https://example.com:99999/' } } }
     - table: { fields: { at: { type: datetime, default: 2026-12-24 } } }
+    - table: { fields: { photo: { type: image, default: note.md } } }
+    - table: { fields: { photo: { type: image, default: "a\0.png" } } }
+    - table: { fields: { photo: { type: image, unit: px } } }
+    - table: { fields: { photo: image }, actions: { x: { set: { photo: note.md } } } }
+    - table: { fields: { photo: image }, views: { x: { where: { photo: note.md } } } }
     - table: { fields: { '': text } }
     - table: { fields: { weight: { type: number, units: kg } } }
     - table: { fields: { weight: { type: number, units: } } }

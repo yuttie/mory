@@ -119,6 +119,13 @@ describe('placesOf', () => {
         expect(placesOf(table, 'tape', null)).toEqual([]);
     });
 
+    it('looks for no word in the path of an image, which is not shown', () => {
+        const columns = [column('name', 'text'), column('photo', 'image')];
+        const rows = [['pen', 'photos/paper.png'], ['paper', 'photos/pen.png']];
+        expect(placesOf({ columns, rows }, 'pen', null)).toEqual([0]);
+        expect(placesOf({ columns, rows }, 'png', null)).toEqual([]);
+    });
+
     it('takes a column gone since for none', () => {
         expect(placesOf(table, '', { column: 9, descending: false })).toEqual([3, 2, 1, 0]);
     });
@@ -131,6 +138,8 @@ describe('faultOf', () => {
         expect(faultOf(column('a', 'number'), '-1.5', false)).toBeNull();
         expect(faultOf(column('a', 'url'), 'javascript:alert(1)', false)).not.toBeNull();
         expect(faultOf(column('a', 'url'), 'https://example.com/', false)).toBeNull();
+        expect(faultOf(column('a', 'image'), 'note.md', false)).not.toBeNull();
+        expect(faultOf(column('a', 'image'), '/photos/pen.JPG', false)).toBeNull();
     });
 
     it('needs a value where one is required, and for the key', () => {
@@ -159,7 +168,11 @@ describe('datetimeText', () => {
 });
 
 it('gives a column the width of its longest text, within bounds', () => {
-    const [narrow, wide] = widthsOf({ columns: [column('a', 'text'), column('b', 'text')], rows: [['x', 'あ'.repeat(100)]] });
+    const [narrow, wide, pictured] = widthsOf({
+        columns: [column('a', 'text'), column('b', 'text'), column('c', 'image')],
+        rows: [['x', 'あ'.repeat(100), 'photos/fern-in-the-shade.png']],
+    });
+    expect(pictured).toBe(narrow);
     expect(narrow).toBe(64);
     expect(wide).toBe(320);
 });

@@ -5,7 +5,7 @@
 import { daysAfter } from '@/present';
 import { taskInstant, withOffset } from '@/urgency';
 
-export type ColumnType = 'text' | 'integer' | 'number' | 'date' | 'datetime' | 'checkbox' | 'choice' | 'choices' | 'relation' | 'url' | 'note';
+export type ColumnType = 'text' | 'integer' | 'number' | 'date' | 'datetime' | 'checkbox' | 'choice' | 'choices' | 'relation' | 'url' | 'note' | 'image';
 
 export interface TableColumn {
     name: string;
@@ -202,12 +202,14 @@ export interface Ordering {
     descending: boolean;
 }
 
-/// The places of the rows to show: those with every word of `query` in some cell, in either case,
+/// The places of the rows to show: those with every word of `query` in the texts shown, in either case,
 /// and in the order asked for, or without one the last first, which is what was just recorded.
 export function placesOf(table: Pick<Table, 'columns' | 'rows'>, query: string, ordering: Ordering | null, among: number[] = [...table.rows.keys()]): number[] {
     const words = query.toLowerCase().split(/\s+/u).filter((word) => word !== '');
+    // An image is shown, and not the path it is at.
+    const read = table.columns.flatMap(({ type }, at) => (type === 'image' ? [] : [at]));
     const places = words.length === 0 ? [...among] : among.filter((place) => {
-        const text = table.rows[place].join('\n').toLowerCase();
+        const text = read.map((at) => table.rows[place][at]).join('\n').toLowerCase();
         return words.every((word) => text.includes(word));
     });
     if (ordering === null || table.columns[ordering.column] === undefined) {
@@ -425,8 +427,13 @@ function comparisonOf(type: ColumnType): (a: string, b: string) => number {
 
 const orLast = (value: number): number => (Number.isNaN(value) ? Number.MAX_VALUE : value);
 
+/// Whether a file of this name is an image a column may name, as `IMAGES` in `backend/src/tables.rs` says.
+export function isImageName(path: string): boolean {
+    return /\.(?:png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(path);
+}
+
 /// Why `value` cannot be what the column holds, as far as can be told without asking moried: a row
-/// named in another table, and a note, are moried's to look for.
+/// named in another table, and a file, are moried's to look for.
 export function faultOf(column: TableColumn, value: string, isKey: boolean): string | null {
     if (value === '') {
         return column.required || isKey ? 'Required' : null;
@@ -442,6 +449,8 @@ export function faultOf(column: TableColumn, value: string, isKey: boolean): str
                 : null;
         case 'url':
             return /^https?:\/\/[^\s]+$/i.test(value) ? null : 'An http or https address';
+        case 'image':
+            return isImageName(value) ? null : 'The path of an image, such as a .png or a .jpg';
         default:
             return null;
     }
@@ -464,8 +473,9 @@ export function datetimeText(value: string, zone: string): string {
 export function widthsOf(table: Pick<Table, 'columns' | 'rows'>, totals: Record<string, string> = {}, sample = 200): number[] {
     return table.columns.map((column, index) => {
         let longest = Math.max(textWidth(column.name) + 2, textWidth(shownText(column, totals[column.name] ?? '')) + 1);
+        // An image is drawn to fit, so it asks for no more than the least a column has.
         for (const row of [...table.rows.slice(0, sample), ...table.rows.slice(-sample)]) {
-            longest = Math.max(longest, column.type === 'datetime' ? 19 : textWidth(shownText(column, row[index].slice(0, 60))));
+            longest = Math.max(longest, column.type === 'datetime' ? 19 : column.type === 'image' ? 0 : textWidth(shownText(column, row[index].slice(0, 60))));
         }
         return Math.min(320, Math.max(64, Math.ceil(longest * 7.5) + 24));
     });

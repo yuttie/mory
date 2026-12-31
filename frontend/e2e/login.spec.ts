@@ -221,6 +221,24 @@ test('leaves a search for a file as it was typed', async ({ context, page }) => 
     await expect(palette.getByRole('option', { name: /Template/ }).first()).toBeVisible();
 });
 
+test('draws the images of a table that were refused as the session expired', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    await mockBackend(context, {
+        'plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n---\n\n# Plants\n',
+        'plants.csv': 'name,photo\nfern,fern.png\n',
+    });
+    let expired = true;
+    await context.route(`${API_URL}files/**`, (route) => (expired
+        ? route.fulfill({ status: 401 })
+        : route.fulfill({ body: '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>', contentType: 'image/svg+xml' })));
+    await page.goto('/note/plants.md');
+    await expect(page.getByRole('cell', { name: 'fern.png' })).toBeVisible();
+    await comeBackExpired(page);
+    expired = false;
+    await logIn(page);
+    await expect(page.getByRole('img', { name: 'fern' })).toHaveJSProperty('naturalWidth', 30);
+});
+
 test('shows no settings before the first login', async ({ context, page }) => {
     await mockBackend(context, NOTES);
     await context.addInitScript(() => {

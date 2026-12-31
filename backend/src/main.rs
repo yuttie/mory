@@ -1436,7 +1436,37 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     partial.persist(path).map(|_| ()).map_err(|error| error.error)
 }
 
+/// The largest image served as it is. A conversion saves little of one so small, and most are icons
+/// or line drawings, which come out of it blurred and in other colours.
+const SMALL_IMAGE: usize = 32 * 1024;
+
+/// Whether an image is served as the file it is: a small one of a type every browser draws, and an
+/// ICO of any size, as it holds one icon in several sizes and is converted to an animation of them.
+/// An SVG is converted, as a browser given its address would run a script in it.
+fn is_served_whole(content: &[u8], path: &Path) -> bool {
+    mime_guess::from_path(path).first().is_some_and(|mime| match mime.essence_str() {
+        "image/x-icon" => true,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/bmp" => content.len() <= SMALL_IMAGE,
+        _ => false,
+    })
+}
+
+/// How many images are converted at once, each by a process of its own. A page may show dozens, which
+/// is more than a small server has room to convert at once.
+static CONVERSIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+/// The image converted before, where the cache holds it.
+async fn converted_before(cache_path: &Path) -> Option<Response> {
+    let mut res = tokio::fs::read(cache_path).await.ok()?.into_response();
+    res.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
+    Some(res)
+}
+
 async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
+    if is_served_whole(&content, path) {
+        return content_response(content, path);
+    }
+
     // Build cache path
     let cache_root = PathBuf::from(env::var("MORIED_IMAGE_CACHE_DIR")
         .expect("MORIED_IMAGE_CACHE_DIR must be set"));
@@ -1445,18 +1475,13 @@ async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
     let hex = base16ct::lower::encode_str(&hash, &mut buf).unwrap();
     let cache_path = cache_root.join(&hex);
 
-    // If we already have a webp in cache, serve it
-    if let Ok(meta) = tokio::fs::metadata(&cache_path).await {
-        if meta.is_file() {
-            if let Ok(cached) = tokio::fs::read(&cache_path).await {
-                let mut res = cached.into_response();
-                res.headers_mut().insert(
-                    header::CONTENT_TYPE,
-                    "image/webp".parse().unwrap(),
-                );
-                return res;
-            }
-        }
+    if let Some(res) = converted_before(&cache_path).await {
+        return res;
+    }
+    let _turn = CONVERSIONS.acquire().await;
+    // Another request for it may have had the turn before this one.
+    if let Some(res) = converted_before(&cache_path).await {
+        return res;
     }
 
     // Otherwise write a temp file, call `convert`, cache & serve
@@ -1469,7 +1494,12 @@ async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
         .arg("-quality")
         .arg("1")
         .arg("webp:-")
+        // It leaves the files it keeps the pixels of a large image in as it is stopped.
+        .env("MAGICK_TEMPORARY_PATH", tmp_dir.path())
         .stdout(Stdio::piped())
+        // The turn of a client that has disconnected goes to another, and its process must not go on
+        // beside that one's.
+        .kill_on_drop(true)
         .spawn()
         .unwrap()
         .wait_with_output()
@@ -1492,9 +1522,17 @@ async fn serve_image_content(content: Vec<u8>, path: &Path) -> Response {
         );
         res
     } else {
-        // Fallback to original image bytes + mime
-        content_response(content, &path)
+        unconverted_response(content, &path)
     }
+}
+
+/// An image that could not be converted, as the file it is. A browser given the address of an SVG
+/// runs the scripts in it, as the web app's own where one server serves both, and one from elsewhere
+/// may have been made impossible to convert on purpose, so the browser is told to run none.
+fn unconverted_response(content: Vec<u8>, path: &Path) -> Response {
+    let mut res = content_response(content, path);
+    res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+    res
 }
 
 async fn get_files_path(

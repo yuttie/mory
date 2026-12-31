@@ -465,6 +465,150 @@ fn a_cell_that_names_no_note_is_left_as_its_table_moves() {
     assert_eq!(text(&fixture, "base/of/item.csv"), "name,price,memo\npen,120,in a box of ten\nglue,90,/note.md\n");
 }
 
+const PLANTS_NOTE: &str = "---\ntable:\n    key: name\n    fields:\n        name: text\n        photo: image\n        shown: =photo\n---\n# Plants\n";
+
+/// A fixture with the table `garden/plants.md`, whose rows name the images beside it.
+fn pictured() -> RepoFixture {
+    let fixture = fixture();
+    let rows = "name,photo\nfern,plants/fern.png\nmoss,/moss.JPG\nreed,\n";
+    for (path, content) in [("garden/plants.md", PLANTS_NOTE), ("garden/plants/fern.png", "png"), ("moss.JPG", "jpg"), ("garden/plants.csv", rows)] {
+        crate::models::commit_save(&fixture.repo, path, content.as_bytes(), "By hand").unwrap();
+    }
+    fixture
+}
+
+#[test]
+fn a_cell_names_an_image_that_is_there() {
+    let fixture = pictured();
+    assert_eq!(messages(&view_of(&fixture, "garden/plants.csv")), Vec::<String>::new());
+    // Its path is from the table that names it, which a column worked out may not be of.
+    assert_eq!(view_of(&fixture, "garden/plants.csv").columns.iter().map(|column| column.kind).collect::<Vec<_>>(), [Kind::Text, Kind::Image, Kind::Text]);
+    make(&fixture, "garden/plants.csv", &[update(2, &[("photo", "../moss.JPG")])]);
+
+    let before = version(&fixture, "garden/plants.csv");
+    for (value, why) in [
+        ("plants/reed.png", "photo: there is no image at plants/reed.png."),
+        ("/note.md", "photo: \"/note.md\" is not the name of an image, which ends with one of .png,"),
+        ("https://example.com/reed.png", "photo: there is no image at https://example.com/reed.png."),
+    ] {
+        let said = refused(&fixture, "garden/plants.csv", &before, &[update(2, &[("photo", value)])]);
+        assert!(said.starts_with(why), "{value}: {said}");
+    }
+
+    crate::models::commit_delete(&fixture.repo, "moss.JPG", "By hand", None).unwrap();
+    assert_eq!(messages(&view_of(&fixture, "garden/plants.csv")), ["There is no image at /moss.JPG.", "There is no image at ../moss.JPG."]);
+}
+
+#[test]
+fn an_image_a_row_names_is_named_wherever_either_moves() {
+    let fixture = pictured();
+    // The images in the folder of the table's note go with it, and the ones elsewhere stay.
+    commit_note_move(&fixture.repo, "garden/plants.md", Destination::Into(""), None, false).unwrap().unwrap();
+    assert_eq!(text(&fixture, "plants/fern.png"), "png");
+    assert_eq!(text(&fixture, "plants.csv"), "name,photo\nfern,plants/fern.png\nmoss,/moss.JPG\nreed,\n");
+    commit_rename_in_place(&fixture.repo, "plants.md", "herbs.md", None, false).unwrap().unwrap();
+    assert_eq!(text(&fixture, "herbs.csv"), "name,photo\nfern,herbs/fern.png\nmoss,/moss.JPG\nreed,\n");
+
+    commit_rename_in_place(&fixture.repo, "moss.JPG", "moss-1.jpg", None, false).unwrap().unwrap();
+    assert_eq!(text(&fixture, "herbs.csv"), "name,photo\nfern,herbs/fern.png\nmoss,/moss-1.jpg\nreed,\n");
+    assert_eq!(messages(&view_of(&fixture, "herbs.csv")), Vec::<String>::new());
+}
+
+#[test]
+fn an_image_a_schema_gives_is_named_wherever_either_moves() {
+    let fixture = fixture();
+    let note = |default: &str, set: &str, wanted: &str| format!(
+        "table:\n    fields:\n        name: text\n        photo: {{ type: image, default: {default} }}\n    actions:\n        Fern: {{ set: {{ name: fern, photo: {set} }} }}\n    views:\n        Unseen:\n            where: {{ photo: {wanted} }}\n---\n# Plants\n",
+    );
+    let before = format!("---\n{}", note("none.png", "plants/fern.png", "../none.png"));
+    for (path, content) in [("garden/plants.md", &before[..]), ("garden/none.png", "a"), ("garden/plants/fern.png", "b"), ("none.png", "c")] {
+        crate::models::commit_save(&fixture.repo, path, content.as_bytes(), "By hand").unwrap();
+    }
+    commit_note_move(&fixture.repo, "garden/plants.md", Destination::Into(""), None, false).unwrap().unwrap();
+    assert!(text(&fixture, "plants.md").ends_with(&note("garden/none.png", "plants/fern.png", "none.png")));
+    make(&fixture, "plants.csv", &[add(&[("name", "reed")])]);
+    commit_rename_in_place(&fixture.repo, "garden/none.png", "blank.png", None, false).unwrap().unwrap();
+    assert!(text(&fixture, "plants.md").ends_with(&note("garden/blank.png", "plants/fern.png", "none.png")));
+    make(&fixture, "plants.csv", &[add(&[("name", "moss")])]);
+    assert_eq!(text(&fixture, "plants.csv"), "name,photo\nreed,garden/blank.png\nmoss,garden/blank.png\n");
+}
+
+#[test]
+fn an_image_a_new_row_begins_with_is_reported_where_none_is_there() {
+    let fixture = pictured();
+    let note = "---\ntable:\n    fields:\n        name: text\n        photo: { type: image, default: none.png }\n    actions:\n        Fern: { set: { photo: plants/fern.png } }\n        Reed: { set: { photo: plants/reed.png } }\n---\n# Plants\n";
+    crate::models::commit_delete(&fixture.repo, "garden/plants.md", "By hand", None).unwrap();
+    crate::models::commit_save(&fixture.repo, "garden/plants.md", note.as_bytes(), "By hand").unwrap();
+    assert_eq!(messages(&view_of(&fixture, "garden/plants.csv")), [
+        "There is no image at none.png, the default of photo, so a new row that names no other is refused.",
+        "There is no image at plants/reed.png, which the action Reed sets photo to.",
+    ]);
+}
+
+/// A formula is no path, and what it comes to is asked as the row is added.
+#[test]
+fn an_image_an_action_works_out_is_not_taken_for_a_path() {
+    let fixture = pictured();
+    let note = "---\ntable:\n    fields:\n        plant: { type: relation, to: ../garden/plants.csv }\n        photo: image\n        first: =plant.photo\n    row_actions:\n        Again: { set: { plant: =plant, photo: =plant.photo } }\n        See: { into: ../garden/seen.csv, set: { photo: =first } }\n        Moss: { into: ../garden/seen.csv, set: { photo: none.png } }\n---\n# Visits\n";
+    crate::models::commit_save(&fixture.repo, "visits/day.md", note.as_bytes(), "By hand").unwrap();
+    crate::models::commit_save(&fixture.repo, "garden/seen.md", b"---\ntable:\n    fields:\n        photo: image\n---\n# Seen\n", "By hand").unwrap();
+    make(&fixture, "visits/day.csv", &[add(&[("plant", "fern")])]);
+    let visits = view_of(&fixture, "visits/day.csv");
+    assert_eq!(messages(&visits), ["There is no image at none.png, which the action Moss sets photo to."]);
+    let shown = visits.columns.iter().position(|column| column.name == "first").unwrap();
+    assert_eq!(visits.rows[0][shown], "/garden/plants/fern.png");
+    // Each path is from the directory of the table that holds it.
+    let act = |action: &str, into: &str| {
+        act(&fixture.repo, "visits/day.csv", Versions { own: &version(&fixture, "visits/day.csv"), into: Some(&version(&fixture, into)) }, action, Some(0), &Values::new(), None).unwrap().unwrap()
+    };
+    act("Again", "visits/day.csv");
+    assert_eq!(text(&fixture, "visits/day.csv"), "plant,photo\nfern,\nfern,/garden/plants/fern.png\n");
+    act("See", "garden/seen.csv");
+    assert_eq!(text(&fixture, "garden/seen.csv"), "photo\n/garden/plants/fern.png\n");
+}
+
+#[test]
+fn paths_in_a_list_or_for_another_table_follow_too() {
+    let fixture = pictured();
+    let note = |fern: &str, moss: &str, seen: &str, blank: &str| format!(
+        "---\ntable:\n    fields:\n        name: text\n        photo: {{ type: image, default: {blank} }}\n    views:\n        Both:\n            where: {{ photo: [{fern}, {moss}] }}\n        Listed:\n            where:\n                photo:\n                    - {moss}\n                    - {fern}\n    row_actions:\n        See: {{ into: ../visits/day.csv, set: {{ photo: {seen} }} }}\n---\n# Plants\n",
+    );
+    crate::models::commit_save(&fixture.repo, "visits/day.md", b"---\ntable:\n    fields:\n        photo: image\n---\n# Visits\n", "By hand").unwrap();
+    for (path, content) in [("visits/none.png", "a"), ("garden/none.png", "b")] {
+        crate::models::commit_save(&fixture.repo, path, content.as_bytes(), "By hand").unwrap();
+    }
+    crate::models::commit_delete(&fixture.repo, "garden/plants.md", "By hand", None).unwrap();
+    crate::models::commit_save(&fixture.repo, "garden/plants.md", note("plants/fern.png", "/moss.JPG", "none.png", "none.png").as_bytes(), "By hand").unwrap();
+    let rename = |path: &str, name: &str| commit_rename_in_place(&fixture.repo, path, name, None, false).unwrap().unwrap();
+    rename("garden/plants/fern.png", "shade.png");
+    rename("moss.JPG", "wet.JPG");
+    rename("visits/none.png", "blank.png");
+    // No image any more, which the column would not be read with: it is said to be gone instead.
+    rename("garden/none.png", "none.txt");
+    let made = text(&fixture, "garden/plants.md");
+    assert!(made.ends_with(&note("plants/shade.png", "/wet.JPG", "blank.png", "none.png")[4..]), "{made}");
+    assert_eq!(messages(&view_of(&fixture, "garden/plants.csv")), ["There is no image at none.png, the default of photo, so a new row that names no other is refused."]);
+}
+
+/// The path is from the directory of each table's note.
+#[test]
+fn an_action_names_an_image_from_where_the_other_table_is() {
+    let fixture = pictured();
+    let note = PLANTS_NOTE.replace("---\n# Plants", "    row_actions:\n        See: { into: ../visits/day.csv, set: { photo: =photo } }\n---\n# Plants");
+    crate::models::commit_delete(&fixture.repo, "garden/plants.md", "By hand", None).unwrap();
+    crate::models::commit_save(&fixture.repo, "garden/plants.md", note.as_bytes(), "By hand").unwrap();
+    crate::models::commit_save(&fixture.repo, "visits/day.md", b"---\ntable:\n    fields:\n        photo: image\n---\n# Visits\n", "By hand").unwrap();
+    // One of the same name there is another image.
+    crate::models::commit_save(&fixture.repo, "visits/plants/fern.png", b"another", "By hand").unwrap();
+    for row in 0..2 {
+        let (own, into) = (version(&fixture, "garden/plants.csv"), version(&fixture, "visits/day.csv"));
+        act(&fixture.repo, "garden/plants.csv", Versions { own: &own, into: Some(&into) }, "See", Some(row), &Values::new(), None).unwrap().unwrap();
+    }
+    // Whoever reads the table is told what is set, however it is come by.
+    assert_eq!(view_of(&fixture, "garden/plants.csv").row_actions[0].set[0].text.as_deref(), Some("=photo"));
+    assert_eq!(text(&fixture, "visits/day.csv"), "photo\n/garden/plants/fern.png\n/moss.JPG\n");
+}
+
 #[test]
 fn a_table_without_a_row_yet_follows_and_is_followed() {
     let fixture = fixture();

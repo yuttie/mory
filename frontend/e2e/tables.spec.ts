@@ -1090,3 +1090,231 @@ test('takes nothing in the fields while an action waits for moried, and keeps th
     expect(repository.tableChanges).toMatchObject([{ changes: [{ kind: 'update', values: { note: 'yes' } }] }]);
     expect(Object.keys((repository.tableChanges[0].changes[0] as { values: object }).values)).toEqual(['note']);
 });
+
+test('draws the image a cell names, larger in the form of its row, and gives the path of one not there', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    await mockBackend(context, {
+        'garden/plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n---\n\n# Plants\n',
+        'garden/plants.csv': 'name,photo\nfern,photos/fern #1.png\nmoss,/moss.png\nreed,\n',
+        'garden/photos/fern #1.png': '',
+    });
+    const drawing = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="green"/></svg>';
+    // Registered after `mockBackend`, so it answers before the catch-all.
+    await context.route(`${API_URL}files/**`, (route) => (route.request().url().startsWith(`${API_URL}files/garden/photos/fern`)
+        ? route.fulfill({ body: drawing, contentType: 'image/svg+xml' })
+        : route.fulfill({ status: 404 })));
+    await page.goto('/note/garden/plants.md');
+    const [reed, moss, fern] = [0, 1, 2].map((place) => rows(page).nth(place));
+    const listed = fern.getByRole('img', { name: 'fern #1' });
+    await expect(listed).toHaveJSProperty('naturalWidth', 300);
+    await expect(listed).toHaveAttribute('src', new RegExp(`^${API_URL}files/garden/photos/fern%20%231\\.png\\?version=[^/?#]+$`));
+    // Every row is as tall as another, or those out of sight would not be where they are taken to be.
+    expect((await fern.boundingBox())!.height).toBe((await reed.boundingBox())!.height);
+    await expect(moss.getByText('/moss.png')).toBeVisible();
+    await expect(page.locator('.table-view tbody img')).toHaveCount(1);
+
+    await fern.click();
+    const form = dialog(page, 'Change a row of Plants');
+    await expect(form.getByLabel('photo')).toHaveValue('photos/fern #1.png');
+    await expect.poll(async () => (await form.getByRole('img', { name: 'fern #1' }).boundingBox())?.height).toBe(200);
+    await form.getByLabel('photo').fill('photos/fern.md');
+    await expect(form.getByText('The path of an image, such as a .png or a .jpg')).toBeVisible();
+    await expect(form.getByRole('img', { name: 'fern' })).toHaveCount(0);
+});
+
+test('draws an image renamed since the table was kept, though the failure of its old path comes after', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    const named = (photo: string) => ({
+        'garden/plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n---\n\n# Plants\n',
+        'garden/plants.csv': `name,photo\nfern,${photo}\n`,
+        [`garden/${photo}`]: '',
+    });
+    const image = { body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"/>', contentType: 'image/svg+xml' };
+    await mockBackend(context, named('fern.png'));
+    await context.route(`${API_URL}files/**`, (route) => route.fulfill(image));
+    await page.goto('/note/garden/plants.md');
+    await expect(page.getByRole('img', { name: 'fern' })).toHaveJSProperty('naturalWidth', 300);
+
+    await mockBackend(context, named('fern-in-shade.png'));
+    let ask = () => {};
+    const asked = new Promise<void>((resolve) => { ask = resolve; });
+    let fail = () => {};
+    const failed = new Promise<void>((resolve) => { fail = resolve; });
+    await context.route(`${API_URL}files/**`, async (route) => {
+        if (route.request().url().endsWith('/fern.png')) {
+            ask();
+            await failed;
+            await route.fulfill({ status: 404 });
+            return;
+        }
+        await route.fulfill(image);
+    });
+    // What the browser kept of the table, with the old path, is shown until moried answers.
+    await page.route(addressOf('garden/plants.csv'), async (route) => {
+        await asked;
+        await route.fallback();
+    });
+    await page.reload();
+    const renamed = page.getByRole('img', { name: 'fern-in-shade' });
+    await expect(renamed).toHaveJSProperty('naturalWidth', 300);
+    const answer = page.waitForResponse((response) => response.url().endsWith('/fern.png'));
+    fail();
+    await answer;
+    // Nothing of the page says that the failure was heard.
+    await page.waitForTimeout(300);
+    await expect(renamed).toBeVisible();
+});
+
+test('fetches a few images at a time, and hardly any of the rows scrolled past', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    const lines = Array.from({ length: 300 }, (_, row) => `plant ${row},photos/${row}.png\n`);
+    await mockBackend(context, {
+        'garden/plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n---\n\n# Plants\n',
+        'garden/plants.csv': `name,photo\n${lines.join('')}`,
+    });
+    // Each image a while in coming, as one moried has to convert first is.
+    const requested: string[] = [];
+    let pending = 0;
+    let most = 0;
+    await context.route(`${API_URL}files/**`, async (route) => {
+        requested.push(new URL(route.request().url()).pathname.split('/').at(-1)!);
+        pending += 1;
+        most = Math.max(most, pending);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        pending -= 1;
+        await route.fulfill({ body: '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>', contentType: 'image/svg+xml' });
+    });
+    await page.goto('/note/garden/plants.md');
+    await expect(rows(page).first().getByRole('img')).toHaveJSProperty('naturalWidth', 30);
+    const before = requested.length;
+    const scroller = page.locator('.table-view .scroller');
+    await scroller.evaluate(async (element) => {
+        for (let top = 0; top < element.scrollHeight; top += 300) {
+            element.scrollTop = top;
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        element.scrollTop = element.scrollHeight;
+    });
+    const last = rows(page).filter({ has: page.getByText('plant 0', { exact: true }) });
+    // The table may go on under the end of the window.
+    await last.scrollIntoViewIfNeeded();
+    await expect(last.getByRole('img')).toHaveJSProperty('naturalWidth', 30);
+    expect(most).toBeLessThanOrEqual(4);
+    // Those in sight at the end, and no more than a few of the 300 on the way.
+    expect(requested.length - before).toBeLessThan(80);
+});
+
+test('draws an image replaced by another of its name, without the page being loaded again', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    await mockBackend(context, {
+        'garden/plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n---\n\n# Plants\n',
+        'garden/plants.csv': 'name,photo\nfern,fern.png\n',
+        'garden/fern.png': 'the first',
+    });
+    let width = 300;
+    const asked: string[] = [];
+    context.on('request', (request) => {
+        if (request.serviceWorker() !== null && request.url().startsWith(`${API_URL}files/`)) {
+            asked.push(request.url());
+        }
+    });
+    await context.route(`${API_URL}files/**`, (route) =>
+        route.fulfill({ body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="200"/>`, contentType: 'image/svg+xml' }));
+    await page.goto('/note/garden/plants.md');
+    const fern = page.getByRole('img', { name: 'fern' });
+    await expect(fern).toHaveJSProperty('naturalWidth', 300);
+    // Not again once the listing says its version.
+    expect(asked).toHaveLength(1);
+
+    // As from another device.
+    width = 200;
+    await page.evaluate((url) => fetch(url, { method: 'PUT', body: JSON.stringify({ Save: { content: 'the second', message: 'Elsewhere' } }) }), `${API_URL}notes/garden/fern.png`);
+    // As the window does when its reader comes back to it.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(fern).toHaveJSProperty('naturalWidth', 200);
+});
+
+test('draws the icons of a table before its photographs are converted', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    const places = Array.from({ length: 8 }, (_, place) => place);
+    await mockBackend(context, {
+        'garden/plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n        icon: image\n---\n\n# Plants\n',
+        'garden/plants.csv': `name,photo,icon\n${places.map((place) => `plant ${place},photo-${place}.jpg,icon-${place}.png\n`).join('')}`,
+        ...Object.fromEntries(places.map((place) => [`garden/photo-${place}.jpg`, 'x'.repeat(40_000)])),
+        ...Object.fromEntries(places.map((place) => [`garden/icon-${place}.png`, 'x'])),
+    });
+    let convert = () => {};
+    const converted = new Promise<void>((resolve) => { convert = resolve; });
+    await context.route(`${API_URL}files/**`, async (route) => {
+        if (route.request().url().includes('/photo-')) {
+            await converted;
+        }
+        await route.fulfill({ body: '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>', contentType: 'image/svg+xml' });
+    });
+    await page.goto('/note/garden/plants.md');
+    for (const place of places) {
+        await expect(page.getByRole('img', { name: `icon-${place}` })).toHaveJSProperty('naturalWidth', 30);
+    }
+    await expect(page.getByRole('img', { name: 'photo-7' })).toHaveJSProperty('naturalWidth', 0);
+    convert();
+    await expect(page.getByRole('img', { name: 'photo-0' })).toHaveJSProperty('naturalWidth', 30);
+});
+
+test('shows the image of a row as wide as the window, over a form that keeps what was typed', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    await mockBackend(context, {
+        'pages.md': '---\ntable:\n    fields:\n        name: text\n        shot: image\n---\n\n# Pages\n',
+        'pages.csv': 'name,shot\ntides,tides.png\nseals,seals.png\n',
+        'tides.png': 'a whole page',
+        'seals.png': 'an icon',
+    });
+    await context.route(`${API_URL}files/**`, (route) => {
+        const size = route.request().url().includes('/tides') ? 'width="1000" height="4000"' : 'width="32" height="32"';
+        return route.fulfill({ body: `<svg xmlns="http://www.w3.org/2000/svg" ${size}/>`, contentType: 'image/svg+xml' });
+    });
+    await page.goto('/note/pages.md');
+    await rows(page).filter({ hasText: 'tides' }).click();
+    const form = dialog(page, 'Change a row of Pages');
+    await form.getByLabel('name').fill('high tides');
+    const opener = form.getByRole('button', { name: 'tides' });
+    await expect.poll(async () => (await opener.getByRole('img').boundingBox())?.height).toBe(240);
+    await opener.click();
+    const whole = page.locator('.whole');
+    await expect.poll(async () => (await whole.getByRole('img').boundingBox())?.width).toBe(1000);
+    // Longer than the window, it is read on with the keys.
+    await expect(whole).toBeFocused();
+    await page.keyboard.press('PageDown');
+    await expect.poll(() => whole.evaluate((element) => element.scrollTop)).toBeGreaterThan(300);
+    await page.keyboard.press('Escape');
+    await expect(whole).toBeHidden();
+    await expect(form.getByLabel('name')).toHaveValue('high tides');
+    await expect(opener).toBeFocused();
+
+    // An icon is drawn whole in the form already.
+    await form.getByLabel('shot').fill('seals.png');
+    await expect(form.getByRole('img', { name: 'seals' })).toHaveJSProperty('naturalWidth', 32);
+    await expect(form.getByRole('button', { name: 'seals' })).toBeDisabled();
+});
+
+test('draws an image that was not there, once the table is read again and it is', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    await mockBackend(context, {
+        'garden/plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n---\n\n# Plants\n',
+        'garden/plants.csv': 'name,photo\nfern,fern.png\n',
+    });
+    let status = 404;
+    await context.route(`${API_URL}files/**`, (route) => (status === 200
+        ? route.fulfill({ body: '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>', contentType: 'image/svg+xml' })
+        : route.fulfill({ status })));
+    await page.goto('/note/garden/plants.md');
+    await expect(rows(page).getByText('fern.png')).toBeVisible();
+
+    // The table is read again after a change of it.
+    status = 200;
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = dialog(page, 'Add to Plants');
+    await form.getByLabel('name').fill('moss');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(rows(page)).toHaveCount(2);
+    await expect(page.getByRole('img', { name: 'fern' })).toHaveJSProperty('naturalWidth', 30);
+});
