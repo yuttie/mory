@@ -1052,7 +1052,7 @@ pub(crate) fn commit(
     let mut others = Vec::new();
     for (path, table) in tables.iter().filter(|(_, table)| table.changed) {
         models::check_path(path.as_bytes())?;
-        let blob = repo.blob(table.data.render().as_bytes()).context("failed to write the blob")?;
+        let blob = models::write_blob(repo, table.data.render().as_bytes())?;
         if !table.made {
             making(&index, path)?;
         }
@@ -1064,7 +1064,7 @@ pub(crate) fn commit(
     for (path, content) in &notes {
         making(&index, path)?;
         let content = crate::creation::held(path, content.as_bytes(), None)?;
-        let blob = repo.blob(&content).context("failed to write the blob")?;
+        let blob = models::write_blob(repo, &content)?;
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
     }
     let version = |oid: Option<Oid>| oid.map_or("absent".to_owned(), |oid| oid.to_string());
@@ -1666,7 +1666,7 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
         }
     }
     for (path, text) in written {
-        let blob = repo.blob(text.as_bytes()).context("failed to write the blob")?;
+        let blob = models::write_blob(repo, text.as_bytes())?;
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
     }
     Ok(())
@@ -1758,7 +1758,7 @@ impl models::AppState {
 
     /// Change a table as `commit` does: the one change the web app and the table tools both make.
     pub async fn change_table(&self, path: &str, version: &str, changes: &[Change], message: Option<&str>) -> Result<Option<Changed>> {
-        let changed = commit(&self.repo.lock().unwrap(), path, version, changes, message)?;
+        let changed = models::changed(&self.repo, |repo| commit(repo, path, version, changes, message))?;
         if changed.as_ref().is_some_and(|changed| changed.commit.is_some()) {
             self.nudge_cache().await;
         }
@@ -1767,7 +1767,7 @@ impl models::AppState {
 
     /// Take an action of a table as `act` does.
     pub async fn act_on_table(&self, path: &str, versions: Versions<'_>, action: &str, row: Option<usize>, values: &Values, message: Option<&str>) -> Result<Option<Changed>> {
-        let changed = act(&self.repo.lock().unwrap(), path, versions, action, row, values, message)?;
+        let changed = models::changed(&self.repo, |repo| act(repo, path, versions, action, row, values, message))?;
         if changed.as_ref().is_some_and(|changed| changed.commit.is_some()) {
             self.nudge_cache().await;
         }
