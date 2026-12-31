@@ -567,6 +567,29 @@ fn an_image_an_action_works_out_is_not_taken_for_a_path() {
     assert_eq!(text(&fixture, "garden/seen.csv"), "photo\n/garden/plants/fern.png\n");
 }
 
+#[test]
+fn paths_in_a_list_or_for_another_table_follow_too() {
+    let fixture = pictured();
+    let note = |fern: &str, moss: &str, seen: &str, blank: &str| format!(
+        "---\ntable:\n    fields:\n        name: text\n        photo: {{ type: image, default: {blank} }}\n    views:\n        Both:\n            where: {{ photo: [{fern}, {moss}] }}\n        Listed:\n            where:\n                photo:\n                    - {moss}\n                    - {fern}\n    row_actions:\n        See: {{ into: ../visits/day.csv, set: {{ photo: {seen} }} }}\n---\n# Plants\n",
+    );
+    crate::models::commit_save(&fixture.repo, "visits/day.md", b"---\ntable:\n    fields:\n        photo: image\n---\n# Visits\n", "By hand").unwrap();
+    for (path, content) in [("visits/none.png", "a"), ("garden/none.png", "b")] {
+        crate::models::commit_save(&fixture.repo, path, content.as_bytes(), "By hand").unwrap();
+    }
+    crate::models::commit_delete(&fixture.repo, "garden/plants.md", "By hand", None).unwrap();
+    crate::models::commit_save(&fixture.repo, "garden/plants.md", note("plants/fern.png", "/moss.JPG", "none.png", "none.png").as_bytes(), "By hand").unwrap();
+    let rename = |path: &str, name: &str| commit_rename_in_place(&fixture.repo, path, name, None, false).unwrap().unwrap();
+    rename("garden/plants/fern.png", "shade.png");
+    rename("moss.JPG", "wet.JPG");
+    rename("visits/none.png", "blank.png");
+    // No image any more, which the column would not be read with: it is said to be gone instead.
+    rename("garden/none.png", "none.txt");
+    let made = text(&fixture, "garden/plants.md");
+    assert!(made.ends_with(&note("plants/shade.png", "/wet.JPG", "blank.png", "none.png")[4..]), "{made}");
+    assert_eq!(messages(&view_of(&fixture, "garden/plants.csv")), ["There is no image at none.png, the default of photo, so a new row that names no other is refused."]);
+}
+
 /// The path is from the directory of each table's note.
 #[test]
 fn an_action_names_an_image_from_where_the_other_table_is() {

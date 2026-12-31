@@ -1920,13 +1920,15 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
     let mut written = Vec::new();
     for note in notes {
         let old = then.get(note.as_str()).copied().unwrap_or(&note);
-        // How a link written in the old place is spelt in the new one, where it must change.
-        let respelt = |link: &str| -> Option<String> {
+        // How a link written from the note `old` is spelt from `new`, where it must change.
+        let respelt_from = |old: &str, new: &str, link: &str| -> Option<String> {
             let named = resolve(old, link)?;
             let named = now.get(named.as_str()).map_or(named.clone(), |to| (*to).to_owned());
-            (resolve(&note, link).as_deref() != Some(&named)).then(|| spelled(&note, &named, link))
+            (resolve(new, link).as_deref() != Some(&named)).then(|| spelled(new, &named, link))
         };
-        let there = |link: &str| resolve(&note, link).is_some_and(|path| files.blobs.contains_key(&path));
+        let respelt = |link: &str| respelt_from(old, &note, link);
+        let is_from = |note: &str, link: &str| resolve(note, link).is_some_and(|path| files.blobs.contains_key(&path));
+        let there = |link: &str| is_from(&note, link);
         let (metadata, _) = files.note(&note);
         let Some(schema) = schema_of(&note, metadata.as_ref()) else {
             continue;
@@ -1941,21 +1943,37 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
             })
             .collect();
         let entries = |key: &str| metadata.as_ref().and_then(|metadata| metadata.get("table")?.get(key)?.as_mapping()).into_iter().flatten();
-        // What a new row begins with, and what a view asks for, of a column that names files.
-        let names_files = |name: &str| schema.columns.iter().any(|column| column.name == name && column.kind.file().is_some());
-        let mut paths: Vec<(Vec<&str>, &str)> = entries("fields")
-            .filter_map(|(name, field)| Some((name.as_str().filter(|name| names_files(name))?, field.get("default")?.as_str()?)))
-            .map(|(name, path)| (vec!["fields", name, "default"], path))
-            .collect();
+        // What a new row begins with, and what a view asks for, of a column that names files. One that
+        // names no file is no path to keep, and a name the column does not take would leave it unread.
+        let followed = |schema: &Schema, old: &str, new: &str, column: &str, path: &str| -> Option<String> {
+            let column = schema.columns.iter().find(|known| known.name == column && known.kind.file().is_some())?;
+            respelt_from(old, new, path).filter(|now| is_from(new, now) && column.fault(now).is_none())
+        };
+        edits.extend(entries("fields").filter_map(|(name, field)| {
+            let (name, path) = (name.as_str()?, field.get("default")?.as_str()?);
+            Some((vec!["fields", name, "default"], path.to_owned(), followed(&schema, old, &note, name, path)?))
+        }));
         for (key, values) in [("actions", "set"), ("row_actions", "set"), ("views", "where")] {
-            // An action into another table sets the columns of that one.
-            for (name, of) in entries(key).filter(|(_, of)| of.get("into").is_none()).filter_map(|(name, of)| Some((name.as_str()?, of))) {
-                let given = of.get(values).and_then(Value::as_mapping).into_iter().flatten();
-                paths.extend(given.filter_map(|(column, value)| Some((vec![key, name, values, column.as_str().filter(|column| names_files(column))?], value.as_str()?))));
+            for (name, of) in entries(key).filter_map(|(name, of)| Some((name.as_str()?, of))) {
+                // An action into another table sets the columns of that one, by paths from there.
+                let other = of.get("into").and_then(Value::as_str).filter(|_| key == "row_actions").and_then(|into| {
+                    let before = resolve(old, into)?;
+                    let after = now.get(before.as_str()).map_or(before.clone(), |to| (*to).to_owned());
+                    let after = note_of(&after);
+                    Some((schema_of(&after, files.note(&after).0.as_ref())?, note_of(&before), after))
+                });
+                let (schema, old, new) = match &other {
+                    Some((schema, old, new)) => (schema, old.as_str(), new.as_str()),
+                    None if of.get("into").is_some_and(|into| !into.is_null()) => continue,
+                    None => (&schema, old, note.as_str()),
+                };
+                for (column, value) in of.get(values).and_then(Value::as_mapping).into_iter().flatten().filter_map(|(column, value)| Some((column.as_str()?, value))) {
+                    // A view may ask for any of several.
+                    let paths = value.as_sequence().map_or(std::slice::from_ref(value), Vec::as_slice).iter().filter_map(Value::as_str);
+                    edits.extend(paths.filter_map(|path| Some((vec![key, name, values, column], path.to_owned(), followed(schema, old, new, column, path)?))));
+                }
             }
         }
-        // One that names no file is no path to keep.
-        edits.extend(paths.into_iter().filter_map(|(place, path)| Some((place, path.to_owned(), respelt(path).filter(|now| there(now))?))));
         let mut formulas: Vec<(Vec<&str>, &str)> = Vec::new();
         for (name, field) in entries("fields").filter_map(|(name, field)| Some((name.as_str()?, field))) {
             formulas.extend(field.as_str().map(|formula| (vec!["fields", name], formula)));
@@ -2031,12 +2049,17 @@ fn respelt_in(text: &str, place: &[&str], from: &str, to: &str) -> Option<String
         // The listing has every name as text, where the note may have a number.
         value = value.as_mapping_mut()?.iter_mut().find(|(name, _)| scalar(name).as_deref() == Some(*step))?.1;
     }
-    *value = to.into();
+    let is_listed = value.is_sequence();
+    match value.as_sequence_mut() {
+        Some(items) => *items.iter_mut().find(|item| item.as_str() == Some(from))? = to.into(),
+        None => *value = to.into(),
+    }
     // As each style of quotes spells it, and as plain text.
     let single = |text: &str| format!("'{}'", text.replace('\'', "''"));
     let double = |text: &str| serde_json::to_string(text).ok();
     let old = [double(from)?, single(from), from.to_owned()].map(|old| regex::escape(&old)).join("|");
-    let spelt = regex::Regex::new(&format!(r#"(?m){}['"]?[ \t]*:[ \t]*({old})"#, regex::escape(place.last()?))).ok()?;
+    let before = if is_listed { r"[\[,\s]".to_owned() } else { format!(r#"{}['"]?[ \t]*:[ \t]*"#, regex::escape(place.last()?)) };
+    let spelt = regex::Regex::new(&format!("(?m){before}({old})")).ok()?;
     let plain = to.chars().all(|letter| letter.is_alphanumeric() || "/._-".contains(letter));
     let start = text.find(&block)?;
     let renamed = spelt.captures_iter(&block).find_map(|found| {
