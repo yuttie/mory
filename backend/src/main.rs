@@ -402,6 +402,20 @@ async fn init_cache_database(
         ")
         .execute(&mut *conn)
         .await?;
+    // Each search counts the passages and how many of them are embedded. The rows of tables come to tens
+    // of thousands, and these answer it without reading the texts and the vectors beside what is counted.
+    sqlx::query("
+            CREATE INDEX IF NOT EXISTS search_passage_counted
+            ON search_passage (passage_id, text_hash);
+        ")
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("
+            CREATE INDEX IF NOT EXISTS search_embedding_counted
+            ON search_embedding (passage_id, model, dimensions, template, text_hash, state);
+        ")
+        .execute(&mut *conn)
+        .await?;
     sqlx::query("
             CREATE TABLE IF NOT EXISTS search_image_description (
                 blob_id        TEXT NOT NULL,

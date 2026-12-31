@@ -1262,20 +1262,12 @@ impl SearchManager {
                 failed_images: 0,
             });
         }
-        let indexed: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT p.passage_id) FROM search_passage p
+        let (indexed, embedding_failed): (i64, i64) = sqlx::query_as(
+            "SELECT count(DISTINCT CASE e.state WHEN 'ready' THEN p.passage_id END),
+                    count(DISTINCT CASE e.state WHEN 'failed' THEN p.passage_id END)
+             FROM search_passage p
              JOIN search_embedding e ON e.passage_id = p.passage_id AND e.text_hash = p.text_hash
-             WHERE e.model = ? AND e.dimensions = ? AND e.template = ? AND e.state = 'ready';",
-        )
-        .bind(&self.config.embedding_model)
-        .bind(self.config.embedding_dimensions as i64)
-        .bind(EMBEDDING_TEMPLATE)
-        .fetch_one(&mut *snapshot)
-        .await?;
-        let embedding_failed: i64 = sqlx::query_scalar(
-            "SELECT count(DISTINCT p.passage_id) FROM search_passage p
-             JOIN search_embedding e ON e.passage_id = p.passage_id AND e.text_hash = p.text_hash
-             WHERE e.model = ? AND e.dimensions = ? AND e.template = ? AND e.state = 'failed';",
+             WHERE e.model = ? AND e.dimensions = ? AND e.template = ?;",
         )
         .bind(&self.config.embedding_model)
         .bind(self.config.embedding_dimensions as i64)
