@@ -173,6 +173,12 @@
                                 </v-btn>
                             </template>
                         </v-text-field>
+                        <TableImage
+                            v-if="column.type === 'image' && isImageName(values[column.name].trim())"
+                            class="image"
+                            v-bind:path="values[column.name].trim()"
+                            v-bind:note="made?.note ?? csv"
+                        />
                     </div>
                     <v-btn
                         v-if="shown.length < columns.length"
@@ -287,6 +293,7 @@ import { computed, nextTick, reactive, ref, useId, watch } from 'vue';
 
 import { mdiPlus } from '@mdi/js';
 
+import TableImage from '@/components/TableImage.vue';
 import { statusOf } from '@/api';
 import { useAppStore } from '@/stores/app';
 import { useTablesStore } from '@/stores/tables';
@@ -295,7 +302,7 @@ import { isPlanDate } from '@/plans';
 import { presentIn } from '@/present';
 import {
     type BegunRow, type ColumnType, type RowValues, type Table, type TableAction, type TableChange, type TableColumn,
-    begunBy, begunFrom, choicesOf, faultOf, needsWrittenRow, placeOf, rowAt, SEPARATOR,
+    begunBy, begunFrom, choicesOf, faultOf, isImageName, needsWrittenRow, placeOf, rowAt, SEPARATOR,
 } from '@/tables';
 import { taskInstant, withOffset } from '@/urgency';
 
@@ -876,6 +883,13 @@ function messageOf(error: unknown): string {
 <style scoped>
 .field {
     margin-bottom: 12px;
+}
+
+.image {
+    display: block;
+    max-width: 100%;
+    max-height: 240px;
+    margin-top: 8px;
 }
 
 .row-actions {

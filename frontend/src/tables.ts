@@ -471,8 +471,9 @@ export function datetimeText(value: string, zone: string): string {
 export function widthsOf(table: Pick<Table, 'columns' | 'rows'>, totals: Record<string, string> = {}, sample = 200): number[] {
     return table.columns.map((column, index) => {
         let longest = Math.max(textWidth(column.name) + 2, textWidth(shownText(column, totals[column.name] ?? '')) + 1);
+        // An image is drawn to fit, so it asks for no more than the least a column has.
         for (const row of [...table.rows.slice(0, sample), ...table.rows.slice(-sample)]) {
-            longest = Math.max(longest, column.type === 'datetime' ? 19 : textWidth(shownText(column, row[index].slice(0, 60))));
+            longest = Math.max(longest, column.type === 'datetime' ? 19 : column.type === 'image' ? 0 : textWidth(shownText(column, row[index].slice(0, 60))));
         }
         return Math.min(320, Math.max(64, Math.ceil(longest * 7.5) + 24));
     });

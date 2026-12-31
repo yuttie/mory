@@ -161,7 +161,11 @@ describe('datetimeText', () => {
 });
 
 it('gives a column the width of its longest text, within bounds', () => {
-    const [narrow, wide] = widthsOf({ columns: [column('a', 'text'), column('b', 'text')], rows: [['x', 'あ'.repeat(100)]] });
+    const [narrow, wide, pictured] = widthsOf({
+        columns: [column('a', 'text'), column('b', 'text'), column('c', 'image')],
+        rows: [['x', 'あ'.repeat(100), 'photos/fern-in-the-shade.png']],
+    });
+    expect(pictured).toBe(narrow);
     expect(narrow).toBe(64);
     expect(wide).toBe(320);
 });

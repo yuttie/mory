@@ -58,3 +58,11 @@ export function linkedFile(href: string, notePath: string | undefined): LinkedFi
     }
     return { path: segments.join('/'), rest };
 }
+
+// The path of the file a cell of a table names, or `null` for a cell that names none. It is found as a
+// link in the table's note is, but written as the file is named, where a link would write a space as
+// `%20`, end the path at a `#` and take what precedes a `:` for a scheme.
+export function namedFile(path: string, notePath: string): string | null {
+    const link = encodeURI(path).replace(/[?#]/g, encodeURIComponent);
+    return linkedFile(link.startsWith('/') ? link : `./${link}`, notePath)?.path ?? null;
+}
