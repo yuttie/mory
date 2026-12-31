@@ -1550,6 +1550,7 @@ pub async fn delete_note(
              is not one read_note gave for it. Nothing was deleted. Read it again with read_note, \
              and delete it with the version that gives if it should still go.",
         ))),
+        Err(e) if e.downcast_ref::<crate::note_moves::Refused>().is_some() => Ok(tool_error(e.to_string())),
         Err(e) => {
             tracing::error!("MCP delete_note failed for {}: {:?}", path, e);
             Ok(tool_error(format!("{path:?} could not be deleted: {e:#}")))

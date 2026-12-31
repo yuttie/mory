@@ -57,7 +57,7 @@ describe('reading', () => {
         }));
         const store = useTablesStore();
         const read = store.load('a.md');
-        await vi.waitFor(() => expect(mocks.api.getTable).toHaveBeenCalledWith('a.csv', 'v1'));
+        await vi.waitFor(() => expect(mocks.api.getTable).toHaveBeenCalledWith('a.csv', 'v1', table('v1', [['1']])));
         expect(store.of('a.md').table?.rows).toEqual([['1']]);
         answer({ table: null, etag: 'v1' });
         await read;

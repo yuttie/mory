@@ -4,6 +4,7 @@ import type { FrontmatterNote } from '@/frontmatter-note';
 import { useCalendarsStore } from '@/stores/calendars';
 import { useFilesStore } from '@/stores/files';
 import { useZoneStore } from '@/stores/zone';
+import { csvPathOf, declaringNoteOf } from '@/tables';
 import { tagsOf } from '@/tags';
 
 // What the editor has to know to help write the frontmatter of the note at `path`. The categories
@@ -31,7 +32,14 @@ export function useFrontmatterNote(path: () => string): ComputedRef<FrontmatterN
         return [...uses].sort(([, a], [, b]) => b - a).map(([tag]) => tag);
     });
 
-    const tables = computed(() => files.entries.map((entry) => entry.path).filter((file) => file.endsWith('.csv')).sort());
+    // Each by the one name it has, that of its first file, however many it goes on in.
+    const tables = computed(() => {
+        const entries = new Map(files.entries.map((entry) => [entry.path, entry]));
+        const named = [...entries.keys()]
+            .filter((file) => file.endsWith('.csv'))
+            .map((file) => csvPathOf(declaringNoteOf(file, (path) => entries.get(path))?.path ?? file));
+        return [...new Set(named)].sort();
+    });
 
     return computed(() => ({
         path: path(),

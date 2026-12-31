@@ -98,7 +98,8 @@ export const useTablesStore = defineStore('tables', () => {
             }
         }
         try {
-            const answer = await whileSignedIn(() => api.getTable(csv, etags.get(csv)));
+            const shown = of(csv).table;
+            const answer = await whileSignedIn(() => api.getTable(csv, etags.get(csv), shown));
             if (began !== session) {
                 return;
             }

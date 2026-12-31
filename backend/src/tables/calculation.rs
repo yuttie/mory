@@ -98,10 +98,7 @@ impl<'a> Calculation<'a> {
         if let Some(table) = self.tables.borrow().get(csv) {
             return Ok(table.clone());
         }
-        let table = Table::read(self.files, csv)
-            .map_err(|refused| refused.0.trim_end_matches('.').to_owned())?
-            .ok_or_else(|| format!("there is no table at {csv}"))?;
-        let table = Rc::new(table);
+        let table = Rc::new(self.files.named(csv)?);
         self.tables.borrow_mut().insert(csv.to_owned(), table.clone());
         Ok(table)
     }
@@ -207,9 +204,9 @@ impl<'a> Calculation<'a> {
         let cells = match &column.expression {
             Some(expression) => self.cells_of(csv, expression)?,
             None => {
-                let at = table.data.column(name);
-                Rc::new(table.data.records.iter().map(|record| {
-                    let text = at.map_or("", |at| record.get(at));
+                let at = table.rows.column(name);
+                Rc::new(table.rows.iter().map(|row| {
+                    let text = at.map_or("", |at| row.get(at));
                     match column.kind {
                         Kind::Integer | Kind::Number => match text.parse() {
                             Ok(number) if is_number(text, true) && text.len() > 10 => Value::Recorded(number, text.to_owned()),
@@ -235,7 +232,7 @@ impl<'a> Calculation<'a> {
         }
         let mut rows = HashMap::new();
         if let Some(at) = table.key_place() {
-            for (row, record) in table.data.records.iter().enumerate().filter(|(_, record)| !record.get(at).is_empty()) {
+            for (row, record) in table.rows.iter().enumerate().filter(|(_, record)| !record.get(at).is_empty()) {
                 rows.entry(record.get(at).to_owned()).or_insert(row);
             }
         }
@@ -249,7 +246,7 @@ impl<'a> Calculation<'a> {
         };
         // Neither a division by zero nor what is too great to hold is a number to show.
         let given = |number: Option<f64>| number.filter(|number| number.is_finite()).map_or(Value::Empty, Value::Number);
-        let count = self.table(csv)?.data.records.len();
+        let count = self.table(csv)?.rows.len();
         Ok(Rc::new(match expression {
             Expression::Number(number) => vec![given(Some(*number)); count],
             Expression::Name(path) => match &path[..] {

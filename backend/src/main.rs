@@ -1403,6 +1403,7 @@ async fn delete_notes_path(
         Ok(Some(_)) => Json(&true).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(e) if e.downcast_ref::<models::Stale>().is_some() => StatusCode::PRECONDITION_FAILED.into_response(),
+        Err(e) if e.downcast_ref::<note_moves::Refused>().is_some() => (StatusCode::CONFLICT, e.to_string()).into_response(),
         Err(e) => {
             tracing::error!("Failed to delete {}: {:?}", path, e);
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -3949,7 +3950,7 @@ mod models {
     /// again, and a save would be refused with nothing wrong about it. A failure that lasts, as on
     /// a full disk or a lock left by a git that was killed, is returned as it is. A push that has
     /// moved the branch by the time it lets go of it is `changed`'s to deal with.
-    fn write_past_git<T>(mut write: impl FnMut() -> Result<T, git2::Error>) -> Result<T, git2::Error> {
+    pub(crate) fn write_past_git<T>(mut write: impl FnMut() -> Result<T, git2::Error>) -> Result<T, git2::Error> {
         let started = std::time::Instant::now();
         loop {
             match write() {
@@ -4008,7 +4009,9 @@ mod models {
     /// or lies under a file, is refused with a `PathConflict`.
     ///
     /// Nothing is made in the task tree, which only the task tools and the web app's new task do,
-    /// as they check what a task holds: a `note_moves::Refused` from `task_moves::saving`.
+    /// as they check what a task holds: a `note_moves::Refused` from `task_moves::saving`. One is
+    /// given for a note that would take another table's rows too, or give its own up to one
+    /// (`tables::keeping`).
     ///
     /// What is written is what `creation::held` makes of `content`: a note being made is given
     /// its `created_at`, and one being replaced keeps the one it has, or the save is refused with
@@ -4040,6 +4043,7 @@ mod models {
             },
             Some(taken) => return Err(conflict(path.as_bytes(), &taken).into()),
         };
+        crate::tables::keeping(repo, &index, path, Some(&content))?;
         let blob_oid = write_blob(repo, &content)?;
         index
             .add(&blob_index_entry(path.as_bytes(), blob_oid))
@@ -4267,6 +4271,7 @@ mod models {
         if let (Some((from, to)), Some(entry)) = (renames.first(), find_index_entry(&index, path)) {
             if let Ok(blob) = repo.find_blob(entry.id) {
                 crate::creation::moved(from, to, blob.content())?;
+                crate::tables::keeping(repo, &index, to, Some(blob.content()))?;
                 if to == crate::v2::CALENDARS_PATH {
                     unread_settings(to, blob.content())?;
                 }
@@ -4525,7 +4530,8 @@ mod models {
     }
 
     /// Remove the blob at `path`. `None` when it is not in HEAD, and a `Stale` when it is not at
-    /// the version `expected` names, checked under the lock the caller holds.
+    /// the version `expected` names, checked under the lock the caller holds. A
+    /// `note_moves::Refused` for a note whose table another would take (`tables::keeping`).
     pub(crate) fn commit_delete(
         repo: &Repository,
         path: &str,
@@ -4537,6 +4543,7 @@ mod models {
             return Ok(None);
         };
         at_version(&entry, expected)?;
+        crate::tables::keeping(repo, &index, path, None)?;
         index
             .remove(Path::new(path), 0)
             .with_context(|| format!("failed to unstage {}", path))?;
@@ -4595,6 +4602,9 @@ mod models {
         message: Option<&str>,
     ) -> Result<(Option<Oid>, Vec<Uploaded>)> {
         let (mut index, head_commit) = head_index(repo)?;
+        // What was there before any of these: a note and the CSV file of its rows come together, in
+        // whichever order.
+        let (before, _) = head_index(repo)?;
         let mut outcomes = Vec::with_capacity(files.len());
         for (path, content) in files {
             let blob_oid = Oid::hash_object(git2::ObjectType::Blob, content)
@@ -4606,7 +4616,8 @@ mod models {
             }
             // The browser sends a base name, but a request names its file as it likes: nothing
             // is made in the task tree by an upload either.
-            if let Err(refused) = crate::task_moves::saving(&String::from_utf8_lossy(path)) {
+            let name = String::from_utf8_lossy(path);
+            if let Err(refused) = crate::task_moves::saving(&name).and_then(|()| crate::tables::keeping(repo, &before, &name, Some(content))) {
                 outcomes.push(Uploaded::Refused(refused.to_string()));
                 continue;
             }

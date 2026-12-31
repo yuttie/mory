@@ -195,6 +195,17 @@ test('lets go of a file once it is deleted', async ({ context, page }) => {
     await expect(remove).toHaveClass(/v-icon-btn--disabled/);
 });
 
+test('deletes the rows of a table before its note, whichever was selected first', async ({ context, page }) => {
+    const table = '---\ntable:\n    fields:\n        day: date\n---\n\n# Second\n';
+    const repository = await mockBackend(context, { 'log.2.md': table, 'log.2.csv': 'day\n2026-12-20\n' });
+    await page.goto('/files');
+    await expect(rows(page)).toHaveCount(2);
+    await row(page, 'Second').getByRole('checkbox').check();
+    await rows(page).filter({ hasText: 'log.2.csv' }).getByRole('checkbox').check();
+    await page.getByRole('button', { name: 'Delete the selected files' }).click();
+    await expect.poll(() => repository.deletes).toEqual(['log.2.csv', 'log.2.md']);
+});
+
 test('lets go of the media selected as thumbnails once they are listed', async ({ context, page }) => {
     // More than a page of the list, and less than one of thumbnails. Documents, as they tile
     // without an image to fetch.

@@ -85,7 +85,7 @@ import AppBarContent from '@/components/AppBarContent.vue';
 import { statusOf } from '@/api';
 import { routeForMime } from '@/file-route';
 import { useFilesStore } from '@/stores/files';
-import { isTableNote } from '@/tables';
+import { declaringNoteOf, isTableNote } from '@/tables';
 
 const emit = defineEmits<{
     (e: 'tokenExpired', callback: () => void): void;
@@ -119,6 +119,10 @@ const nameError = computed<string | undefined>(() => {
     }
     if (files.entries.some((entry) => entry.path === `${stem.value}.md`)) {
         return 'There is a note of this name.';
+    }
+    const note = declaringNoteOf(`${stem.value}.csv`, (path) => files.entries.find((entry) => entry.path === path));
+    if (note !== undefined && files.entries.some((entry) => entry.path === `${stem.value}.csv`)) {
+        return `${stem.value}.csv holds rows of ${note.title ?? note.path}.`;
     }
     return undefined;
 });

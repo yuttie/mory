@@ -35,6 +35,8 @@ const NOTES = {
     'plain.csv': 'a,b\n1,2\n',
 };
 
+// The table at `path` is asked for with the rows held of it, which are other than these tests have.
+const addressOf = (path: string) => new RegExp(`^${RegExp.escape(`${API_URL}v2/tables/${path}?`)}`);
 const rows = (page: Page) => page.locator('.table-view tbody tr.row');
 const dialog = (page: Page, title: string) => page.getByRole('dialog').filter({ hasText: title });
 
@@ -83,7 +85,7 @@ test('shows a CSV file no note declares as text, and gives it as text when asked
 
 test('opens a CSV file that does not read as a table as text from there, and goes back', async ({ context, page }) => {
     await mockBackend(context, NOTES);
-    await page.route(`${API_URL}v2/tables/plain.csv`, (route) => route.fulfill({ status: 409, body: 'Line 2 has 3 fields.', contentType: 'text/plain' }));
+    await page.route(addressOf('plain.csv'), (route) => route.fulfill({ status: 409, body: 'Line 2 has 3 fields.', contentType: 'text/plain' }));
     await page.goto('/note/plain.csv');
     await expect(page.getByText('Line 2 has 3 fields.')).toBeVisible();
     await page.getByRole('link', { name: 'Open as text' }).click();
@@ -92,6 +94,82 @@ test('opens a CSV file that does not read as a table as text from there, and goe
     await page.goBack();
     await expect(page.getByText('Line 2 has 3 fields.')).toBeVisible();
     await expect(page.locator('.cm-content')).toBeHidden();
+});
+
+test('shows a table of several files as one, and is sent only the rows of a file that changed', async ({ context, page }) => {
+    const several = {
+        ...NOTES,
+        'log/purchases.2.csv': 'day,shop,item,amount\n2026-12-22,online,pen,3\n2026-12-23,kiosk,pen,4\n',
+        'log/purchases.3.csv': 'day,shop,item,amount\n2026-12-24,online,paper,5\n',
+    };
+    const repository = await mockBackend(context, several);
+    const answers: { holds: string[]; sent: string[] }[] = [];
+    page.on('response', async (response) => {
+        if (addressOf('log/purchases.csv').test(response.url()) && response.status() === 200) {
+            const { files } = await response.json() as { files: { csv: string; rows?: unknown }[] };
+            const holds = new URL(response.url()).searchParams.get('holds')!;
+            answers.push({ holds: holds.split(',').filter((tag) => tag !== ''), sent: files.filter((file) => file.rows !== undefined).map((file) => file.csv) });
+        }
+    });
+    await page.goto('/note/log/purchases.2.csv');
+    await expect(rows(page)).toHaveText([/12-24.*paper/, /12-23/, /12-22/, /12-21/, /12-20/]);
+    await expect(page).toHaveURL('/note/log/purchases.md');
+    await expect.poll(() => answers).toEqual([{ holds: [], sent: ['log/purchases.csv', 'log/purchases.2.csv', 'log/purchases.3.csv'] }]);
+    const tree = page.locator('.entry-tree');
+    await expect(tree.getByText('Purchases')).toBeVisible();
+    await expect(tree.getByText('.csv')).toHaveText(['plain.csv']);
+
+    await rows(page).nth(2).click();
+    const form = dialog(page, 'Change a row of Purchases');
+    await form.getByLabel('amount').fill('30');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(rows(page)).toHaveText([/12-24/, /12-23/, /12-22.*30/, /12-21/, /12-20/]);
+    expect(repository.tableChanges[0].changes).toEqual([{ kind: 'update', row: 2, values: { amount: '30' } }]);
+    expect(repository.writes).toEqual([{ path: 'log/purchases.2.csv', content: 'day,shop,item,amount\n2026-12-22,online,pen,30\n2026-12-23,kiosk,pen,4\n' }]);
+    await expect.poll(() => answers.slice(1).map(({ holds, sent }) => ({ holds: holds.length, sent }))).toEqual([{ holds: 3, sent: ['log/purchases.2.csv'] }]);
+
+    // What the browser kept says what it holds.
+    await mockBackend(context, { ...several, 'log/purchases.2.csv': repository.writes[0].content, 'log/purchases.3.csv': 'day,shop,item,amount\n2026-12-25,online,paper,6\n' });
+    await page.reload();
+    await expect(rows(page)).toHaveText([/12-25/, /12-23/, /12-22.*30/, /12-21/, /12-20/]);
+    await expect.poll(() => answers.slice(2).map(({ holds, sent }) => ({ holds: holds.length, sent }))).toEqual([{ holds: 3, sent: ['log/purchases.3.csv'] }]);
+});
+
+test('reads a table once, though one of its files is asked for before the listing is there', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'log/purchases.2.csv': 'day,shop,item,amount\n2026-12-22,online,pen,3\n' });
+    let list = () => {};
+    const asked = new Promise<void>((resolve) => { list = resolve; });
+    await page.route(`${API_URL}v2/entries*`, async (route) => {
+        await asked;
+        await route.fallback();
+    });
+    const reads: string[] = [];
+    page.on('request', (request) => {
+        const path = new URL(request.url()).pathname;
+        if (path.startsWith('/api/v2/tables/')) {
+            reads.push(path);
+        }
+    });
+    await page.goto('/note/log/purchases.2.csv');
+    // The view is drawn, and has nothing of the table to ask for yet.
+    await expect(page.locator('.v-main')).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(reads).toEqual([]);
+    list();
+    await expect(rows(page)).toHaveText([/12-22/, /12-21/, /12-20/]);
+    await expect(page).toHaveURL('/note/log/purchases.md');
+    expect(reads).toEqual(['/api/v2/tables/log/purchases.csv']);
+});
+
+test('opens as text the one of a table\'s files that does not read', async ({ context, page }) => {
+    await mockBackend(context, { ...NOTES, 'log/purchases.2.csv': 'day,day\n1,2\n' });
+    const why = 'log/purchases.2.csv cannot be read as a table: two columns are named "day".';
+    await page.route(addressOf('log/purchases.csv'), (route) => route.fulfill({ status: 409, body: why, contentType: 'text/plain' }));
+    await page.goto('/note/log/purchases.md');
+    await expect(page.getByText(why)).toBeVisible();
+    await page.getByRole('link', { name: 'Open as text' }).click();
+    await expect(page).toHaveURL('/note/log/purchases.2.csv?view=text');
+    await expect(page.locator('.cm-content').getByText('day,day')).toBeVisible();
 });
 
 test('opens as text a file named in capitals, which no table is read from', async ({ context, page }) => {
@@ -462,7 +540,7 @@ for (const { note, holds, said } of [
 ]) {
     test(`gives a CSV file's types to the note there is beside it, ${holds === null ? 'or says why not' : 'which keeps what it says'}`, async ({ context, page }) => {
         const repository = await mockBackend(context, { ...NOTES, 'plain.md': note });
-        await page.route(`${API_URL}v2/tables/plain.csv`, (route) => route.fulfill({
+        await page.route(addressOf('plain.csv'), (route) => route.fulfill({
             json: {
                 note: null, csv: 'plain.csv', title: null, version: 'v', key: null, rows: [['1']], problems: [], problem_count: 0, views: [], actions: [], row_actions: [],
                 columns: [{ name: 'a', type: 'text', required: false, declared: false }],
@@ -685,7 +763,7 @@ test('writes nothing where the table an action goes on to cannot be read', async
         ...NOTES,
         'log/item.md': ITEMS.replace('---\n\n# Items', '    row_actions:\n        Buy: { into: purchases.csv, set: { item: =name } }\n---\n\n# Items'),
     });
-    await page.route(`${API_URL}v2/tables/log/purchases.csv`, (route) => route.abort());
+    await page.route(addressOf('log/purchases.csv'), (route) => route.abort());
     await page.goto('/note/log/item.md');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     const form = page.getByRole('dialog');
@@ -794,7 +872,7 @@ test('leaves a dialog opened while the table of an action was being read', async
     const held = new Promise<void>((resolve) => {
         release = resolve;
     });
-    await page.route(`${API_URL}v2/tables/log/purchases.csv`, async (route) => {
+    await page.route(addressOf('log/purchases.csv'), async (route) => {
         await held;
         await route.fallback();
     });
@@ -804,7 +882,7 @@ test('leaves a dialog opened while the table of an action was being read', async
     const form = page.getByRole('dialog');
     await expect(form.getByLabel('name')).toBeFocused();
     await form.getByLabel('name').fill('ruler');
-    const answered = page.waitForResponse(`${API_URL}v2/tables/log/purchases.csv`);
+    const answered = page.waitForResponse(addressOf('log/purchases.csv'));
     release();
     await (await answered).finished();
     await form.getByLabel('price').fill('70');

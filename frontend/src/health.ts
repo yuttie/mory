@@ -368,7 +368,7 @@ export function tableChecks(reports: { tables: readonly { note: string; problems
     return [{
         id: 'tables',
         title: 'Every table holds what its columns take',
-        description: 'Each note with a table: block names its columns with their types, and each row of the CSV file beside it holds values of those types: a relation the key of a row that is there, a note one that is there, a key no other row has. A value that is not is shown as it is written, and kept, but it is not sorted or linked as its column says.',
+        description: 'Each note with a table: block names its columns with their types, and each row of the CSV file beside it, or of the files a large table goes on in, holds values of those types: a relation the key of a row that is there, a note one that is there, a key no other row has. A value that is not is shown as it is written, and kept, but it is not sorted or linked as its column says.',
         problems,
     }];
 }

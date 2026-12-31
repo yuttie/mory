@@ -17,7 +17,7 @@ import type { PathForestPolicy } from '@/path-forest';
 import { buildPathForest, stripExtension } from '@/path-forest';
 import { compareInstantsDesc } from '@/utils';
 import { routeForMime } from '@/file-route';
-import { csvPathOf, isTableNote } from '@/tables';
+import { declaringNoteOf } from '@/tables';
 
 // The application's own directories -- `.tasks/`, `.mory/`, `.events/` -- are storage, not notes.
 const HIDDEN_SEGMENT = /(^|\/)\./;
@@ -148,19 +148,28 @@ export function buildNoteForest(
 ): Forest<NoteNode> {
     // Filtered here rather than rejected in `idOf`, which would warn once on every rebuild for each
     // entry the application stores under its own directories.
+    //
+    // A table is one thing to its reader, in several files: its note stands for them all, and is as new
+    // as the row last recorded.
     const files = new Map(entries.map((entry) => [entry.path, entry]));
-    const visible = entries.flatMap((entry): ListEntry2[] => {
+    const recorded = new Map<string, string>();
+    const listed = entries.filter((entry) => {
         if (isHiddenPath(entry.path)) {
-            return [];
+            return false;
         }
-        // A table is one thing to its reader, in two files: its note stands for both, and is as new as
-        // the row last recorded.
-        if (isTableNote(entry)) {
-            const rows = files.get(csvPathOf(entry.path));
-            return [rows !== undefined && compareInstantsDesc(rows.time, entry.time) < 0 ? { ...entry, time: rows.time } : entry];
+        const note = declaringNoteOf(entry.path, (path) => files.get(path));
+        if (note === undefined) {
+            return true;
         }
-        const note = entry.path.endsWith('.csv') ? files.get(entry.path.replace(/\.csv$/, '.md')) : undefined;
-        return note !== undefined && isTableNote(note) ? [] : [entry];
+        const latest = recorded.get(note.path);
+        if (latest === undefined || compareInstantsDesc(entry.time, latest) < 0) {
+            recorded.set(note.path, entry.time);
+        }
+        return false;
+    });
+    const visible = listed.map((entry): ListEntry2 => {
+        const time = recorded.get(entry.path);
+        return time !== undefined && compareInstantsDesc(time, entry.time) < 0 ? { ...entry, time } : entry;
     });
     const forest = buildPathForest(visible, prefix, notePolicy);
     assignLatest(forest);

@@ -46,6 +46,11 @@ impl Record {
         &self.values
     }
 
+    /// How many bytes of the file it takes, with its line end and the blank lines before it.
+    pub fn size(&self) -> usize {
+        self.before.len() + self.raw.len() + self.end.len()
+    }
+
     /// The value of a cell, and nothing for one a short record does not have.
     pub fn get(&self, column: usize) -> &str {
         self.values.get(column).map_or("", String::as_str)
@@ -224,8 +229,21 @@ impl Csv {
         text
     }
 
-    pub fn column(&self, name: &str) -> Option<usize> {
-        self.header.values.iter().position(|value| value == name)
+    /// How many bytes `render` gives.
+    pub fn size(&self) -> usize {
+        let mark = if self.mark { '\u{feff}'.len_utf8() } else { 0 };
+        mark + std::iter::once(&self.header).chain(&self.records).map(Record::size).sum::<usize>() + self.after.len()
+    }
+
+    /// One holding no record yet, to go on after this one: of the columns `names`, with its line
+    /// ends and its byte-order mark, which the program it was written with may need.
+    pub fn next(&self, names: &[String]) -> Self {
+        Csv { mark: self.mark, header: Record::new(names, self.line_end()), records: Vec::new(), after: String::new() }
+    }
+
+    /// How its lines end, as the header does.
+    fn line_end(&self) -> &str {
+        if self.header.end.is_empty() { "\n" } else { &self.header.end }
     }
 
     /// Add a column after the others, empty in every record, and give its place. The cells a record
@@ -243,14 +261,19 @@ impl Csv {
         column
     }
 
-    /// Add a record after the last, on a line of its own, ended as the header is.
-    pub fn push(&mut self, values: &[String]) {
-        let end = if self.header.end.is_empty() { "\n".to_owned() } else { self.header.end.clone() };
+    /// Add a record after the last, on a line of its own, ended as the header is. Returns how many
+    /// bytes that adds to the file.
+    pub fn push(&mut self, values: &[String]) -> usize {
+        let end = self.line_end().to_owned();
+        let record = Record::new(values, &end);
+        let mut added = record.size();
         let last = self.records.last_mut().unwrap_or(&mut self.header);
         if last.end.is_empty() {
-            last.end = end.clone();
+            added += end.len();
+            last.end = end;
         }
-        self.records.push(Record::new(values, &end));
+        self.records.push(record);
+        added
     }
 
     pub fn remove(&mut self, record: usize) {
@@ -269,9 +292,21 @@ mod tests {
     }
 
     #[test]
+    fn one_that_goes_on_after_another_is_written_as_it_is() {
+        let read = Csv::parse("\u{feff}a,\"b, c\"\r\n1,2\r\n").unwrap();
+        let mut next = read.next(&owned(&["b, c"]));
+        next.push(&owned(&["3"]));
+        assert_eq!(next.render(), "\u{feff}\"b, c\"\r\n3\r\n");
+        let mut next = Csv::parse("a").unwrap().next(&owned(&["a"]));
+        next.push(&owned(&["1"]));
+        assert_eq!(next.render(), "a\n1\n");
+    }
+
+    #[test]
     fn a_file_is_written_back_as_it_was_read() {
         for text in [ODD, "a\n", "a", "a,b\n1,2\n\n\n", "a\r1\r2", "\"\"\n\"\"\n"] {
-            assert_eq!(Csv::parse(text).unwrap().render(), text);
+            let read = Csv::parse(text).unwrap();
+            assert_eq!((read.render().as_str(), read.size()), (text, text.len()));
         }
         let read = Csv::parse(ODD).unwrap();
         assert_eq!(read.header.values(), ["name", "a \"b\"", "note"]);

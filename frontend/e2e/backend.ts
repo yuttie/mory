@@ -6,7 +6,7 @@ import { CREATED_AT, held } from './creation';
 import { inTaskTree, move, rename, taskDirectoryOf } from './moves';
 import { NEW_TASKS, NOTE_SAVE, TASK_CHANGE, TASK_DELETION, readBody, versionNamed } from './bodies';
 import { type TaskBody, changed as changedTask, composed as composedTask, readsAlike } from './task-changes';
-import { changedTable, tableOf } from './tables';
+import { changedTable, givenTo, tableOf } from './tables';
 import type { TableChange } from '../src/tables';
 
 // The backend origin the e2e run pins. `.env` is untracked, so CI has no
@@ -337,7 +337,8 @@ export async function mockBackend(
             }
             const etag = etagOf(JSON.stringify(table));
             const headers = { etag, 'access-control-expose-headers': 'ETag' };
-            await route.fulfill(versionNamed(request.headers()['if-none-match'] ?? '') === etag ? { status: 304, headers } : { json: table, headers });
+            const json = givenTo(table, (new URL(request.url()).searchParams.get('holds') ?? '').split(','));
+            await route.fulfill(versionNamed(request.headers()['if-none-match'] ?? '') === etag ? { status: 304, headers } : { json, headers });
             return;
         }
         // Rows changed as moried changes them, of the version they were counted in, all or none.
@@ -353,11 +354,13 @@ export async function mockBackend(
                 await route.fulfill({ status: 409, body: answer.refused, contentType: 'text/plain' });
                 return;
             }
-            files.set(table.csv, answer.content);
             repository.tableChanges.push({ path: asked.path, changes: asked.changes });
-            repository.writes.push({ path: table.csv, content: answer.content });
+            for (const [csv, content] of answer.written) {
+                files.set(csv, content);
+                repository.writes.push({ path: csv, content });
+            }
             commit += 1;
-            await route.fulfill({ json: { commit: commitId(), version: etagOf(answer.content).replace(/"/g, ''), others: [], notes: [] } });
+            await route.fulfill({ json: { commit: commitId(), version: tableOf(files, table.csv, etagOf)!.version, others: [], notes: [] } });
             return;
         }
         // The day plans changed as moried changes them, every change asked for or none, in one

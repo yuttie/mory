@@ -144,6 +144,22 @@ describe('a table', () => {
         expect(byId.get('item.md')?.latest).toBe(at(9));
     });
 
+    it('is listed once however many files it goes on in', () => {
+        const { byId } = buildNoteForest([
+            entry('item.2.csv', { mime_type: 'text/csv', time: at(5) }),
+            entry('item.csv', { mime_type: 'text/csv', time: at(3) }),
+            entry('item.md', { ...declares, time: at(1) }),
+            entry('item.3.csv', { mime_type: 'text/csv', time: at(4) }),
+            // Of a table of its own, and of none.
+            entry('item.4.md', { ...declares, time: at(1) }),
+            entry('item.4.csv', { mime_type: 'text/csv', time: at(9) }),
+            entry('item.old.csv', { mime_type: 'text/csv', time: at(9) }),
+        ]);
+        expect([...byId.keys()].sort()).toEqual(['item.4.md', 'item.md', 'item.old.csv']);
+        expect(byId.get('item.md')?.latest).toBe(at(5));
+        expect(byId.get('item.4.md')?.latest).toBe(at(9));
+    });
+
     it('is two files where no note declares one', () => {
         const { byId } = buildNoteForest([entry('item.md'), entry('item.csv', { mime_type: 'text/csv' })]);
         expect(byId.has('item.csv')).toBe(true);

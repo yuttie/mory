@@ -10,7 +10,7 @@ const client = vi.hoisted(() => ({
 
 vi.mock('@/axios', () => ({ getAxios: () => client }));
 
-import { addNote, changePlans, createTasks, deleteNote, deleteTask, getFile, getNote, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked, saveNoteChecked } from '@/api';
+import { addNote, changePlans, createTasks, deleteNote, deleteTask, getFile, getNote, getTable, getTaskData, moveNote, moveTask, noteExists, refusalOf, renameNote, saveFileChecked, saveNoteChecked } from '@/api';
 import { getTask } from '@/api/task';
 
 // A path with the characters that end a URL's path early when they are not encoded.
@@ -25,6 +25,27 @@ beforeEach(() => {
     client.put.mockResolvedValue({ status: 200, data: null });
     client.head.mockResolvedValue({ status: 200 });
     client.delete.mockResolvedValue({ status: 200, data: true });
+});
+
+describe('the request for a table', () => {
+    const file = { csv: 'a.csv', tag: '0123456789abcdef', count: 1 };
+    const head = { note: 'a.md', csv: 'a.csv', title: null, version: 'v1', key: null, columns: [], views: [], actions: [], row_actions: [], problems: [], problem_count: 0 };
+
+    it('names the rows held, and puts them back where moried leaves them out', async () => {
+        const held = { ...head, rows: [['1']], files: [file] };
+        client.get.mockResolvedValueOnce({ status: 200, data: { ...head, version: 'v2', files: [file, { csv: 'a.2.csv', tag: 'b', count: 1, rows: [['2']] }] }, headers: { etag: 'W/"e2"' } });
+        const { table, etag } = await getTable('a#1.csv', '"e1"', held);
+        expect(client.get).toHaveBeenCalledWith('/v2/tables/a%231.csv?holds=0123456789abcdef', expect.objectContaining({ headers: { 'If-None-Match': '"e1"' } }));
+        expect(table).toMatchObject({ version: 'v2', rows: [['1'], ['2']] });
+        expect(etag).toBe('"e2"');
+    });
+
+    // Or a moried that can give a table in part gives it as it did before.
+    it('says so where nothing is held', async () => {
+        client.get.mockResolvedValueOnce({ status: 304, headers: {} });
+        expect(await getTable('a.csv', undefined, null)).toEqual({ table: null, etag: undefined });
+        expect(client.get.mock.calls[0][0]).toBe('/v2/tables/a.csv?holds=');
+    });
 });
 
 describe('the requests for a note', () => {

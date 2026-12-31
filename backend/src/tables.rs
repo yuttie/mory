@@ -4,7 +4,11 @@
 //! both read a table through `read` and change one through `commit`, so what a cell may hold, and
 //! what a change does to the tables that name its rows, is decided here alone.
 //!
-//! A row has no ID of its own: a change names the version of the file it was made of and the row's
+//! A row added where the last file is full (`rows::FULL`) begins the next, `item.2.csv` after
+//! `item.csv`, since a commit holds the whole of each file it changes. However many there are, the
+//! table is one, and is named by `item.csv` (`Files::numbers`).
+//!
+//! A row has no ID of its own: a change names the version of the table it was made of and the row's
 //! place there, and is made of the row that reads the same now (`Places`). Only the cells a change
 //! names are rewritten (`csv`).
 //!
@@ -17,20 +21,23 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use anyhow::{Context, Result};
-use git2::{Index, Oid, Repository};
+use git2::{Index, ObjectType, Oid, Repository};
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
+use sha1::{Digest, Sha1};
 
-use crate::csv::{Csv, Record};
+use crate::csv::Csv;
 use crate::models;
 
 pub mod arrangement;
 mod calculation;
 mod formula;
+mod rows;
 
 use arrangement::{Action, Arrangement};
 use calculation::Calculation;
 use formula::Expression;
+use rows::{File, Row, Rows};
 
 /// Why a change is not made, as the reader is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -460,16 +467,40 @@ pub fn paths_of(path: &str) -> Option<(String, String)> {
     (!stem.is_empty() && !stem.ends_with('/')).then(|| (format!("{stem}.md"), format!("{stem}.csv")))
 }
 
+/// The path of a table's file by its number: `item.csv` is the first of `item`, and `item.2.csv` the
+/// next.
+fn file_path(stem: &str, number: u32) -> String {
+    if number == 1 { format!("{stem}.csv") } else { format!("{stem}.{number}.csv") }
+}
+
+/// The most files a table goes on in, far more than the web app could show. A number of four digits is
+/// mostly a year, given by hand to a file of its own: `budget.2026.csv` beside `budget.csv`.
+const LAST_NUMBER: u32 = 999;
+
+/// The table and the number a path is of, as `file_path` spells one after the first. `None` for any
+/// other, `item.1.csv` and `item.02.csv` among them: a file has one name.
+fn numbered(path: &str) -> Option<(&str, u32)> {
+    let (stem, spelt) = path.strip_suffix(".csv")?.rsplit_once('.')?;
+    let number = spelt.parse::<u32>().ok().filter(|number| (2..=LAST_NUMBER).contains(number) && number.to_string() == spelt)?;
+    (!stem.is_empty() && !stem.ends_with('/')).then_some((stem, number))
+}
+
 /// The files a commit holds, by path, read as they are asked for.
 struct Files<'a> {
     repo: &'a Repository,
     blobs: HashMap<String, Oid>,
+    /// The numbers of the files named as those a table goes on in, by what comes before them.
+    later: HashMap<String, BTreeSet<u32>>,
 }
 
 impl<'a> Files<'a> {
     fn new(repo: &'a Repository, index: &Index) -> Self {
-        let blobs = index.iter().filter_map(|entry| Some((String::from_utf8(entry.path).ok()?, entry.id))).collect();
-        Files { repo, blobs }
+        let blobs: HashMap<String, Oid> = index.iter().filter_map(|entry| Some((String::from_utf8(entry.path).ok()?, entry.id))).collect();
+        let mut later: HashMap<String, BTreeSet<u32>> = HashMap::new();
+        for (stem, number) in blobs.keys().filter_map(|path| numbered(path)) {
+            later.entry(stem.to_owned()).or_default().insert(number);
+        }
+        Files { repo, blobs, later }
     }
 
     fn text(&self, path: &str) -> Option<Result<String, String>> {
@@ -491,21 +522,51 @@ impl<'a> Files<'a> {
     /// note says anything of, and changed as text.
     fn schema(&self, path: &str) -> (Option<Schema>, Option<String>) {
         let (metadata, title) = self.note(path);
-        let schema = schema_of(path, metadata.as_ref()).or_else(|| {
-            let why = metadata.as_ref()?.as_mapping().filter(|keys| keys.len() == 1)?.get("error")?.as_str()?;
-            let declared = self.text(path)?.ok()?.lines().any(|line| line.starts_with("table:"));
-            let problem = format!("The frontmatter of {path} does not read, so nothing is known of its columns: {why}.");
-            declared.then(|| Schema { problems: vec![problem], unread: true, ..Schema::default() })
-        });
+        let schema = schema_of(path, metadata.as_ref()).or_else(|| unread_schema(path, metadata.as_ref(), &self.text(path)?.ok()?));
         (schema, title)
     }
 
-    /// Every note that declares a table whose CSV file is there.
+    /// Whether the note at `path` declares a table.
+    fn declares(&self, path: &str) -> bool {
+        // Most frontmatter never says the word, and such a note needs no parsing.
+        let says = |oid: &Oid| self.repo.find_blob(*oid).is_ok_and(|blob| says_table(blob.content()));
+        path.ends_with(".md") && self.blobs.get(path).is_some_and(says) && self.schema(path).0.is_some()
+    }
+
+    /// The files that hold the rows of the table the note at `{stem}.md` declares, by their numbers:
+    /// those there are, in order, whichever is missing. One beside a note of its own name that
+    /// declares a table is that table's.
+    fn numbers(&self, stem: &str) -> Vec<u32> {
+        let first = self.blobs.contains_key(&file_path(stem, 1)).then_some(1);
+        let later = self.later.get(stem).into_iter().flatten().filter(|number| !self.declares(&format!("{stem}.{number}.md")));
+        first.into_iter().chain(later.copied()).collect()
+    }
+
+    /// The table that goes on in the file at `path`, by its name: `item.csv` for `item.2.csv`. `None`
+    /// for a file that is a table's first, or no table's.
+    fn continued(&self, path: &str) -> Option<String> {
+        let (stem, number) = numbered(path)?;
+        let goes_on = self.declares(&format!("{stem}.md")) && !self.declares(&format!("{stem}.{number}.md"));
+        goes_on.then(|| file_path(stem, 1))
+    }
+
+    /// The table another names by `csv`. It has one name, its first file's, whether or not that is
+    /// there: a second would be a second way to say one thing, and lost once that file is.
+    fn named(&self, csv: &str) -> Result<Table, String> {
+        if let Some(table) = self.continued(csv) {
+            return Err(format!("{csv} goes on with the rows of {table}, which is what names them"));
+        }
+        Table::read(self, csv)
+            .map_err(|refused| refused.0.trim_end_matches('.').to_owned())?
+            .ok_or_else(|| format!("there is no table at {csv}"))
+    }
+
+    /// Every note a CSV file is beside, as a table's are.
     fn tables(&self) -> Vec<String> {
         let mut notes: Vec<String> = self.blobs
             .keys()
             .filter_map(|path| Some((path, path.strip_suffix(".md")?)))
-            .filter(|(_, stem)| self.blobs.contains_key(&format!("{stem}.csv")))
+            .filter(|(_, stem)| self.blobs.contains_key(&file_path(stem, 1)) || self.later.contains_key(*stem))
             .map(|(path, _)| path.clone())
             .collect();
         notes.sort();
@@ -514,61 +575,161 @@ impl<'a> Files<'a> {
 
     /// Whether the note at `path` declares a table, whose CSV file its first row has yet to make.
     fn declares_unmade(&self, path: &str) -> bool {
-        let Some((note, csv)) = paths_of(path).filter(|(note, _)| note == path) else {
-            return false;
-        };
-        // Most frontmatter never says the word, and such a note needs no parsing.
-        let says = || self.text(path).and_then(Result::ok).is_some_and(|text| crate::mcp::frontmatter::Note::parse(&text).block.contains("table"));
-        !self.blobs.contains_key(&csv)
-            && says()
-            && self.note(&note).0.is_some_and(|metadata| metadata.get("table").is_some())
+        self.declares(path) && path.strip_suffix(".md").is_some_and(|stem| self.numbers(stem).is_empty())
     }
+
+    /// The file of the table after its first that is at `version`, if one is.
+    fn alone<'t>(&self, table: &'t Table, version: &str) -> Option<&'t str> {
+        table.rows.files().skip(1).map(|(_, path, _)| path).find(|path| self.blobs.get(*path).is_some_and(|oid| models::same_version(version, &oid.to_string())))
+    }
+
+    /// The version of the table whose files are at `paths`, by their numbers. Of one file it is that
+    /// file's, and of several the ID of a Git tree of them, which is written for the rows of that
+    /// version to be found by it again (`rows_at`), as a blob's are. Nothing refers to the tree, so
+    /// a `git gc` may clear it away, and whoever still names it is told to read the table again.
+    fn version<'p>(&self, paths: impl Iterator<Item = (u32, &'p str)>) -> String {
+        let mut files: Vec<(String, Oid)> = paths.filter_map(|(number, path)| Some((format!("{number}.csv"), *self.blobs.get(path)?))).collect();
+        match &files[..] {
+            [] => return "absent".to_owned(),
+            [(_, only)] => return only.to_string(),
+            _ => files.sort(),
+        }
+        let mut tree = Vec::new();
+        for (name, oid) in &files {
+            tree.extend_from_slice(format!("100644 {name}\0").as_bytes());
+            tree.extend_from_slice(oid.as_bytes());
+        }
+        let written = models::write_past_git(|| self.repo.odb()?.write(ObjectType::Tree, &tree));
+        written
+            .or_else(|e| {
+                tracing::warn!("Failed to write down which files a version of a table is of: {}", e);
+                Oid::hash_object(ObjectType::Tree, &tree)
+            })
+            .map_or("absent".to_owned(), |oid| oid.to_string())
+    }
+}
+
+/// The schema the note at `path` would declare, holding `content`.
+fn schema_in(path: &str, content: &[u8]) -> Option<Schema> {
+    let (metadata, _, _) = crate::extract_listing(content, "text/markdown");
+    schema_of(path, metadata.as_ref()).or_else(|| unread_schema(path, metadata.as_ref(), std::str::from_utf8(content).ok()?))
+}
+
+/// The schema of a note whose frontmatter does not read, where it has a `table:` block all the same.
+fn unread_schema(path: &str, metadata: Option<&Value>, text: &str) -> Option<Schema> {
+    let why = metadata?.as_mapping().filter(|keys| keys.len() == 1)?.get("error")?.as_str()?;
+    let problem = format!("The frontmatter of {path} does not read, so nothing is known of its columns: {why}.");
+    text.lines()
+        .any(|line| line.starts_with("table:"))
+        .then(|| Schema { problems: vec![problem], unread: true, ..Schema::default() })
+}
+
+/// Whether the frontmatter of a note says the word, without which it declares no table.
+fn says_table(content: &[u8]) -> bool {
+    let end = content.windows(4).position(|text| text == b"\n---").unwrap_or(content.len());
+    content[..end].windows(5).any(|word| word == b"table")
+}
+
+/// The rows of the version `version` names (`Files::version`), or nothing where it names none.
+fn rows_at(repo: &Repository, version: &str, own: &str) -> Option<Rows> {
+    let id = models::version_named(version)?;
+    let oid = Oid::from_str(id.trim_matches('"')).ok()?;
+    let file = |number: u32, oid: Oid| {
+        let text = String::from_utf8(repo.find_blob(oid).ok()?.content().to_vec()).ok()?;
+        Some(File { number, path: own.to_owned(), csv: Csv::parse(&text).ok()? })
+    };
+    let Ok(tree) = repo.find_tree(oid) else {
+        return Some(Rows::read(vec![file(1, oid)?]));
+    };
+    let mut files = tree
+        .iter()
+        .map(|entry| file(entry.name().ok()?.strip_suffix(".csv")?.parse().ok()?, entry.id()))
+        .collect::<Option<Vec<_>>>()
+        .filter(|files| !files.is_empty())?;
+    files.sort_by_key(|file| file.number);
+    Some(Rows::read(files))
 }
 
 /// A table as it stands while changes are made to it.
 struct Table {
+    /// The name of its first file, which is the table's own, whether or not the file is there.
     csv: String,
     schema: Option<Schema>,
     title: Option<String>,
-    data: Csv,
-    /// Whether the CSV file is there. One a note declares may not be yet: the first row makes it.
-    made: bool,
-    changed: bool,
+    rows: Rows,
 }
 
 impl Table {
-    /// The table at `path`, its note's or its CSV file's. `None` where there is neither a CSV file
-    /// nor a note declaring one.
+    /// The table at `path`, its note's or that of any of its CSV files. `None` where there is neither
+    /// a CSV file nor a note declaring one.
     fn read(files: &Files, path: &str) -> Result<Option<Table>, Refused> {
-        let Some((note, csv)) = paths_of(path) else {
+        let first = files.continued(path);
+        let Some((note, csv)) = paths_of(first.as_deref().unwrap_or(path)) else {
             return Ok(None);
         };
+        // A note beside a file another table goes on in, which says nothing of it.
+        if files.continued(&csv).is_some() {
+            return Ok(None);
+        }
         let (schema, title) = files.schema(&note);
-        let data = match files.text(&csv) {
-            Some(text) => text
-                .and_then(|text| Csv::parse(&text))
-                .and_then(|data| match twice(data.header.values()) {
-                    Some(name) => Err(format!("two columns are named \"{name}\"")),
-                    None => Ok(data),
-                })
-                .map_err(|why| Refused(format!("{csv} cannot be read as a table: {why}.")))?,
-            None => match &schema {
-                Some(schema) => Csv::new(&schema.columns.iter().filter(|column| column.formula.is_none()).map(|column| column.name.clone()).collect::<Vec<_>>()),
-                None => return Ok(None),
-            },
+        // No note says of a file without one that another goes on with it, whatever they are named.
+        let numbers = match csv.strip_suffix(".csv") {
+            Some(stem) if schema.is_some() => files.numbers(stem),
+            _ => files.blobs.contains_key(&csv).then_some(1).into_iter().collect(),
         };
-        let made = files.blobs.contains_key(&csv);
-        Ok(Some(Table { csv, schema, title, data, made, changed: false }))
+        let stem = csv.strip_suffix(".csv").unwrap_or(&csv);
+        let held = numbers
+            .into_iter()
+            .map(|number| {
+                let path = file_path(stem, number);
+                let read = files.text(&path)
+                    .ok_or_else(|| "it is no file".to_owned())
+                    .and_then(|text| Csv::parse(&text?))
+                    .and_then(|csv| match twice(csv.header.values()) {
+                        Some(name) => Err(format!("two columns are named \"{name}\"")),
+                        None => Ok(csv),
+                    });
+                match read {
+                    Ok(csv) => Ok(File { number, path, csv }),
+                    Err(why) => Err(Refused(format!("{path} cannot be read as a table: {why}."))),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let rows = match &schema {
+            _ if !held.is_empty() => Rows::read(held),
+            Some(schema) => Rows::unmade(&csv, &schema.columns.iter().filter(|column| column.formula.is_none()).map(|column| column.name.clone()).collect::<Vec<_>>()),
+            None => return Ok(None),
+        };
+        Ok(Some(Table { csv, schema, title, rows }))
     }
 
-    /// The columns, those the schema declares first and in its order, each with its place in the
-    /// file, where it has one: a column worked out has none, whatever the file holds.
+    /// Add a row that holds nothing yet, and give its place: to the last file, or to one begun after
+    /// it where that is full. A file no note declares is no table to go on in another, and one with no
+    /// number left only grows.
+    fn add_row(&mut self, files: &Files) -> usize {
+        if let (Some(schema), Some(last), Some(stem)) = (&self.schema, self.rows.full(), self.csv.strip_suffix(".csv")) {
+            // Passing over the name of another table's file, whether or not that has a row yet.
+            let next = (last + 1..=LAST_NUMBER).find(|number| !files.declares(&format!("{stem}.{number}.md")));
+            if let Some(number) = next {
+                // The columns of the file before it, but for one worked out, which is written nowhere:
+                // all of them where that would leave none, as a file has a column at least.
+                let last = self.rows.last_names().to_vec();
+                let worked_out = |name: &str| schema.columns.iter().any(|column| column.name == name && column.formula.is_some());
+                let written: Vec<String> = last.iter().filter(|name| !worked_out(name)).cloned().collect();
+                self.rows.begin(number, file_path(stem, number), if written.is_empty() { &last } else { &written });
+            }
+        }
+        self.rows.push()
+    }
+
+    /// The columns, those the schema declares first and in its order, each with its place among
+    /// those recorded, where it is one: a column worked out is none, whatever the file holds.
     fn columns(&self) -> Vec<(Column, Option<usize>)> {
         let declared = self.schema.as_ref().map_or(&[][..], |schema| &schema.columns);
         let mut columns: Vec<_> = declared.iter()
-            .map(|column| (column.clone(), if column.formula.is_some() { None } else { self.data.column(&column.name) }))
+            .map(|column| (column.clone(), if column.formula.is_some() { None } else { self.rows.column(&column.name) }))
             .collect();
-        for (place, name) in self.data.header.values().iter().enumerate() {
+        for (place, name) in self.rows.names().iter().enumerate() {
             if !declared.iter().any(|column| column.name == *name) {
                 columns.push((Column::text(name, false), Some(place)));
             }
@@ -585,11 +746,11 @@ impl Table {
     }
 
     fn key_place(&self) -> Option<usize> {
-        self.data.column(self.key()?)
+        self.rows.column(self.key()?)
     }
 
     fn holds_key(&self, key: &str) -> usize {
-        self.key_place().map_or(0, |place| self.data.records.iter().filter(|record| record.get(place) == key).count())
+        self.key_place().map_or(0, |place| self.rows.iter().filter(|row| row.get(place) == key).count())
     }
 }
 
@@ -615,11 +776,14 @@ pub struct View {
     pub note: Option<String>,
     pub csv: String,
     pub title: Option<String>,
-    /// The version of the CSV file, which a change names: `absent` until a row makes the file.
+    /// The version of the rows, which a change names: `absent` until a row makes the file.
     pub version: String,
+    /// The CSV files the rows are in, each with how many of them.
+    #[serde(skip)]
+    pub files: Vec<(String, usize)>,
     pub key: Option<String>,
     pub columns: Vec<Column>,
-    /// The rows in the file's order, each its cells in the order of `columns`.
+    /// The rows in the files' order, each its cells in the order of `columns`.
     pub rows: Vec<Vec<String>>,
     pub views: Vec<Arrangement>,
     pub actions: Vec<Action>,
@@ -633,6 +797,81 @@ pub struct View {
     /// For a CSV file no note declares, a schema worked out from what it holds, as a note.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<String>,
+}
+
+/// A table without the rows its reader holds already.
+#[derive(Debug, Serialize)]
+pub struct Partial {
+    /// What is said of the table as a whole. It is little beside the rows, and always given.
+    #[serde(flatten)]
+    head: serde_json::Map<String, serde_json::Value>,
+    files: Vec<PartialFile>,
+}
+
+/// The rows of one of a table's CSV files.
+#[derive(Debug, Serialize)]
+struct PartialFile {
+    csv: String,
+    /// A digest of `held` as it is given, by which its reader says that it holds it.
+    tag: String,
+    count: usize,
+    /// Nothing for rows its reader holds.
+    #[serde(flatten)]
+    held: Option<HeldRows>,
+}
+
+#[derive(Debug, Serialize)]
+struct HeldRows {
+    rows: Vec<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    derived: Vec<Vec<String>>,
+}
+
+impl View {
+    /// The table for a reader who holds the rows `holds` names, by the tags they were given with.
+    ///
+    /// A tag is of the rows as they are shown rather than of their file: what a formula comes to may
+    /// change with a row of another file, or of another table, and the columns with the schema.
+    pub fn partial(mut self, holds: &BTreeSet<&str>) -> Result<Partial, serde_json::Error> {
+        let mut rows = std::mem::take(&mut self.rows).into_iter();
+        let mut derived: Vec<_> = std::mem::take(&mut self.derived).into_iter().map(Vec::into_iter).collect();
+        let files = std::mem::take(&mut self.files)
+            .into_iter()
+            .map(|(csv, count)| {
+                let held = HeldRows {
+                    rows: rows.by_ref().take(count).collect(),
+                    derived: derived.iter_mut().map(|cells| cells.by_ref().take(count).collect()).collect(),
+                };
+                let mut tag = digest(&held)?;
+                tag.truncate(TAG_LENGTH);
+                Ok(PartialFile { held: (!holds.contains(tag.as_str())).then_some(held), csv, tag, count })
+            })
+            .collect::<Result<_, serde_json::Error>>()?;
+        let mut head = match serde_json::to_value(&self)? {
+            serde_json::Value::Object(head) => head,
+            _ => serde_json::Map::new(),
+        };
+        head.remove("rows");
+        Ok(Partial { head, files })
+    }
+}
+
+impl Partial {
+    /// What names the whole table, whichever of its rows are given.
+    pub fn version(&self) -> Result<String, serde_json::Error> {
+        digest(&(&self.head, self.files.iter().map(|file| (&file.csv, &file.tag)).collect::<Vec<_>>()))
+    }
+}
+
+/// Of a digest in hexadecimal, enough to tell the files of a table from each other. A reader sends
+/// one for each file it holds, in the address of what it asks for.
+const TAG_LENGTH: usize = 16;
+
+/// The digest of a value as JSON.
+fn digest(value: &impl Serialize) -> Result<String, serde_json::Error> {
+    let mut digest = Sha1::new();
+    serde_json::to_writer(&mut digest, value)?;
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 /// How many problems a table is given with: a column given another type may fault every row.
@@ -663,17 +902,19 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
             problems.push(Problem { row, column: column.map(str::to_owned), message });
         }
     };
-    let width = table.data.header.values().len();
-    for (row, record) in table.data.records.iter().enumerate() {
-        if record.values().len() > width {
-            found(Some(row), None, format!("The row has {} cells for {width} columns.", record.values().len()));
+    for (row, record) in table.rows.iter().enumerate() {
+        if let Some((cells, width)) = record.beyond() {
+            found(Some(row), None, format!("The row has {cells} cells for {width} columns."));
         }
     }
+    // Which file has a column, where there are several: one of them may be another table's, or of none.
+    let the_file = |column: &str| table.rows.file_with(column).filter(|_| table.rows.files().count() > 1);
     let mut worked_out: HashMap<String, Vec<String>> = HashMap::new();
     for (column, _) in &mut columns {
         let name = column.name.clone();
-        if column.formula.is_some() && table.data.column(&name).is_some() {
-            found(None, Some(&name), format!("The file has a column {name}, which the schema works out: what it holds there is not read."));
+        if column.formula.is_some() && table.rows.column(&name).is_some() {
+            let file = the_file(&name).unwrap_or("The file");
+            found(None, Some(&name), format!("{file} has a column {name}, which the schema works out: what it holds there is not read."));
         }
         let Some(expression) = column.expression.as_ref().filter(|_| !column.unread) else {
             continue;
@@ -691,7 +932,8 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
     for (column, place) in &columns {
         let name = Some(column.name.as_str());
         if table.schema.as_ref().is_some_and(|schema| !schema.unread) && !column.declared {
-            found(None, name, format!("The schema has no field {}, so it is read as text.", column.name));
+            let holder = the_file(&column.name).map_or(String::new(), |file| format!(" which {file} has,"));
+            found(None, name, format!("The schema has no field {},{holder} so it is read as text.", column.name));
         }
         let named = match (column.kind, &column.to) {
             (Kind::Relation, Some(to)) => match keys_of(files, table, to) {
@@ -705,13 +947,13 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
         };
         let is_key = table.key() == name;
         let Some(place) = *place else {
-            if (column.required || is_key) && !table.data.records.is_empty() {
+            if (column.required || is_key) && table.rows.len() > 0 {
                 found(None, name, format!("No row has a {}, as the file has no column of that name.", column.name));
             }
             continue;
         };
         let mut seen = BTreeSet::new();
-        for (row, record) in table.data.records.iter().enumerate() {
+        for (row, record) in table.rows.iter().enumerate() {
             let text = record.get(place);
             if text.is_empty() {
                 if column.required || is_key {
@@ -736,7 +978,7 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
             }
         }
     }
-    let rows = table.data.records
+    let rows = table.rows
         .iter()
         .enumerate()
         .map(|(row, record)| {
@@ -752,7 +994,8 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
         note: table.schema.is_some().then_some(note),
         csv: table.csv.clone(),
         title: table.title.clone(),
-        version: files.blobs.get(&table.csv).map_or("absent".to_owned(), Oid::to_string),
+        version: files.version(table.rows.files().map(|(number, path, _)| (number, path))),
+        files: table.rows.files().filter(|(_, path, _)| files.blobs.contains_key(*path)).map(|(_, path, count)| (path.to_owned(), count)).collect(),
         key: table.key().map(str::to_owned),
         suggestion: table.schema.is_none().then(|| suggestion(table)),
         columns: columns.into_iter().map(|(column, _)| column).collect(),
@@ -837,8 +1080,7 @@ fn keys_of(files: &Files, own: &Table, to: &str) -> Result<BTreeSet<String>, Str
         own
     }
     else {
-        read = Table::read(files, to).map_err(|refused| refused.0.trim_end_matches('.').to_owned())?
-            .ok_or_else(|| format!("there is no table at {to}"))?;
+        read = files.named(to)?;
         &read
     };
     if table.key().is_none() {
@@ -847,7 +1089,7 @@ fn keys_of(files: &Files, own: &Table, to: &str) -> Result<BTreeSet<String>, Str
     let Some(place) = table.key_place() else {
         return Ok(BTreeSet::new());
     };
-    Ok(table.data.records.iter().map(|record| record.get(place).to_owned()).filter(|key| !key.is_empty()).collect())
+    Ok(table.rows.iter().map(|row| row.get(place).to_owned()).filter(|key| !key.is_empty()).collect())
 }
 
 /// What is wrong in the tables `notes` declare, for the health page: each note with its problems,
@@ -952,20 +1194,15 @@ struct Moved {
 /// A row by the columns it has values in, whatever order the file has them in.
 type Reading = Vec<(String, String)>;
 
-fn reading(header: &Record, record: &Record) -> Reading {
-    let mut cells: Reading = header.values()
-        .iter()
-        .zip(record.values())
-        .filter(|(_, value)| !value.is_empty())
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect();
+fn reading(row: Row) -> Reading {
+    let mut cells: Reading = row.held().map(|(name, value)| (name.to_owned(), value.to_owned())).collect();
     cells.sort();
     cells
 }
 
 impl Places {
-    fn new(then: Option<&Csv>, now: &Csv) -> Self {
-        let read = |csv: &Csv| -> Vec<Reading> { csv.records.iter().map(|record| reading(&csv.header, record)).collect() };
+    fn new(then: Option<&Rows>, now: &Rows) -> Self {
+        let read = |rows: &Rows| -> Vec<Reading> { rows.iter().map(reading).collect() };
         let by_reading = |readings: &[Reading]| {
             let mut places: HashMap<Reading, Vec<usize>> = HashMap::new();
             for (place, reading) in readings.iter().enumerate() {
@@ -1027,38 +1264,43 @@ pub(crate) fn commit(
         return Err(Refused(format!("{} Mend it first.", schema.problems.join(" "))).into());
     }
     let own = table.csv.clone();
-    let held = files.blobs.get(&own).map(|oid| format!("\"{oid}\""));
-    let current = held.as_deref().is_some_and(|held| models::same_version(version, held)) || (held.is_none() && version == "absent");
+    let held = files.version(table.rows.files().map(|(number, path, _)| (number, path)));
+    let current = if held == "absent" { version == held } else { models::same_version(version, &held) };
     let then = if current {
         None
     }
     else if version == "absent" {
-        Some(Csv::new(table.data.header.values()))
+        Some(Rows::unmade(&own, table.rows.names()))
     }
     else {
-        let named = models::content_named(repo, version)
-            .and_then(|content| String::from_utf8(content).ok())
-            .and_then(|text| Csv::parse(&text).ok())
+        // Of a table of one file that file's version is its own, so a later one's would be taken for how
+        // the table once was, and a row to add that reads as one of another file for one added since.
+        if let Some(path) = files.alone(&table, version) {
+            return Err(Refused(format!("{version} is the version of {path} alone, and not of the table {own}: read the table again.")).into());
+        }
+        let named = rows_at(repo, version, &own)
             // The version of the note, or of another table, is one too, but of other columns: rows
             // read there would all be new here, and one to add would be taken for one added since.
-            .filter(|named| named.header.values().iter().all(|name| table.data.column(name).is_some()));
+            .filter(|named| named.names().iter().all(|name| table.rows.column(name).is_some()));
         Some(named.ok_or_else(|| Refused(format!("{version} is no version of {own}: read the table again.")))?)
     };
-    let places = Places::new(then.as_ref(), &table.data);
+    let places = Places::new(then.as_ref(), &table.rows);
     let mut work = Work { files: &files, tables: BTreeMap::from([(own.clone(), table)]), own: own.clone(), notes: Vec::new(), all: false };
     work.make(&places, changes)?;
 
     let Work { tables, notes, .. } = work;
     let mut others = Vec::new();
-    for (path, table) in tables.iter().filter(|(_, table)| table.changed) {
-        models::check_path(path.as_bytes())?;
-        let blob = models::write_blob(repo, table.data.render().as_bytes())?;
-        if !table.made {
-            making(&index, path)?;
+    for table in tables.values().filter(|table| table.rows.is_changed()) {
+        for (path, made, text) in table.rows.written() {
+            models::check_path(path.as_bytes())?;
+            let blob = models::write_blob(repo, text.as_bytes())?;
+            if !made {
+                making(&index, path)?;
+            }
+            index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
         }
-        index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
-        if *path != own {
-            others.push(path.clone());
+        if table.csv != own {
+            others.push(table.csv.clone());
         }
     }
     for (path, content) in &notes {
@@ -1067,17 +1309,14 @@ pub(crate) fn commit(
         let blob = models::write_blob(repo, &content)?;
         index.add(&models::blob_index_entry(path.as_bytes(), blob)).with_context(|| format!("failed to stage {path}"))?;
     }
-    let version = |oid: Option<Oid>| oid.map_or("absent".to_owned(), |oid| oid.to_string());
-    if !tables.values().any(|table| table.changed) {
-        let version = version(files.blobs.get(&own).copied());
-        return Ok(Some(Changed { commit: None, csv: own, version, others, notes: Vec::new() }));
+    if !tables.values().any(|table| table.rows.is_changed()) {
+        return Ok(Some(Changed { commit: None, csv: own, version: held, others, notes: Vec::new() }));
     }
     let message = message.map_or_else(|| message_for(&own, changes), str::to_owned);
     let commit = models::commit_index(repo, &mut index, &head_commit, &message)?;
-    let written = models::find_index_entry(&index, &own).map(|entry| entry.id);
     Ok(Some(Changed {
         commit: Some(commit),
-        version: version(written),
+        version: Files::new(repo, &index).version(tables[&own].rows.files().map(|(number, path, _)| (number, path))),
         csv: own,
         others,
         notes: notes.into_iter().map(|(path, _)| path).collect(),
@@ -1200,7 +1439,7 @@ impl Work<'_> {
     fn make(&mut self, places: &Places, changes: &[Change]) -> Result<(), Refused> {
         // Every row is found before any is changed, since each is named by where it was.
         let mut deleted = BTreeSet::new();
-        let count = self.table().data.records.len();
+        let count = self.table().rows.len();
         let find = |row: usize| -> Result<Option<usize>, Refused> {
             match places.now(row) {
                 Some(place) if place < count => Ok(Some(place)),
@@ -1236,9 +1475,8 @@ impl Work<'_> {
                     if reading.is_empty() {
                         return Err(Refused("The row holds nothing, so it was not added.".to_owned()));
                     }
-                    let empty = vec![String::new(); self.table().data.header.values().len()];
-                    self.table().data.push(&empty);
-                    let row = self.table().data.records.len() - 1;
+                    let files = self.files;
+                    let row = self.table().add_row(files);
                     self.write(row, &values)?;
                 },
                 Change::Update { row, values } => {
@@ -1319,8 +1557,8 @@ impl Work<'_> {
                 continue;
             };
             // Asked again, since a column written for the first time gets its place then.
-            let place = place.or_else(|| self.table().data.column(name));
-            let held = place.map_or(String::new(), |place| self.table().data.records[row].get(place).to_owned());
+            let place = place.or_else(|| self.table().rows.column(name));
+            let held = place.map_or(String::new(), |place| self.table().rows.get(row).get(place).to_owned());
             if held == *value {
                 continue;
             }
@@ -1335,9 +1573,8 @@ impl Work<'_> {
                 self.rename(&own, &held, value);
             }
             let table = self.table();
-            let place = place.unwrap_or_else(|| table.data.add_column(name));
-            table.data.records[row].set(place, value);
-            table.changed = true;
+            let place = place.unwrap_or_else(|| table.rows.add_column(name));
+            table.rows.set(row, place, value);
         }
         Ok(())
     }
@@ -1403,7 +1640,7 @@ impl Work<'_> {
 
     /// Whether a row names the one of the table at `csv` whose key is `key`.
     fn names(&mut self, csv: &str, key: &str) -> bool {
-        self.naming(csv).iter().any(|(path, place)| self.tables[path].data.records.iter().any(|record| record.get(*place) == key))
+        self.naming(csv).iter().any(|(path, place)| self.tables[path].rows.iter().any(|row| row.get(*place) == key))
     }
 
     /// Rename a key wherever another row names it. The column naming it may be the key of its own
@@ -1411,13 +1648,11 @@ impl Work<'_> {
     fn rename(&mut self, csv: &str, from: &str, to: &str) {
         for (path, place) in self.naming(csv) {
             let table = self.tables.get_mut(&path).expect("a table naming another is held");
-            let mut named = false;
-            for record in table.data.records.iter_mut().filter(|record| record.get(place) == from) {
-                record.set(place, to);
-                named = true;
+            let named: Vec<usize> = table.rows.iter().enumerate().filter(|(_, row)| row.get(place) == from).map(|(row, _)| row).collect();
+            for row in &named {
+                table.rows.set(*row, place, to);
             }
-            table.changed |= named;
-            if named && table.key_place() == Some(place) {
+            if !named.is_empty() && table.key_place() == Some(place) {
                 self.rename(&path, from, to);
             }
         }
@@ -1433,13 +1668,12 @@ impl Work<'_> {
         let table = self.table();
         let place = table.key_place();
         let keys: BTreeSet<String> = rows.iter()
-            .filter_map(|row| Some(table.data.records[*row].get(place?).to_owned()))
+            .filter_map(|row| Some(table.rows.get(*row).get(place?).to_owned()))
             .filter(|key| !key.is_empty())
             .collect();
         for row in rows.iter().rev() {
-            table.data.remove(*row);
+            table.rows.remove(*row);
         }
-        table.changed = true;
         let gone: Vec<String> = keys.into_iter().filter(|key| self.table().holds_key(key) == 0).collect();
         if gone.is_empty() {
             return Ok(());
@@ -1448,7 +1682,7 @@ impl Work<'_> {
         for key in gone {
             let mut named = BTreeMap::new();
             for (path, place) in &naming {
-                let count = self.tables[path].data.records.iter().filter(|record| record.get(*place) == key).count();
+                let count = self.tables[path].rows.iter().filter(|row| row.get(*place) == key).count();
                 if count > 0 {
                     *named.entry(path.clone()).or_insert(0) += count;
                 }
@@ -1467,18 +1701,21 @@ impl Work<'_> {
     /// already can still be changed, and mended.
     fn check_keys(&mut self) -> Result<(), Refused> {
         let own = self.own.clone();
-        let before = Table::read(self.files, &own)?;
+        let files = self.files;
         let table = self.table();
-        let Some(place) = table.key_place().filter(|_| table.changed) else {
+        let Some(place) = table.key_place().filter(|_| table.rows.is_changed()) else {
             return Ok(());
         };
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for record in &table.data.records {
-            *counts.entry(record.get(place)).or_default() += 1;
+        for row in table.rows.iter() {
+            *counts.entry(row.get(place)).or_default() += 1;
         }
-        let shared = counts.iter().find(|(key, count)| {
-            !key.is_empty() && **count > 1 && before.as_ref().is_none_or(|before| before.holds_key(key) < **count)
-        });
+        counts.retain(|key, count| !key.is_empty() && *count > 1);
+        if counts.is_empty() {
+            return Ok(());
+        }
+        let before = Table::read(files, &own)?;
+        let shared = counts.iter().find(|(key, count)| before.as_ref().is_none_or(|before| before.holds_key(key) < **count));
         match shared {
             Some((key, _)) => Err(taken(&own, key)),
             None => Ok(()),
@@ -1492,7 +1729,7 @@ impl Work<'_> {
             return Err(Refused(format!("{} has no column {column} of the type note.", self.own)));
         };
         let table = self.table();
-        let record = &table.data.records[row];
+        let record = table.rows.get(row);
         if place.is_some_and(|place| !record.get(place).is_empty()) {
             return Err(Refused("The row has a note already.".to_owned()));
         }
@@ -1511,9 +1748,8 @@ impl Work<'_> {
             .find(|path| !self.files.blobs.contains_key(path) && !self.notes.iter().any(|(made, _)| made == path))
             .expect("some name is free");
         let table = self.table();
-        let place = place.or_else(|| table.data.column(column)).unwrap_or_else(|| table.data.add_column(column));
-        table.data.records[row].set(place, &format!("/{path}"));
-        table.changed = true;
+        let place = place.or_else(|| table.rows.column(column)).unwrap_or_else(|| table.rows.add_column(column));
+        table.rows.set(row, place, &format!("/{path}"));
         self.notes.push((path, format!("# {}\n", named.replace('#', "\\#"))));
         Ok(())
     }
@@ -1530,39 +1766,72 @@ fn file_name(text: &str) -> String {
     if name.is_empty() { "Note".to_owned() } else { name.to_owned() }
 }
 
-/// The CSV files that go with a note's rename: a table's rows are found by its note's name, so the
-/// two are moved together. Refused for the CSV file alone, which would leave its schema behind.
+/// The CSV files that go with a note's rename: a table's rows are found by its note's name, so they
+/// are moved together. Refused for a CSV file alone, which would leave its schema behind, and where
+/// the note's new name would have it take other files for its rows.
 pub(crate) fn carried(repo: &Repository, index: &Index, renames: &mut Vec<(String, String)>) -> Result<(), crate::note_moves::Refused> {
     use crate::note_moves::Refused;
     let Some((from, to)) = renames.first().cloned() else {
         return Ok(());
     };
-    let Some((note, csv)) = paths_of(&from) else {
+    let files = Files::new(repo, index);
+    let first = files.continued(&from);
+    let Some((note, csv)) = paths_of(first.as_deref().unwrap_or(&from)).filter(|(note, _)| files.declares(note)) else {
+        return Ok(());
+    };
+    if from != note {
+        return Err(Refused(format!("{from} holds rows of the table {note} declares. Move or rename that note, and the rows go with it.")));
+    }
+    let numbers = csv.strip_suffix(".csv").map_or(Vec::new(), |stem| files.numbers(stem));
+    let Some((_, new_csv)) = paths_of(&to).filter(|(new_note, _)| *new_note == to) else {
+        return if numbers.is_empty() {
+            Ok(())
+        }
+        else {
+            Err(Refused(format!("{from} declares a table, so its name ends with .md: the rows in {csv} are found by it.")))
+        };
+    };
+    let (Some(stem), Some(new_stem)) = (csv.strip_suffix(".csv"), new_csv.strip_suffix(".csv")) else {
+        return Ok(());
+    };
+    // One of a number the table has too is in the way of that file, and refused as it is renamed.
+    if let Some(number) = files.numbers(new_stem).into_iter().find(|number| !numbers.contains(number)) {
+        let yet = if numbers.is_empty() { ", which has none yet" } else { "" };
+        return Err(Refused(format!("{} is there already, and would be taken for the rows of the table {from} declares{yet}.", file_path(new_stem, number))));
+    }
+    // Nor is one of its files left beside a note that would have it for a table of its own, but for the
+    // one being renamed, which is gone from there.
+    let own = |number: &u32| *number > 1 && Some(format!("{new_stem}.{number}.md")).is_some_and(|note| note != from && files.declares(&note));
+    if let Some(number) = numbers.iter().copied().find(own) {
+        return Err(Refused(format!("{new_stem}.{number}.md declares a table of its own, and would take the rows of {} for it.", file_path(stem, number))));
+    }
+    renames.extend(numbers.into_iter().map(|number| (file_path(stem, number), file_path(new_stem, number))));
+    Ok(())
+}
+
+/// Refuse to leave the note at `path` holding `content`, or gone for none, where the CSV file beside it
+/// would come to be another table's: `item.2.md` given a `table:` block, or losing it, beside the
+/// `item.2.csv` that the table of `item.md` goes on in without one. Its rows would leave the one table
+/// or join the other, with nothing said of it.
+pub(crate) fn keeping(repo: &Repository, index: &Index, path: &str, content: Option<&[u8]>) -> Result<(), crate::note_moves::Refused> {
+    let Some((_, csv)) = paths_of(path).filter(|(note, csv)| note == path && models::find_index_entry(index, csv).is_some()) else {
+        return Ok(());
+    };
+    let Some((stem, _)) = numbered(&csv) else {
         return Ok(());
     };
     let files = Files::new(repo, index);
-    if !files.blobs.contains_key(&csv) {
-        // One without a row yet has nothing to carry, but would find a file of its new name there.
-        return match paths_of(&to) {
-            Some((new_note, there)) if new_note == to && files.blobs.contains_key(&there) && files.declares_unmade(&from) => {
-                Err(Refused(format!("{there} is there already, and would be taken for the rows of the table {from} declares, which has none yet.")))
-            },
-            _ => Ok(()),
-        };
-    }
-    if files.schema(&note).0.is_none() {
+    let declared = content.is_some_and(|content| schema_in(path, content).is_some());
+    if !files.declares(&format!("{stem}.md")) || files.declares(path) == declared {
         return Ok(());
     }
-    if from == csv {
-        return Err(Refused(format!("{csv} holds the rows of the table {note} declares. Move or rename that note, and the rows go with it.")));
+    let first = file_path(stem, 1);
+    Err(crate::note_moves::Refused(if declared {
+        format!("{csv} holds rows of the table {first}, so {path} cannot declare a table of its own: they would be taken for its rows. Give the note another name.")
     }
-    match paths_of(&to) {
-        Some((new_note, new_csv)) if new_note == to => {
-            renames.push((csv, new_csv));
-            Ok(())
-        },
-        _ => Err(Refused(format!("{from} declares a table, so its name ends with .md: the rows in {csv} are found by it."))),
-    }
+    else {
+        format!("{path} says that {csv} is a table of its own, and without that its rows would be taken for rows of {first}. Rename the note first, which takes the file along, or delete the file.")
+    }))
 }
 
 /// Have the tables go on naming what `renames` moved, in `index`, which holds it moved already:
@@ -1570,11 +1839,13 @@ pub(crate) fn carried(repo: &Repository, index: &Index, renames: &mut Vec<(Strin
 /// left, and says itself that it names no table.
 pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, String)]) -> Result<()> {
     let files = Files::new(repo, index);
-    // A table without a row yet has no CSV file to be moved or found by, but it names others and is
-    // named as any is. Every note is read for one only as a table moves, which few renames do.
+    // A table whose first file is not there, as before its first row, has none to be moved by, but it
+    // names others and is named as any is. Every note is read for one only as a table moves, which few
+    // renames do.
     let unmade: Vec<(String, String)> = renames.iter()
-        .filter(|(_, to)| files.declares_unmade(to))
+        .filter(|(_, to)| files.declares(to))
         .filter_map(|(from, to)| Some((paths_of(from)?.1, paths_of(to)?.1)))
+        .filter(|(from, _)| !renames.iter().any(|(moved, _)| moved == from))
         .collect();
     let now: HashMap<&str, &str> = renames.iter().chain(&unmade).map(|(from, to)| (from.as_str(), to.as_str())).collect();
     let then: HashMap<&str, &str> = renames.iter().map(|(from, to)| (to.as_str(), from.as_str())).collect();
@@ -1650,18 +1921,15 @@ pub(crate) fn follow(repo: &Repository, index: &mut Index, renames: &[(String, S
                     let (Kind::Note, Some(place)) = (column.kind, place) else {
                         continue;
                     };
-                    for record in &mut table.data.records {
+                    for row in 0..table.rows.len() {
                         // A cell that names no file is no path to keep, and stays as it was written.
                         let there = |link: &String| resolve(&note, link).is_some_and(|path| files.blobs.contains_key(&path));
-                        if let Some(link) = respelt(record.get(place)).filter(there) {
-                            record.set(place, &link);
-                            table.changed = true;
+                        if let Some(link) = respelt(table.rows.get(row).get(place)).filter(there) {
+                            table.rows.set(row, place, &link);
                         }
                     }
                 }
-                if table.changed {
-                    written.push((table.csv, table.data.render()));
-                }
+                written.extend(table.rows.written().map(|(path, _, text)| (path.to_owned(), text)));
             }
         }
     }
@@ -1721,8 +1989,8 @@ fn suggestion(table: &Table) -> String {
     };
     let mut note = "---\ntable:\n    fields:\n".to_owned();
     // A column without a name, as pandas writes the index of its rows, is one no field can declare.
-    for (place, name) in table.data.header.values().iter().enumerate().filter(|(_, name)| !name.is_empty()) {
-        let values: Vec<&str> = table.data.records.iter().map(|record| record.get(place)).filter(|value| !value.is_empty()).collect();
+    for (place, name) in table.rows.names().iter().enumerate().filter(|(_, name)| !name.is_empty()) {
+        let values: Vec<&str> = table.rows.iter().map(|row| row.get(place)).filter(|value| !value.is_empty()).collect();
         let fits = |kind: Kind| {
             let column = Column { kind, ..Column::text(name, true) };
             !values.is_empty() && values.iter().all(|value| column.fault(value).is_none())
@@ -1788,7 +2056,7 @@ impl models::AppState {
 
 pub mod routes {
     use axum::{
-        extract::{Path, State},
+        extract::{Path, Query, State},
         http::{header, HeaderMap, StatusCode},
         response::{IntoResponse, Response},
         Json,
@@ -1811,21 +2079,40 @@ pub mod routes {
         StatusCode::INTERNAL_SERVER_ERROR.into_response()
     }
 
+    #[derive(Debug, Deserialize)]
+    pub struct Reader {
+        /// The tags of the rows the reader holds, parted by commas: blank, where it holds none.
+        holds: Option<String>,
+    }
+
     /// `GET /v2/tables/<path>`: the table of a note or a CSV file, with its rows and what is wrong
     /// in them. Its ETag is of the whole answer rather than of the file, since the tables it names
     /// rows of say what is wrong in it too: a browser that holds the answer is told so in a few
     /// bytes, and shows what it holds.
-    pub async fn get_table(Path(path): Path<String>, State(state): State<AppState>, headers: HeaderMap) -> Response {
+    ///
+    /// Asked with `holds`, it is given by its files, without the rows of one the reader holds as they
+    /// are now: a change writes one file of many, and the rest need not be sent again. A web app from
+    /// before that asks without, and is given every row in one list, as it was.
+    pub async fn get_table(
+        Path(path): Path<String>,
+        Query(reader): Query<Reader>,
+        State(state): State<AppState>,
+        headers: HeaderMap,
+    ) -> Response {
         let table = match state.table(&path) {
             Ok(Some(table)) => table,
             Ok(None) => return StatusCode::NOT_FOUND.into_response(),
             Err(e) => return failed(&format!("read the table {path}"), e),
         };
-        let body = match serde_json::to_vec(&table) {
-            Ok(body) => body,
+        let answer = match &reader.holds {
+            Some(holds) => table.partial(&holds.split(',').collect()).and_then(|partial| Ok((partial.version()?, serde_json::to_vec(&partial)?))),
+            None => serde_json::to_vec(&table).map(|body| (format!("{:x}", Sha1::digest(&body)), body)),
+        };
+        let (version, body) = match answer {
+            Ok(answer) => answer,
             Err(e) => return failed(&format!("read the table {path}"), e.into()),
         };
-        let etag = format!("\"{:x}\"", Sha1::digest(&body));
+        let etag = format!("\"{version}\"");
         let named = [(header::ETAG, etag.clone()), (header::ACCESS_CONTROL_EXPOSE_HEADERS, "ETag".to_owned())];
         if crate::v2::holds_version(&headers, &etag) {
             return (StatusCode::NOT_MODIFIED, named).into_response();

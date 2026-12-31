@@ -371,7 +371,7 @@ impl Mory {
                        named outside the convention is renamed into it to mend it. Fails rather \
                        than overwriting an existing file or directory, and refuses to give \
                        `.mory/calendars.yaml` a file update_note would refuse to write there. A \
-                       table's note takes the CSV file of its rows along, and the tables naming \
+                       table's note takes the CSV files of its rows along, and the tables naming \
                        what was renamed go on naming it; other links to it are not rewritten.",
         annotations(title = "Rename a note", read_only_hint = false, destructive_hint = false,
                     idempotent_hint = false, open_world_hint = false)
@@ -401,7 +401,7 @@ impl Mory {
                        path has a part beginning with a dot -- under `.tasks/`, `.events/` or \
                        `.mory/`, say -- a folder named so or holding a backslash, a move under the \
                        note itself, and one that meets a file or a directory already there; \
-                       nothing is renamed then. A table's note takes the CSV file of its rows \
+                       nothing is renamed then. A table's note takes the CSV files of its rows \
                        along, and the tables naming what was moved go on naming it; other links \
                        to it are not rewritten.",
         annotations(title = "Move a note in the note tree", read_only_hint = false,
@@ -831,7 +831,9 @@ impl Mory {
     #[tool(
         name = "read_table",
         description = "Read rows of a table with its columns and its version. Give the path of \
-                       its note or its CSV file. The last rows are given, which are mostly the \
+                       its note or its CSV file; a large table goes on in `item.2.csv` and so on, \
+                       given as `files`, and is still the one table `item.csv` names. The last \
+                       rows are given, which are mostly the \
                        latest, 50 unless `limit` says otherwise; `where` and `containing` narrow \
                        them, and `offset` goes further back. Each row has its number, which the \
                        tools that change a row take together with the `version`, and the cells \
@@ -1183,7 +1185,8 @@ which tasks are worked on which day is kept apart from the tasks, in one file a 
 changed with the plan tools rather than update_note.
 
 Records kept as rows -- purchases, shipments, anything logged again and again -- are tables: a CSV \
-file beside a note of the same name, whose `table:` frontmatter says what its columns hold. Read \
+file beside a note of the same name, whose `table:` frontmatter says what its columns hold. A large \
+one goes on in further files, `item.2.csv` after `item.csv`, and is still one table. Read \
 and change them with the table tools (list_tables, read_table, add_table_rows, update_table_rows, \
 delete_table_rows, run_table_action, add_table_row_note), which check each value against its column.
 

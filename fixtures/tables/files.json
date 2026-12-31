@@ -1,0 +1,29 @@
+{
+    "declaring": ["item.md", "item.4.md", "kept/item.md", "late.md", "v1.2.md"],
+    "plain": ["item.3.md", "plain.md"],
+    "files": {
+        "item.csv": "item.md",
+        "item.2.csv": "item.md",
+        "item.3.csv": "item.md",
+        "item.4.csv": "item.4.md",
+        "item.4.2.csv": "item.4.md",
+        "item.10.csv": "item.md",
+        "item.999.csv": "item.md",
+        "item.1000.csv": null,
+        "item.2026.csv": null,
+        "item.0.csv": null,
+        "item.1.csv": null,
+        "item.02.csv": null,
+        "item.-2.csv": null,
+        "item.2.5.csv": null,
+        "item.old.csv": null,
+        "item2.csv": null,
+        "kept/item.7.csv": "kept/item.md",
+        "kept/.2.csv": null,
+        "late.3.csv": "late.md",
+        "v1.2.csv": "v1.2.md",
+        "v1.3.csv": null,
+        "plain.csv": null,
+        "plain.2.csv": null
+    }
+}

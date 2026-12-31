@@ -82,6 +82,61 @@ export interface Table {
     problems: TableProblem[];
     problem_count: number;
     suggestion?: string;
+    /// The CSV files the rows are in, in their order. A moried from before a table had several, and what
+    /// the browser kept of one then, name none.
+    files?: TableFile[];
+}
+
+export interface TableFile {
+    csv: string;
+    /// What moried calls the rows of this file as they are shown: the same rows, the same tag.
+    tag: string;
+    /// How many rows it holds.
+    count: number;
+}
+
+/// The rows of one of a table's files, and what the row actions set by a formula of each.
+type FileRows = Pick<Table, 'rows' | 'derived'>;
+
+/// A table as moried gives it to a web app that says which rows it holds: without those, or, by a
+/// moried from before that, whole.
+export type TableAnswer = Table | (Omit<Table, keyof FileRows | 'files'> & { files: (TableFile & Partial<FileRows>)[] });
+
+/// The tags of the rows held in `table`, for moried to leave them out: of the last files, where there
+/// are more than an address has room for, as a change is mostly to the last.
+export function tagsHeld(table: Table | null): string[] {
+    return (table?.files ?? []).slice(-MAX_TAGS).map((file) => file.tag);
+}
+
+// 5 KB of an address, of the 8 KB nginx takes unless it is told otherwise.
+const MAX_TAGS = 300;
+
+/// The table `answer` gives, with the rows it leaves out taken from `held`, which was asked with.
+export function assembled(answer: TableAnswer, held: Table | null): Table {
+    if ('rows' in answer) {
+        return answer;
+    }
+    const known = new Map<string, FileRows>();
+    let from = 0;
+    for (const { tag, count } of held?.files ?? []) {
+        const [start, end] = [from, from + count];
+        known.set(tag, { rows: held!.rows.slice(start, end), derived: held!.derived?.map((cells) => cells.slice(start, end)) });
+        from = end;
+    }
+    const parts = answer.files.map(({ csv, tag, rows, derived }): FileRows => {
+        const part = rows === undefined ? known.get(tag) : { rows, derived };
+        if (part === undefined) {
+            throw new Error(`The rows of ${csv} were left out, and are not held.`);
+        }
+        return part;
+    });
+    const settings = Math.max(0, ...parts.map((part) => part.derived?.length ?? 0));
+    return {
+        ...answer,
+        files: answer.files.map(({ csv, tag, count }) => ({ csv, tag, count })),
+        rows: parts.flatMap((part) => part.rows),
+        ...(settings === 0 ? {} : { derived: Array.from({ length: settings }, (_, setting) => parts.flatMap((part) => part.derived?.[setting] ?? [])) }),
+    };
 }
 
 /// The values of a row by column, as the file has them.
@@ -117,6 +172,30 @@ export function isTableNote(entry: { path: string; metadata?: unknown }): boolea
     const { metadata } = entry;
     return entry.path.endsWith('.md') && typeof metadata === 'object' && metadata !== null && Object.hasOwn(metadata, 'table');
 }
+
+/// The note that declares the table whose rows the file at `path` holds, among those `entryOf` finds,
+/// or `undefined` where none does. A large table goes on in `item.2.csv` after `item.csv`, unless a
+/// note of that name has it for a table of its own: `Files::numbers` in `backend/src/tables.rs`.
+export function declaringNoteOf<Entry extends { path: string; metadata?: unknown }>(path: string, entryOf: (path: string) => Entry | undefined): Entry | undefined {
+    if (!path.endsWith('.csv')) {
+        return undefined;
+    }
+    const stem = path.slice(0, -'.csv'.length);
+    const [, first, number] = /^(.*[^/])\.([1-9]\d*)$/s.exec(stem) ?? [];
+    const stems = Number(number) > 1 && Number(number) <= LAST_NUMBER ? [stem, first] : [stem];
+    // Of a note whose frontmatter does not read, the listing says no more than that. Its file is then
+    // none of the other table's, whose note would stand for rows it does not hold.
+    const note = stems.map((one) => entryOf(`${one}.md`)).find((one) => one !== undefined && (isTableNote(one) || isUnread(one.metadata)));
+    return note !== undefined && isTableNote(note) ? note : undefined;
+}
+
+// As moried lists frontmatter it could not read: why, and nothing else.
+function isUnread(metadata: unknown): boolean {
+    return typeof metadata === 'object' && metadata !== null && Object.keys(metadata).join() === 'error';
+}
+
+// The largest that is a table's: `LAST_NUMBER` in `backend/src/tables.rs`.
+const LAST_NUMBER = 999;
 
 export interface Ordering {
     column: number;
