@@ -6,6 +6,8 @@
 // The rest list what the application keeps in files of its own: the templates the Add menu offers,
 // the events the calendar draws, by the files that declare them, and the settings under `.mory/`.
 // "Uncategorized" lists every file none of those does, and the tab with no kind every file of all.
+// What is kept in a hidden folder is under neither Media nor Uncategorized, which are there to be
+// looked through.
 
 import type { ListEntry2 } from '@/api';
 import { isMediaType } from '@/file-route';
@@ -17,6 +19,16 @@ export type FileKind = 'notes' | 'tasks' | 'media' | 'templates' | 'events' | 's
 export const FILE_KINDS: readonly FileKind[] = ['notes', 'tasks', 'media', 'templates', 'events', 'system', 'others'];
 
 export const SYSTEM_DIR = '.mory/';
+
+// Hidden from the notes as other views draw what they hold, an image attached to a task included.
+const OWN_DIRS = ['.tasks', '.events', '.mory'];
+
+// Whether a file is in a hidden folder of the author's or an extension's. What is kept in one, such as
+// the icons the rows of a table name, is for what names it, and not to be come upon among the rest.
+function isKeptAside(path: string): boolean {
+    const folders = path.split('/').slice(0, -1);
+    return folders.some((folder, depth) => folder.startsWith('.') && !(depth === 0 && OWN_DIRS.includes(folder)));
+}
 
 // The kind a route parameter names, or `null` for every file. The router accepts only these, but a
 // parameter may be absent, empty or an array, depending on how the address was reached.
@@ -48,9 +60,9 @@ export function isOfKind(entry: Pick<ListEntry2, 'path' | 'mime_type' | 'metadat
         // As the task tree has them, which leaves out a file under `.tasks/` named otherwise.
         case 'tasks':
             return taskUuidOf(entry.path) !== null;
-        // Wherever it is, so an image attached to a task is listed too.
+        // An image attached to a task is listed too.
         case 'media':
-            return isMediaType(entry.mime_type);
+            return isMediaType(entry.mime_type) && !isKeptAside(entry.path);
         case 'templates':
             return isTemplatePath(entry.path);
         // Wherever they are, as the calendar draws them. A file under `.events/` that declares none
@@ -60,7 +72,7 @@ export function isOfKind(entry: Pick<ListEntry2, 'path' | 'mime_type' | 'metadat
         case 'system':
             return entry.path.startsWith(SYSTEM_DIR);
         case 'others':
-            return FILE_KINDS.every((other) => other === 'others' || !isOfKind(entry, other));
+            return !isKeptAside(entry.path) && FILE_KINDS.every((other) => other === 'others' || !isOfKind(entry, other));
     }
 }
 

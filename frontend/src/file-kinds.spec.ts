@@ -91,7 +91,19 @@ describe('isOfKind', () => {
         expect(kindsOfBinary('photo.jpg', 'image/jpeg')).toEqual(['media']);
     });
 
-    it('lists whatever the media view opens, wherever it is', () => {
+    it('lists what is kept in a hidden folder under All alone', () => {
+        expect(kindsOf('links/.icons/site.png', 'image/png')).toEqual([]);
+        expect(kindsOf('.icons/2026/site.png', 'image/png')).toEqual([]);
+        expect(kindsOf('.tasks/.icons/site.png', 'image/png')).toEqual([]);
+        expect(kindsOf('papers/.read/tides.pdf', 'application/pdf')).toEqual([]);
+        expect(kindsOf('links/.pages/tides.md', 'text/markdown')).toEqual([]);
+        // A file hidden by its own name is in sight of whoever looks through the folder.
+        expect(kindsOf('links/.site.png', 'image/png')).toEqual(['media']);
+        // What another view offers from wherever it is stays listed as that.
+        expect(kindsOf('.templates/meeting.template', 'text/plain')).toEqual(['templates']);
+    });
+
+    it('lists what the media view opens, attached to a task or among the settings too', () => {
         expect(kindsOf('photo.jpg', 'image/jpeg')).toEqual(['media']);
         expect(kindsOf('ideas/sketch.png', 'image/png')).toEqual(['media']);
         expect(kindsOf('clip.mp4', 'video/mp4')).toEqual(['media']);
