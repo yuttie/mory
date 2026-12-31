@@ -485,6 +485,18 @@ fn note_of(csv: &str) -> String {
     paths_of(csv).map(|(note, _)| note).unwrap_or_default()
 }
 
+/// Whether two tables are in one directory, from which each names a file alike.
+fn is_beside(one: &str, other: &str) -> bool {
+    let directory = |csv: &str| csv.rsplit_once('/').map(|(directory, _)| directory.to_owned());
+    directory(one) == directory(other)
+}
+
+/// How the table at `to` names the file the one at `from` names by `path`.
+fn named_from(from: &str, to: &str, path: &str) -> String {
+    let file = if is_beside(from, to) { None } else { resolve(&note_of(from), path) };
+    file.map_or_else(|| path.to_owned(), |file| spelled(&note_of(to), &file, path))
+}
+
 /// The note and the CSV file of the table either names. `None` for a path that is neither.
 pub fn paths_of(path: &str) -> Option<(String, String)> {
     let stem = path.strip_suffix(".csv").or_else(|| path.strip_suffix(".md"))?;
@@ -1079,8 +1091,6 @@ fn arranged(table: &Table, columns: &[(Column, Option<usize>)], calculation: &Ca
         }
     }
     arranged.actions.clone_from(&schema.actions);
-    let note_of = |csv: &str| paths_of(csv).map(|(note, _)| note).unwrap_or_default();
-    let directory_of = |csv: &str| csv.rsplit_once('/').map(|(directory, _)| directory.to_owned());
     for action in &schema.row_actions {
         let mut derived = Vec::new();
         let made = action.set.iter().map(|setting| {
@@ -1091,25 +1101,22 @@ fn arranged(table: &Table, columns: &[(Column, Option<usize>)], calculation: &Ca
                 // What a formula comes to is held to its column as the row is added.
                 let text = if setting.expression.is_some() { None } else { setting.text.as_deref() };
                 arrangement::taken(&column, text.unwrap_or_default())?;
-                // The path of a file is from the directory of the table, so it is spelt anew for a table
-                // in another, where it would name another file or none.
-                let paths = setting.from.as_ref()
-                    .filter(|_| column.kind.file().is_some() && directory_of(into) != directory_of(&table.csv))
-                    .and_then(|from| columns.iter().find(|(column, _)| column.name == *from && column.kind.file().is_some())?.1);
-                if let Some(place) = paths {
-                    let (own, other) = (note_of(&table.csv), note_of(into));
+                // The cell as it is, but for a path, which would name another file from there, or none.
+                let named = |name: &String| columns.iter().find(|(column, _)| column.name == *name && column.kind.file().is_some())?.1;
+                let path = setting.from.as_ref().filter(|_| !is_beside(&table.csv, into)).and_then(|from| Some((from.clone(), named(from)?)));
+                if let Some((from, place)) = path {
                     setting.from = None;
+                    setting.text = Some(if from.chars().all(|letter| letter.is_alphanumeric() || letter == '_') { format!("={from}") } else { format!("=`{from}`") });
                     setting.derived = Some(arranged.derived.len() + derived.len());
-                    derived.push(table.rows.iter().map(|row| {
-                        let path = row.get(place);
-                        resolve(&own, path).map_or_else(|| path.to_owned(), |file| spelled(&other, &file, path))
-                    }).collect());
+                    derived.push(table.rows.iter().map(|row| named_from(&table.csv, into, row.get(place))).collect());
                 }
             }
             if let Some(expression) = &setting.expression {
                 let cells = calculation.work_out(&table.csv, expression).map_err(|why| format!("{}: {why}", setting.column))?;
+                let is_path = calculation.kind_of(&table.csv, expression).is_ok_and(|kind| kind.file().is_some());
+                let into = action.into.as_deref().filter(|_| is_path).unwrap_or(&table.csv);
                 setting.derived = Some(arranged.derived.len() + derived.len());
-                derived.push(cells.iter().map(calculation::Value::shown).collect());
+                derived.push(cells.iter().map(|cell| named_from(&table.csv, into, &cell.shown())).collect());
             }
             Ok(setting)
         }).collect::<Result<Vec<_>, String>>();

@@ -553,7 +553,18 @@ fn an_image_an_action_works_out_is_not_taken_for_a_path() {
     crate::models::commit_save(&fixture.repo, "visits/day.md", note.as_bytes(), "By hand").unwrap();
     crate::models::commit_save(&fixture.repo, "garden/seen.md", b"---\ntable:\n    fields:\n        photo: image\n---\n# Seen\n", "By hand").unwrap();
     make(&fixture, "visits/day.csv", &[add(&[("plant", "fern")])]);
-    assert_eq!(messages(&view_of(&fixture, "visits/day.csv")), ["There is no image at none.png, which the action Moss sets photo to."]);
+    let visits = view_of(&fixture, "visits/day.csv");
+    assert_eq!(messages(&visits), ["There is no image at none.png, which the action Moss sets photo to."]);
+    let shown = visits.columns.iter().position(|column| column.name == "first").unwrap();
+    assert_eq!(visits.rows[0][shown], "/garden/plants/fern.png");
+    // Each path is from the directory of the table that holds it.
+    let act = |action: &str, into: &str| {
+        act(&fixture.repo, "visits/day.csv", Versions { own: &version(&fixture, "visits/day.csv"), into: Some(&version(&fixture, into)) }, action, Some(0), &Values::new(), None).unwrap().unwrap()
+    };
+    act("Again", "visits/day.csv");
+    assert_eq!(text(&fixture, "visits/day.csv"), "plant,photo\nfern,\nfern,/garden/plants/fern.png\n");
+    act("See", "garden/seen.csv");
+    assert_eq!(text(&fixture, "garden/seen.csv"), "photo\n/garden/plants/fern.png\n");
 }
 
 /// The path is from the directory of each table's note.
@@ -570,6 +581,8 @@ fn an_action_names_an_image_from_where_the_other_table_is() {
         let (own, into) = (version(&fixture, "garden/plants.csv"), version(&fixture, "visits/day.csv"));
         act(&fixture.repo, "garden/plants.csv", Versions { own: &own, into: Some(&into) }, "See", Some(row), &Values::new(), None).unwrap().unwrap();
     }
+    // Whoever reads the table is told what is set, however it is come by.
+    assert_eq!(view_of(&fixture, "garden/plants.csv").row_actions[0].set[0].text.as_deref(), Some("=photo"));
     assert_eq!(text(&fixture, "visits/day.csv"), "photo\n/garden/plants/fern.png\n/moss.JPG\n");
 }
 
