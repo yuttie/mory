@@ -638,6 +638,10 @@ watch(() => [...new Set((held.value.table?.row_actions ?? []).flatMap((action) =
 // an unchanged table in a few bytes.
 function reload(): void {
     void tables.load(csv.value);
+    // The images it names may be others now, as the listing says by their versions.
+    files.refresh().catch(() => {
+        // The table says why it could not be read, and the images stay as they are.
+    });
 }
 onMounted(() => window.addEventListener('focus', reload));
 onUnmounted(() => {

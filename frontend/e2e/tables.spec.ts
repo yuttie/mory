@@ -1229,10 +1229,8 @@ test('draws an image replaced by another of its name, without the page being loa
     // As from another device.
     width = 200;
     await page.evaluate((url) => fetch(url, { method: 'PUT', body: JSON.stringify({ Save: { content: 'the second', message: 'Elsewhere' } }) }), `${API_URL}notes/garden/fern.png`);
-    // The Files view reads the listing again.
-    await page.getByRole('link', { name: 'Files', exact: true }).click();
-    await expect(page.getByText('garden/fern.png')).toBeVisible();
-    await page.goBack();
+    // As the window does when its reader comes back to it.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(fern).toHaveJSProperty('naturalWidth', 200);
 });
 
