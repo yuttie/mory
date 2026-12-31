@@ -480,6 +480,11 @@ fn spelled(note: &str, path: &str, like: &str) -> String {
     }
 }
 
+/// The note of the table whose rows are at `csv`.
+fn note_of(csv: &str) -> String {
+    paths_of(csv).map(|(note, _)| note).unwrap_or_default()
+}
+
 /// The note and the CSV file of the table either names. `None` for a path that is neither.
 pub fn paths_of(path: &str) -> Option<(String, String)> {
     let stem = path.strip_suffix(".csv").or_else(|| path.strip_suffix(".md"))?;
@@ -949,18 +954,20 @@ fn view(files: &Files, table: &Rc<Table>) -> View {
     }
     let arranged = arranged(table, &columns, &calculation, &mut found);
     // A file a new row begins with, which is refused as it is added where none is there.
-    let own = |name: &str| columns.iter().map(|(column, _)| column).find(|column| column.name == name);
-    let absent = |column: &Column, path: &str| column.kind.file()
-        .filter(|_| !path.is_empty() && !resolve(&note, path).is_some_and(|path| files.blobs.contains_key(&path)));
+    let absent = |csv: &str, column: &Column, path: &str| column.kind.file()
+        .filter(|_| !path.is_empty() && !resolve(&note_of(csv), path).is_some_and(|path| files.blobs.contains_key(&path)));
     for column in columns.iter().map(|(column, _)| column) {
-        if let Some((path, file)) = column.default.as_ref().and_then(|path| Some((path, absent(column, path)?))) {
+        if let Some((path, file)) = column.default.as_ref().and_then(|path| Some((path, absent(&table.csv, column, path)?))) {
             found(None, Some(&column.name), format!("There is no {file} at {path}, the default of {}, so a new row that names no other is refused.", column.name));
         }
     }
-    for action in arranged.actions.iter().chain(&arranged.row_actions).filter(|action| action.into.is_none()) {
-        for (setting, path) in action.set.iter().filter_map(|setting| Some((setting, setting.text.as_ref()?))) {
-            if let Some(file) = own(&setting.column).and_then(|column| absent(column, path)) {
-                found(None, Some(&setting.column), format!("There is no {file} at {path}, which the action {} sets {} to.", action.name, setting.column));
+    for action in arranged.actions.iter().chain(&arranged.row_actions) {
+        let into = action.into.as_ref().unwrap_or(&table.csv);
+        // What a formula comes to differs from row to row.
+        for setting in action.set.iter().filter(|setting| setting.derived.is_none()) {
+            let column = calculation.table(into).ok().and_then(|there| there.column_named(&setting.column));
+            if let Some((path, file)) = setting.text.as_ref().zip(column).and_then(|(path, column)| Some((path, absent(into, &column, path)?))) {
+                found(None, action.into.is_none().then_some(setting.column.as_str()), format!("There is no {file} at {path}, which the action {} sets {} to.", action.name, setting.column));
             }
         }
     }

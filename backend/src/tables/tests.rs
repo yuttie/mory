@@ -545,6 +545,17 @@ fn an_image_a_new_row_begins_with_is_reported_where_none_is_there() {
     ]);
 }
 
+/// A formula is no path, and what it comes to is asked as the row is added.
+#[test]
+fn an_image_an_action_works_out_is_not_taken_for_a_path() {
+    let fixture = pictured();
+    let note = "---\ntable:\n    fields:\n        plant: { type: relation, to: ../garden/plants.csv }\n        photo: image\n        first: =plant.photo\n    row_actions:\n        Again: { set: { plant: =plant, photo: =plant.photo } }\n        See: { into: ../garden/seen.csv, set: { photo: =first } }\n        Moss: { into: ../garden/seen.csv, set: { photo: none.png } }\n---\n# Visits\n";
+    crate::models::commit_save(&fixture.repo, "visits/day.md", note.as_bytes(), "By hand").unwrap();
+    crate::models::commit_save(&fixture.repo, "garden/seen.md", b"---\ntable:\n    fields:\n        photo: image\n---\n# Seen\n", "By hand").unwrap();
+    make(&fixture, "visits/day.csv", &[add(&[("plant", "fern")])]);
+    assert_eq!(messages(&view_of(&fixture, "visits/day.csv")), ["There is no image at none.png, which the action Moss sets photo to."]);
+}
+
 /// The path is from the directory of each table's note.
 #[test]
 fn an_action_names_an_image_from_where_the_other_table_is() {
