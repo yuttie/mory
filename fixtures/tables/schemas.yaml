@@ -93,6 +93,11 @@ read:
               g: { type: image, default: a.svg }
               h: { type: image, default: a.bmp }
               i: { type: image, default: a.ico }
+    # Found by the search of the notes.
+    - table: { key: name, search: [name, tags, memo, link, day, at, n, slot, item], fields: { name: text, tags: choices, memo: { type: text, multiline: true }, link: url, day: date, at: datetime, n: number, slot: [am, pm], item: { type: relation, to: item.csv } } }
+    - table: { search: name, fields: { name: text } }
+    - table: { search: [2026], fields: { '2026': text } }
+    - table: { search: , fields: { name: text } }
 refused:
     - table: { fields: { day: date, twice: { formula: day * 2 } } }
     - table: { fields: { a: number, b: { formula: =a, type: number } } }
@@ -210,6 +215,15 @@ refused:
     - table: { key: name, fields: { day: date } }
     - table: { key: name, fields: { name: { type: text, required: false } } }
     - table: { fields: { day: date }, name: Days }
+    # A row no search is to find is one of a table without the key, rather than one found by nothing.
+    - table: { search: [], fields: { name: text } }
+    - table: { search: [name, title], fields: { name: text } }
+    - table: { search: [[name]], fields: { name: text } }
+    - table: { search: { name: true }, fields: { name: text } }
+    - table: { search: [name, twice], fields: { name: text, n: number, twice: =n * 2 } }
+    - table: { search: [name, memo], fields: { name: text, memo: note } }
+    - table: { search: [name, photo], fields: { name: text, photo: { type: image } } }
+    - table: { search: [name, done], fields: { name: text, done: checkbox } }
 # What only moried reads: the inside of a formula. The web app marks no more than that there is one.
 refused_by_moried:
     - table: { fields: { a: number, b: =a + } }

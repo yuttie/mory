@@ -458,6 +458,8 @@ describe('completionsAt, a table', () => {
         // Nothing is written where a value is worked out.
         expect(labels(arranged('  actions:\n    a: { edit: | }\n'))).toEqual(['name', 'n']);
         expect(labels(arranged('  row_actions:\n    a: { set: { | } }\n'), true)).toEqual(['name', 'n']);
+        // A row is found by what it records.
+        expect(labels(arranged('    memo: note\n  search: [|]\n'))).toEqual(['name', 'n']);
         // The columns of another table are not those of this one.
         expect(labels(arranged('  row_actions:\n    a: { into: item.csv, set: { | } }\n'), true)).toEqual([]);
         // What the row holds, whichever table it is for, in the column of the same name first.

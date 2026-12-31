@@ -28,6 +28,14 @@ describe('the schema of a table', () => {
         expect(said({ views: { a: { where: { n: [1, 'one'], twice: 'one' } } } })).toEqual([{ at: '/table/views/a/where/n', message: 'asks for what its column does not take: "one"' }]);
     });
 
+    it('says of the search which column finds no row', () => {
+        const said = (search: unknown) => metadataProblems({ table: { search, fields: { name: 'text', memo: 'note', twice: '=n * 2', n: 'number' } } });
+        expect(said(['name', 'title'])).toEqual([{ at: '/table/search', message: 'names no field of the table: "title"' }]);
+        expect(said('memo')).toEqual([{ at: '/table/search', message: 'names a column of notes, which are found by themselves: "memo"' }]);
+        expect(said(['twice', 'n'])).toEqual([{ at: '/table/search', message: 'names a column that is worked out, where a row is found by what it records: "twice"' }]);
+        expect(said([])).toEqual([{ at: '/table/search', message: 'must name a column, or be left out for rows no search is to find' }]);
+    });
+
     it('says of a field what is wrong with it alone', () => {
         const said = (field: unknown) => metadataProblems({ table: { fields: { 'a/b': field } } });
         expect(said('relation')).toEqual([{ at: '/table/fields/a~1b', message: 'must have required property \'to\'' }]);

@@ -757,6 +757,10 @@
                         { "$ref": "#/definitions/table-key" }
                     ]
                 },
+                "search": {
+                    "description": "The columns the search of the notes finds a row by: the first names the row among what it found. Without them it finds none of the rows. Rows alike in all of them are found as one, the last, unless the table has a key.",
+                    "$ref": "#/definitions/table-names"
+                },
                 "views": {
                     "description": "Ways to list the rows, each under its name: some of them, in groups, with their sums. The table opens in the first.",
                     "oneOf": [

@@ -283,6 +283,24 @@ const typeOf = (field: unknown): unknown => (Array.isArray(field) ? 'choice' : i
 /// say.
 export const isSummable = (field: unknown): boolean => isComputed(field) || ['integer', 'number'].includes(String(typeOf(field)));
 
+/// Why the search finds no row by a column of the table, or `null` for one it does: `why_not` in
+/// `backend/src/tables/searched.rs`.
+export function unsearchable(field: unknown): string | null {
+    if (isComputed(field)) {
+        return 'names a column that is worked out, where a row is found by what it records';
+    }
+    switch (typeOf(field)) {
+        case 'note':
+            return 'names a column of notes, which are found by themselves';
+        case 'image':
+            return 'names a column of images, of which there is no more than the path to find';
+        case 'checkbox':
+            return 'names a checkbox, which holds no words to find';
+        default:
+            return null;
+    }
+}
+
 // A column worked out. Whether its formula reads, and leads to numbers, moried says of the table: the
 // formula is read there alone.
 function computedErrors(field: unknown, at: string): MetadataProblem[] {
@@ -294,7 +312,7 @@ function computedErrors(field: unknown, at: string): MetadataProblem[] {
         : readableErrors(validateComputed.errors as DefinedError[]).map((error) => ({ ...error, at: isMapping(field) ? at + error.at : at }));
 }
 
-// What the views and the actions of a table say of its columns: that they are there, and take what is
+// What the search, the views and the actions of a table say of its columns: that they are there, and take what is
 // asked of them. `arrangement.rs` in `backend/src/tables/` says the same, and what of another table.
 function arrangementErrors(table: Record<string, unknown>, fields: Record<string, unknown>): MetadataProblem[] {
     const problems: MetadataProblem[] = [];
@@ -330,6 +348,15 @@ function arrangementErrors(table: Record<string, unknown>, fields: Record<string
     for (const [key, what] of [['views', 'view'], ['actions', 'action'], ['row_actions', 'row action']]) {
         for (const [name] of entriesOf(table[key]).filter(([name]) => name.trim() === '')) {
             problems.push({ at: `/table/${key}`, key: name, message: `has a ${what} without a name` });
+        }
+    }
+    if (Array.isArray(table.search) && table.search.length === 0) {
+        problems.push({ at: '/table/search', message: 'must name a column, or be left out for rows no search is to find' });
+    }
+    for (const name of listed(table.search).filter((one) => known(one, '/table/search'))) {
+        const why = unsearchable(fields[String(name)]);
+        if (why !== null) {
+            problems.push({ at: '/table/search', message: `${why}: "${describeValue(name)}"` });
         }
     }
     for (const [name, view] of entriesOf(table.views).filter(([, view]) => isMapping(view)) as [string, Record<string, unknown>][]) {

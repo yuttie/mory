@@ -397,7 +397,7 @@ mod tests {
         let mut photo = column("photo");
         photo.kind = Kind::Image;
         let table = View {
-            note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), files: Vec::new(), key: None,
+            note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), files: Vec::new(), key: None, search: Vec::new(),
             columns: vec![column("day"), column("item"), photo],
             rows: (0..10).map(|row| vec![format!("d{}", row % 2), format!("Item {row}"), format!("photos/item {}.png", row / 2)]).collect(),
             views: Vec::new(), actions: Vec::new(), row_actions: Vec::new(), derived: Vec::new(),
@@ -417,7 +417,7 @@ mod tests {
         let mut number = Column::text("amount", true);
         number.kind = Kind::Number;
         let table = View {
-            note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), files: Vec::new(), key: None,
+            note: None, csv: "a.csv".to_owned(), title: None, version: "v".to_owned(), files: Vec::new(), key: None, search: Vec::new(),
             columns: vec![Column::text("day", true), number],
             rows: (0..4).map(|row| vec![format!("d{}", row % 2), row.to_string()]).collect(),
             views: vec![Arrangement { name: "daily".to_owned(), group: Some("day".to_owned()), sum: vec!["amount".to_owned()], ..Arrangement::default() }],
