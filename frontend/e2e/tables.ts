@@ -96,6 +96,7 @@ export function tableOf(files: Files, path: string, etagOf: (content: string) =>
         title: /^# (.*)$/m.exec(text)?.[1] ?? null,
         version: parts.length === 0 ? 'absent' : etagOf(parts.map(({ content }) => content).join('')).replace(/"/g, ''),
         key: declared?.key ?? null,
+        search: listOf(declared?.search),
         columns,
         rows: cells,
         views: Object.entries(declared?.views ?? {}).map(([name, value]): TableArrangement => {

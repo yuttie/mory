@@ -70,6 +70,8 @@ export interface Table {
     title: string | null;
     version: string;
     key: string | null;
+    /// The columns the search finds a row by, the first naming it there; left out where it finds none.
+    search?: string[];
     columns: TableColumn[];
     /// Each row as its cells, in the order of `columns`.
     rows: string[][];
@@ -426,6 +428,39 @@ function comparisonOf(type: ColumnType): (a: string, b: string) => number {
 }
 
 const orLast = (value: number): number => (Number.isNaN(value) ? Number.MAX_VALUE : value);
+
+/// A row as a link names it (`routeForRow`): by the table's key, or by its place and what the search
+/// lists it by.
+export type SoughtRow = { key: string } | { row: number; name: string };
+
+/// The name of a row as an address holds it: a cell may be longer than an address may.
+export function nameInAddress(name: string): string {
+    return Array.from(name.slice(0, 200)).slice(0, 100).join('');
+}
+
+/// What the search lists a row by, as `rows_of` in `backend/src/tables/searched.rs` names it.
+function nameOfRow(table: Pick<Table, 'columns' | 'search'>, row: string[]): string {
+    for (const name of table.search ?? []) {
+        const at = table.columns.findIndex((column) => column.name === name);
+        const text = at < 0 ? '' : row[at];
+        if (text.trim() !== '') {
+            return table.columns[at].type === 'choices' ? choicesOf(text).join(', ') : text;
+        }
+    }
+    return '';
+}
+
+/// Where the row sought is now, or `null` where the table holds it no longer. Of several of its name, it
+/// is the one nearest to where it was.
+export function placeSought(table: Pick<Table, 'columns' | 'rows' | 'key' | 'search'>, sought: SoughtRow): number | null {
+    if ('key' in sought) {
+        const at = table.columns.findIndex((column) => column.name === table.key);
+        const place = at < 0 ? -1 : table.rows.findIndex((row) => row[at] === sought.key);
+        return place < 0 ? null : place;
+    }
+    const named = [...table.rows.keys()].filter((place) => nameInAddress(nameOfRow(table, table.rows[place])) === sought.name);
+    return named.reduce<number | null>((best, place) => (best === null || Math.abs(place - sought.row) < Math.abs(best - sought.row) ? place : best), null);
+}
 
 /// Whether a file of this name is an image a column may name, as `IMAGES` in `backend/src/tables.rs` says.
 export function isImageName(path: string): boolean {

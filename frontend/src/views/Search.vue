@@ -105,12 +105,12 @@
             >
                 <li
                     v-for="group of groups"
-                    v-bind:key="group.path"
+                    v-bind:key="group.key"
                     v-bind:aria-label="group.title || group.path"
                     class="result-group"
                 >
                     <v-list-item
-                        v-bind:to="routeForMime(group.path, group.mimeType)"
+                        v-bind:to="group.to"
                         lines="two"
                         class="result-header"
                     >
@@ -121,9 +121,16 @@
                             v-if="group.title"
                             class="result-meta"
                         >
-                            {{ group.path }}
+                            {{ group.row === undefined ? group.path : `Row of ${group.row.table_title ?? group.row.table}` }}
                         </v-list-item-subtitle>
                     </v-list-item>
+                    <a
+                        v-if="/^https?:/i.test(group.row?.url ?? '')"
+                        v-bind:href="group.row!.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="result-address"
+                    >{{ group.row!.url }}</a>
                     <div
                         v-for="item of group.hits"
                         v-bind:key="item.passage_id"
@@ -141,7 +148,10 @@
                         >
                             AI-generated image description
                         </div>
-                        <div class="result-snippet">
+                        <div
+                            v-if="item.snippet !== ''"
+                            class="result-snippet"
+                        >
                             {{ item.snippet }}
                         </div>
                     </div>
@@ -161,15 +171,16 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { Ref } from 'vue';
 import axios from 'axios';
-import { useRoute, useRouter } from 'vue-router';
+import { type RouteLocationRaw, useRoute, useRouter } from 'vue-router';
 
 import type {
+    SearchedRow,
     SearchHit,
     SearchMode,
     SearchResponse,
     SearchStatusResponse,
 } from '@/api';
-import { routeForMime } from '@/file-route';
+import { routeForMime, routeForRow } from '@/file-route';
 import { useFilesStore } from '@/stores/files';
 import AppBarContent from '@/components/AppBarContent.vue';
 import ViewLoadingIndicator from '@/components/ViewLoadingIndicator.vue';
@@ -219,8 +230,8 @@ const pendingModeNavigations = new Set<number>();
 
 const modeHelp = computed(() => ({
     grep: 'Regular-expression search across every text file, including raw YAML syntax.',
-    text: 'Fast local ranked search across Markdown outside .mory/, plus indexed image descriptions.',
-    semantic: 'Meaning-based Markdown and image-description search. Content and this query are sent to OpenAI when enabled.',
+    text: 'Fast local ranked search across Markdown outside .mory/ and the rows of tables that say what they are searched by, plus indexed image descriptions.',
+    semantic: 'Meaning-based search of Markdown, the rows of tables that say what they are searched by, and image descriptions. Content and this query are sent to OpenAI when enabled.',
     hybrid: 'Combines local ranked Text results with Semantic similarity; falls back to Text when Semantic is unavailable.',
 })[draftMode.value]);
 
@@ -469,27 +480,33 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 interface ResultGroup {
+    key: string;
     path: string;
     title: string | undefined;
-    mimeType: string;
+    to: RouteLocationRaw;
+    row: SearchedRow | undefined;
     hits: SearchHit[];
 }
 
 // Each note once, with its passages under it. A note stands where its best passage ranked, and
 // its passages keep the order moried ranked them in, so the grouping reorders nothing but what
 // would otherwise interleave with another note's. Every passage carries the title of the note it
-// was read from, so the first one's names the note.
+// was read from, so the first one's names the note. A row of a table is a result by itself, as what
+// is looked for is the row and not the file it is in.
 const groups = computed<ResultGroup[]>(() => {
-    const byPath = new Map<string, ResultGroup>();
+    const byKey = new Map<string, ResultGroup>();
     for (const hit of response.value?.hits ?? []) {
-        let group = byPath.get(hit.path);
+        const { path, title, row } = hit;
+        const key = row === undefined ? path : `${path} ${hit.passage_id}`;
+        let group = byKey.get(key);
         if (group === undefined) {
-            group = { path: hit.path, title: hit.title, mimeType: hit.mime_type, hits: [] };
-            byPath.set(hit.path, group);
+            const to = row === undefined ? routeForMime(path, hit.mime_type) : routeForRow(row, title ?? '');
+            group = { key, path, title, to, row, hits: [] };
+            byKey.set(key, group);
         }
         group.hits.push(hit);
     }
-    return [...byPath.values()];
+    return [...byKey.values()];
 });
 
 function lineLabel(hit: SearchHit): string {
@@ -596,6 +613,15 @@ watch(draftMode, (mode) => {
 
 .result-title {
     font-size: 1.5em;
+}
+
+// On a line of its own under the title, as far as it goes: an address may be longer than the page.
+.result-address {
+    display: block;
+    margin-inline: 32px var(--mory-row-inset);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .result-meta {

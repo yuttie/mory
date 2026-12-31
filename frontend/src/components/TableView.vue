@@ -431,12 +431,19 @@ import { useTablesStore } from '@/stores/tables';
 import { useZoneStore } from '@/stores/zone';
 import {
     type BegunRow, type Ordering, type Table, type TableAction, type TableColumn, type TableGroup,
-    begunBy, choicesOf, csvPathOf, datetimeText, groupsOf, isNumeric, matching, placesOf, shownText, sumsOf, widthsOf,
+    type SoughtRow,
+    begunBy, choicesOf, csvPathOf, datetimeText, groupsOf, isNumeric, matching, placeSought, placesOf, shownText, sumsOf, widthsOf,
 } from '@/tables';
 
 const props = defineProps<{
     /// The table's note or its CSV file.
     path: string;
+    /// The row to open, once the table is read.
+    sought?: SoughtRow;
+}>();
+const emit = defineEmits<{
+    /// The row sought is open, or the reader told that it is gone.
+    answered: [];
 }>();
 
 const router = useRouter();
@@ -595,16 +602,72 @@ watch(scroller, (element, _before, onCleanup) => {
     }
 });
 
-watch(csv, (path) => {
-    query.value = '';
-    ordering.value = null;
-    chosen.value = null;
-    folded.value = new Set();
-    dialogIsOpen.value = false;
-    menuIsOpen.value = false;
-    scroller.value?.scrollTo({ top: 0 });
-    void tables.load(path);
+// The row a link asked for, or the table where its view does not list the row, until its dialog is closed.
+let linked: HTMLElement | null = null;
+watch([csv, () => JSON.stringify(props.sought)] as const, async ([path], [before], onCleanup) => {
+    const { sought } = props;
+    let isAskedFor = sought !== undefined;
+    onCleanup(() => {
+        isAskedFor = false;
+    });
+    if (path === before && sought === undefined) {
+        return;
+    }
+    if (path !== before) {
+        query.value = '';
+        ordering.value = null;
+        chosen.value = null;
+        folded.value = new Set();
+        dialogIsOpen.value = false;
+        menuIsOpen.value = false;
+        scroller.value?.scrollTo({ top: 0 });
+    }
+    // What the browser kept of the table may be from before the row was added or changed, and its dialog
+    // would hold another row, or the row as it was.
+    await tables.load(path);
+    if (sought === undefined || !isAskedFor) {
+        return;
+    }
+    const { table, error } = held.value;
+    const place = table === null ? null : placeSought(table, sought);
+    if (place !== null) {
+        await openLinked(place);
+    }
+    else if (error === null) {
+        appStore.tellLate(`The table no longer holds the row ${'key' in sought ? sought.key : sought.name}`);
+    }
+    else {
+        // Unread, as offline, the table may hold it all the same.
+        return;
+    }
+    emit('answered');
 }, { immediate: true });
+
+async function openLinked(place: number): Promise<void> {
+    // The rows are drawn only once they are read.
+    await nextTick();
+    if (dialogIsOpen.value) {
+        return;
+    }
+    linked = scroller.value;
+    const at = items.value.findIndex((item) => item.place === place);
+    if (at >= 0) {
+        scroller.value?.scrollTo({ top: at * ROW_HEIGHT - height.value / 2 });
+        onScroll();
+        await nextTick();
+        linked = scroller.value?.querySelector(`[aria-rowindex="${held.value.adding.length + at + headerRows.value + 1}"]`) ?? null;
+    }
+    // Which the dialog gives the focus back to.
+    linked?.focus({ preventScroll: true });
+    edit(place);
+}
+watch(dialogIsOpen, (isOpen) => {
+    if (!isOpen) {
+        // By now the text above the table is drawn too.
+        linked?.scrollIntoView({ block: 'nearest' });
+        linked = null;
+    }
+});
 
 // A focused row scrolled far from is drawn no longer, and would take the focus with it: the keys that
 // scroll went to the page then, and in Firefox did nothing.
