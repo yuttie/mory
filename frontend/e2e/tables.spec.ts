@@ -1107,7 +1107,7 @@ test('draws the image a cell names, larger in the form of its row, and gives the
     const [reed, moss, fern] = [0, 1, 2].map((place) => rows(page).nth(place));
     const listed = fern.getByRole('img', { name: 'fern #1' });
     await expect(listed).toHaveJSProperty('naturalWidth', 300);
-    await expect(listed).toHaveAttribute('src', `${API_URL}files/garden/photos/fern%20%231.png`);
+    await expect(listed).toHaveAttribute('src', new RegExp(`^${API_URL}files/garden/photos/fern%20%231\\.png\\?version=[^/?#]+$`));
     // Every row is as tall as another, or those out of sight would not be where they are taken to be.
     expect((await fern.boundingBox())!.height).toBe((await reed.boundingBox())!.height);
     await expect(moss.getByText('/moss.png')).toBeVisible();
@@ -1202,6 +1202,38 @@ test('fetches a few images at a time, and hardly any of the rows scrolled past',
     expect(most).toBeLessThanOrEqual(4);
     // Those in sight at the end, and no more than a few of the 300 on the way.
     expect(requested.length - before).toBeLessThan(80);
+});
+
+test('draws an image replaced by another of its name, without the page being loaded again', async ({ browserName, context, page }) => {
+    test.skip(browserName !== 'chromium', 'Firefox does not route a service worker\'s own requests.');
+    await mockBackend(context, {
+        'garden/plants.md': '---\ntable:\n    fields:\n        name: text\n        photo: image\n---\n\n# Plants\n',
+        'garden/plants.csv': 'name,photo\nfern,fern.png\n',
+        'garden/fern.png': 'the first',
+    });
+    let width = 300;
+    const asked: string[] = [];
+    context.on('request', (request) => {
+        if (request.serviceWorker() !== null && request.url().startsWith(`${API_URL}files/`)) {
+            asked.push(request.url());
+        }
+    });
+    await context.route(`${API_URL}files/**`, (route) =>
+        route.fulfill({ body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="200"/>`, contentType: 'image/svg+xml' }));
+    await page.goto('/note/garden/plants.md');
+    const fern = page.getByRole('img', { name: 'fern' });
+    await expect(fern).toHaveJSProperty('naturalWidth', 300);
+    // Not again once the listing says its version.
+    expect(asked).toHaveLength(1);
+
+    // As from another device.
+    width = 200;
+    await page.evaluate((url) => fetch(url, { method: 'PUT', body: JSON.stringify({ Save: { content: 'the second', message: 'Elsewhere' } }) }), `${API_URL}notes/garden/fern.png`);
+    // The Files view reads the listing again.
+    await page.getByRole('link', { name: 'Files', exact: true }).click();
+    await expect(page.getByText('garden/fern.png')).toBeVisible();
+    await page.goBack();
+    await expect(fern).toHaveJSProperty('naturalWidth', 200);
 });
 
 test('draws an image that was not there, once the table is read again and it is', async ({ browserName, context, page }) => {

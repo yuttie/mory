@@ -55,6 +55,9 @@ export const useFilesStore = defineStore('files', () => {
     // keeps the array structured-cloneable for IndexedDB.
     const entriesRef: ShallowRef<ListEntry2[]> = shallowRef([]);
 
+    // By path, worked out once a listing for all that ask, as a table draws many images at a time.
+    const versions = computed(() => new Map(entriesRef.value.map((entry) => [entry.path, entry.version])));
+
     // The primary structure. A delta names paths, so applying one has to be a keyed update;
     // rebuilding `entriesRef` from this once per sync keeps the shared-array contract every
     // consumer already reads through.
@@ -518,6 +521,8 @@ export const useFilesStore = defineStore('files', () => {
         schema: computed(() => listedSchemaRef.value),
         isLoading: computed(() => isLoadingRef.value),
         error: computed(() => errorRef.value),
+        /// The version the listing gives a file, `undefined` for one it does not hold.
+        versionOf: (path: string): string | undefined => versions.value.get(path),
 
         // Actions
         list,

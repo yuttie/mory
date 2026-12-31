@@ -2,7 +2,7 @@
      its file is no image, leaves its place to the slot. -->
 <template>
     <img
-        v-if="src !== null && src !== undrawn"
+        v-if="isListed && src !== null && src !== undrawn"
         v-bind="$attrs"
         v-bind:key="src"
         v-in-turn="src"
@@ -10,7 +10,7 @@
         decoding="async"
         v-on:error="undrawn = ($event.target as HTMLImageElement).getAttribute('src')"
     >
-    <slot v-else />
+    <slot v-else-if="isListed" />
 </template>
 
 <script lang="ts" setup>
@@ -21,6 +21,7 @@ import { encodePath } from '@/encode-path';
 import { vInTurn } from '@/image-turns';
 import { namedFile } from '@/note-links';
 import { useAppStore } from '@/stores/app';
+import { useFilesStore } from '@/stores/files';
 
 // The slot is no element to give a class to.
 defineOptions({ inheritAttrs: false });
@@ -35,10 +36,20 @@ const props = defineProps<{
 }>();
 
 const appStore = useAppStore();
+const files = useFilesStore();
 
+// Drawn before the listing says the versions, each image would be fetched again as it does.
+const isListed = computed(() => files.entries.length > 0 || files.error !== null);
+// With the file's version, which moried does not read: the browser goes on showing what it holds of an
+// address, so an image replaced by another of its name would stay the old one until the page is loaded
+// again.
 const src = computed(() => {
     const file = namedFile(props.path, props.note);
-    return file === null ? null : apiFilesUrl + encodePath(file);
+    if (file === null) {
+        return null;
+    }
+    const version = files.versionOf(file);
+    return apiFilesUrl + encodePath(file) + (version === undefined ? '' : `?version=${encodeURIComponent(version)}`);
 });
 const alt = computed(() => props.path.replace(/^.*\//, '').replace(/\.[^.]*$/, ''));
 // The address that failed, so that another one is tried whatever became of this. It is the image's own,
