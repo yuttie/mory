@@ -45,6 +45,8 @@ struct Hit {
     #[serde(skip_serializing_if = "Option::is_none")]
     end_line: Option<usize>,
     snippet: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    row: Option<crate::search::RowHit>,
 }
 
 #[derive(Debug, Serialize)]
@@ -103,6 +105,7 @@ pub async fn search_notes(
                     start_line: hit.start_line,
                     end_line: hit.end_line,
                     snippet: hit.snippet,
+                    row: hit.row,
                 })
                 .collect(),
             warnings: response
