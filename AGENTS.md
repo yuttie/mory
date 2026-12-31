@@ -23,6 +23,7 @@ Layout of the tracked sources:
 - `backend/src/urgency.rs` — a task's derived urgency, its lead time, and the defaults `.mory/tasks.yaml` sets: the Rust twin of `frontend/src/urgency.ts`, for `list_tasks`.
 - `backend/src/plans.rs` — the day plans in `.mory/plans/`: reading a month as `frontend/src/plans.ts` reads one, writing one, and each change the web app or a plan tool asks for (`plans::Change`, `plans::apply`).
 - `backend/src/gc.rs` — packing the repository as it grows: `git gc`, once a day, where it is needed.
+- `backend/src/git.rs` — the git commands moried runs, on its own repository whatever repository the environment names.
 - `backend/src/csv.rs` — a CSV file read so that a change rewrites only the cells it names.
 - `backend/src/tables.rs` — the tables: a `table:` block read as a schema, the rows of its CSV files held to it, each change of rows, and what a rename does to the tables that name what it moved, for the web app and the table tools alike.
 - `backend/src/tables/` — the rows over the files they are in, and when another file is begun (`rows.rs`), and what a table comes to beyond its cells: the language of a formula (`formula.rs`), working one out over the tables its relations reach (`calculation.rs`), and the views and actions a schema names (`arrangement.rs`).
