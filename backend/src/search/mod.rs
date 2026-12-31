@@ -26,9 +26,9 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
 use tokio::sync::{watch, Mutex as AsyncMutex, MutexGuard, Notify};
 
+use crate::git;
 use crate::models::AppState;
 use lexical::{IndexInput, LexicalHit, LexicalIndex};
 use provider::{EmbeddingProvider, Failure, OpenAiEmbeddingProvider, ProviderError};
@@ -2689,9 +2689,7 @@ async fn grep_at(
     revision: Oid,
     limit: usize,
 ) -> std::result::Result<Vec<GrepMatch>, GrepError> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(git_dir)
+    let mut child = git::command(git_dir)
         .arg("grep")
         .arg("--line-number")
         .arg("--null")

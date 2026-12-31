@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use git2::Repository;
-use tokio::process::Command;
+
+use crate::git;
 
 /// From a start to the first check: late enough that packing does not compete with what a start
 /// sets off, such as indexing for search, and soon enough that a server restarted every day packs.
@@ -193,9 +194,7 @@ async fn objects(git_dir: &Path) -> Result<Objects> {
 
 /// What git answers. Failing, it is an error in git's own words, and what it warns of is logged.
 async fn git(git_dir: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(git_dir)
+    let output = git::command(git_dir)
         .args(SETTINGS)
         .args(args)
         .stdin(Stdio::null())

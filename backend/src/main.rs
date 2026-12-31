@@ -72,6 +72,7 @@ mod calendar_config;
 mod creation;
 mod csv;
 mod gc;
+mod git;
 mod ical;
 mod mcp;
 mod note_events;
@@ -2013,9 +2014,7 @@ async fn grep_bare_repo(
     pattern: &str,
     revision: &str,
 ) -> Result<Vec<models::GrepMatch>, GrepBareError> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(git_dir)
+    let output = git::command(git_dir)
         .arg("grep")
         .arg("--line-number")
         .arg("--null")
