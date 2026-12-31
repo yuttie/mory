@@ -444,8 +444,8 @@ function planProblems(paths: readonly string[], errors: Readonly<Record<string, 
 
 const IMAGE_SEARCH_CHECK = {
     id: 'image-search',
-    title: 'Semantic search can read every image',
-    description: 'Each image outside .mory/ has been described by the vision model, at a size that keeps the text in it legible. An image whose description was given up can be found only by its file name. One larger than moried decodes stays given up; any other is tried again only when moried changes in a way that may help it. One scaled down below a fifth of its size to be described, such as a screenshot of a whole web page, is found by its layout rather than by what it says. This is what moried had described when the check ran; images still waiting to be described are not counted.',
+    title: 'Semantic search can read every image but icons',
+    description: 'Each image outside .mory/ larger than an icon, which is at most 64 pixels a side, has been described by the vision model, at a size that keeps the text in it legible. An image whose description was given up can be found only by its file name. One larger than moried decodes stays given up; any other is tried again only when moried changes in a way that may help it. One scaled down below a fifth of its size to be described, such as a screenshot of a whole web page, is found by its layout rather than by what it says. This is what moried had described when the check ran; images still waiting to be described are not counted.',
 };
 
 /// What moried lists of the images semantic search cannot read, or why it could not be asked.
