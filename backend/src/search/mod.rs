@@ -1,4 +1,6 @@
 mod image;
+#[cfg(test)]
+mod index_tests;
 mod lexical;
 mod passage;
 mod provider;
@@ -392,60 +394,56 @@ impl SearchManager {
             .as_ref()
             .map(|index| index.generation.clone());
         let repo = self.repo.clone();
-        let (inputs, changed_paths) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let changed_paths = incremental_base
-                .as_deref()
-                .and_then(|base| changed_paths(&repo, base, snapshot.commit).ok());
-            let inputs = build_inputs(&repo, &snapshot, &descriptions)?;
-            Ok((inputs, changed_paths))
-        })
-        .await??;
         let destination = self.config.index_dir.clone();
         let build = lexical::unique_sibling(&destination, "building");
         let generation_for_build = generation.clone();
         let version_for_build = content_version.clone();
-        let build_inputs_copy = inputs.clone();
-        let built = tokio::task::spawn_blocking(move || -> Result<()> {
-            if let (Some(index), Some(changed_paths)) = (incremental_index, changed_paths) {
+        // The passages written, with the paths they stand for: all there are, where none are named.
+        let built = tokio::task::spawn_blocking(move || -> Result<_> {
+            let changed = incremental_base
+                .as_deref()
+                .and_then(|base| changed_paths(&repo, base, snapshot.commit).ok());
+            if let (Some(index), Some(changed)) = (incremental_index, changed) {
+                let inputs = build_inputs(&repo, &snapshot, &descriptions, Some(&changed))?;
                 if index
-                    .update(
-                        &generation_for_build,
-                        &version_for_build,
-                        &changed_paths,
-                        &build_inputs_copy,
-                    )
+                    .update(&generation_for_build, &version_for_build, &changed, &inputs)
                     .is_ok()
                 {
-                    return Ok(());
+                    return Ok((inputs, Some(changed)));
                 }
             }
+            let inputs = build_inputs(&repo, &snapshot, &descriptions, None)?;
             drop(LexicalIndex::build(
                 &build,
                 &generation_for_build,
                 &version_for_build,
-                &build_inputs_copy,
+                &inputs,
             )?);
             lexical::replace_directory(&build, &destination)?;
-            Ok(())
+            Ok((inputs, None))
         })
         .await?;
-        if let Err(error) = built {
-            *self.status.write().unwrap() = ManagerStatus {
-                state: "error".to_owned(),
-                indexed_commit: self
-                    .lexical
-                    .read()
-                    .unwrap()
-                    .as_ref()
-                    .map(|index| index.generation.clone()),
-                message: Some(
-                    "The local text index could not be updated; retrying automatically.".to_owned(),
-                ),
-            };
-            return Err(error);
-        }
+        let (inputs, changed) = match built {
+            Ok(built) => built,
+            Err(error) => {
+                *self.status.write().unwrap() = ManagerStatus {
+                    state: "error".to_owned(),
+                    indexed_commit: self
+                        .lexical
+                        .read()
+                        .unwrap()
+                        .as_ref()
+                        .map(|index| index.generation.clone()),
+                    message: Some(
+                        "The local text index could not be updated; retrying automatically."
+                            .to_owned(),
+                    ),
+                };
+                return Err(error);
+            },
+        };
         let opened = Arc::new(LexicalIndex::open(&self.config.index_dir)?);
-        self.replace_passage_snapshot(&generation, &inputs).await?;
+        self.store_passages(&generation, changed.as_ref(), &inputs).await?;
         if let Some(model) = &self.config.vision_model {
             let _ = sqlx::query(
                 "UPDATE search_image_description SET last_used = ?
@@ -472,15 +470,30 @@ impl SearchManager {
         Ok(())
     }
 
-    async fn replace_passage_snapshot(
+    /// Puts `inputs` in place of the passages held of the files at `changed`, or of every file where
+    /// it is `None`. Those of the other files are as the generation before left them.
+    async fn store_passages(
         &self,
         generation: &str,
+        changed: Option<&HashSet<String>>,
         inputs: &[IndexInput],
     ) -> Result<()> {
         let mut transaction = self.cache_db_writer.begin().await?;
-        sqlx::query("DELETE FROM search_passage;")
-            .execute(&mut *transaction)
-            .await?;
+        match changed {
+            Some(changed) => {
+                for path in changed {
+                    sqlx::query("DELETE FROM search_passage WHERE path = ?;")
+                        .bind(path)
+                        .execute(&mut *transaction)
+                        .await?;
+                }
+            },
+            None => {
+                sqlx::query("DELETE FROM search_passage;")
+                    .execute(&mut *transaction)
+                    .await?;
+            },
+        }
         for input in inputs {
             let semantic_text = bounded_embedding_input(&format!(
                 "{}\n{}\n{}\n{}",
@@ -1862,10 +1875,12 @@ fn dot(left: &[f32], right: &[f32]) -> f32 {
         .sum()
 }
 
+/// The passages of the files at `only`, or of every file where it is `None`.
 fn build_inputs(
     repo: &Arc<std::sync::Mutex<Repository>>,
     snapshot: &SearchSnapshot,
     descriptions: &[CachedDescription],
+    only: Option<&HashSet<String>>,
 ) -> Result<Vec<IndexInput>> {
     let repo = repo.lock().unwrap();
     let mut inputs = Vec::new();
@@ -1875,6 +1890,9 @@ fn build_inputs(
         .collect::<HashMap<_, _>>();
     for entry in &snapshot.entries {
         if entry.path == ".mory" || entry.path.starts_with(".mory/") {
+            continue;
+        }
+        if only.is_some_and(|only| !only.contains(&entry.path)) {
             continue;
         }
         if !is_markdown(entry) {
@@ -3095,7 +3113,7 @@ mod tests {
     }
 
     /// A search over the images `pool` lists, whose descriptions nothing is asked for.
-    fn image_manager(directory: &std::path::Path, repo: Repository, pool: &SqlitePool) -> SearchManager {
+    pub(super) fn image_manager(directory: &std::path::Path, repo: Repository, pool: &SqlitePool) -> SearchManager {
         SearchManager {
             config: SearchConfig {
                 index_dir: directory.join("index"),
@@ -3444,7 +3462,7 @@ mod tests {
         };
         let repo = Arc::new(std::sync::Mutex::new(repo));
 
-        let inputs = build_inputs(&repo, &snapshot, &[]).unwrap();
+        let inputs = build_inputs(&repo, &snapshot, &[], None).unwrap();
         let paths = inputs
             .into_iter()
             .map(|input| input.path)

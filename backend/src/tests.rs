@@ -611,7 +611,7 @@ fn extract_metadata_skips_image_blobs_even_when_they_are_valid_utf8() {
 }
 
 /// Sync the cache to `head` from whatever it currently holds, the way the server would.
-async fn sync_to(
+pub async fn sync_to(
     conn: &mut SqliteConnection,
     fixture: &RepoFixture,
     head: Oid,
